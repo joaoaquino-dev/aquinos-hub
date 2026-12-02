@@ -8,10 +8,30 @@ const find = (env, path, fallback) => process.env[env] || (existsSync(path) ? pa
 const CLAUDE_BIN = find('CLAUDE_BIN', join(homedir(), '.local', 'bin', 'claude.exe'), 'claude');
 // O Gemini CLI não aceita mais contas pessoais; o Google AI Pro roda pelo CLI do Antigravity (agy).
 const GEMINI_BIN = find('GEMINI_BIN', join(process.env.LOCALAPPDATA || '', 'agy', 'bin', 'agy.exe'), 'agy');
-const SESSION_RE = /^[0-9a-f-]{36}$/i; // o id da sessão entra no comando: só UUID passa
+const SESSION_RE = /^[0-9a-f-]{36}$/i;
 
-export const MODELS = [{ id: 'claude' }, { id: 'gemini' }];
+// shortcut: lista fixa de modelos (o agy informa os dele no session/new); atualizar quando sair modelo novo.
+export const MODELS = [
+  { id: 'claude', name: 'Claude', variants: [
+    { id: 'sonnet', name: 'Sonnet' }, { id: 'opus', name: 'Opus' }, { id: 'haiku', name: 'Haiku' },
+  ] },
+  { id: 'gemini', name: 'Antigravity', variants: [
+    { id: 'gemini-4-neon-high', name: 'Gemini 4 Neon' },
+    { id: 'gemini-4-carbon-high', name: 'Gemini 4 Carbon' },
+    { id: 'gemini-4-hydrogen-high', name: 'Gemini 4 Hydrogen' },
+    { id: 'claude-sonnet-5-5-medium', name: 'Claude Sonnet 5.5' },
+    { id: 'claude-opus-5-5-high', name: 'Claude Opus 5.5' },
+  ] },
+];
+// Modo de aprovação: id do hub → nome no Claude Code e no agy
+export const MODES = [
+  { id: 'default', name: 'Pedir aprovação', claude: 'default', gemini: 'default' },
+  { id: 'acceptEdits', name: 'Aceitar edições', claude: 'acceptEdits', gemini: 'accept-edits' },
+  { id: 'plan', name: 'Só planejar', claude: 'plan', gemini: 'plan' },
+];
 export const isModel = id => MODELS.some(m => m.id === id);
+export const isVariant = (model, v) => MODELS.find(m => m.id === model)?.variants.some(x => x.id === v) ?? false;
+export const isMode = id => MODES.some(m => m.id === id);
 
 // Histórico + nova mensagem em texto, para a primeira mensagem de um modelo na conversa.
 export function buildPrompt(history, message) {
@@ -20,90 +40,198 @@ export function buildPrompt(history, message) {
   return `${turns.join('\n\n')}\n\n[usuário]\n${message}`;
 }
 
-// Uma linha do stream-json do Claude Code → {sessionId?, delta?, error?}
-export function parseClaudeLine(line) {
-  let ev;
-  try { ev = JSON.parse(line); } catch { return {}; }
-  const out = {};
-  if (ev.session_id) out.sessionId = ev.session_id;
-  if (ev.type === 'stream_event' && ev.event?.delta?.type === 'text_delta') out.delta = ev.event.delta.text;
-  if (ev.type === 'result' && ev.is_error) out.error = ev.result || 'erro no claude';
+// Resumo de uma linha do que a ferramenta vai fazer (caminho, comando, url...)
+export function toolTitle(input = {}) {
+  const v = input.command || input.file_path || input.notebook_path || input.url || input.pattern || input.query || input.path || input.description || '';
+  return String(v).split('\n')[0].slice(0, 200);
+}
+
+/**
+ * Um evento do stream-json do Claude Code → lista de eventos do hub:
+ * {type:'session',id} {type:'text',text} {type:'tool',id,name,title,input} {type:'tool_done',id,error}
+ * {type:'permission',requestId,id,name,title,input} {type:'error',message}
+ */
+export function claudeEvents(ev) {
+  const out = [];
+  if (ev.session_id) out.push({ type: 'session', id: ev.session_id });
+  if (ev.type === 'stream_event' && ev.event?.delta?.type === 'text_delta') out.push({ type: 'text', text: ev.event.delta.text });
+  for (const c of (ev.type === 'assistant' || ev.type === 'user') && Array.isArray(ev.message?.content) ? ev.message.content : []) {
+    if (c.type === 'tool_use') out.push({ type: 'tool', id: c.id, name: c.name, title: toolTitle(c.input), input: c.input });
+    if (c.type === 'tool_result') out.push({ type: 'tool_done', id: c.tool_use_id, error: !!c.is_error });
+  }
+  if (ev.type === 'control_request' && ev.request?.subtype === 'can_use_tool') {
+    const r = ev.request;
+    out.push({ type: 'permission', requestId: ev.request_id, id: r.tool_use_id, name: r.tool_name, title: toolTitle(r.input) || r.description || '', input: r.input });
+  }
+  if (ev.type === 'result' && ev.is_error) out.push({ type: 'error', message: ev.result || ev.errors?.join('\n') || 'erro no claude' });
   return out;
 }
 
-// Uma linha do stream-json do agy → {sessionId?, delta?, error?}
-export function parseAgyLine(line) {
-  let ev;
-  try { ev = JSON.parse(line); } catch { return {}; }
-  const data = ev[ev.event] || {};
-  const out = {};
-  if (data.conversation_id) out.sessionId = data.conversation_id;
-  if (ev.event === 'step_update' && data.step_type === 'agent_response' && data.text_delta) out.delta = data.text_delta;
-  if (ev.event === 'result' && data.status !== 'SUCCESS') out.error = data.error || 'erro no gemini';
+// Uma mensagem JSON-RPC do agy (ACP) → lista de eventos do hub (mesmo formato do claudeEvents)
+export function agyEvents(msg) {
+  const out = [];
+  if (msg.method === 'session/update') {
+    const u = msg.params?.update || {};
+    if (u.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') out.push({ type: 'text', text: u.content.text });
+    if (u.sessionUpdate === 'tool_call') {
+      const input = u.rawInput || u.args || {};
+      out.push({ type: 'tool', id: u.toolCallId, name: u.name || u.kind || 'tool', title: u.title || toolTitle(input), input });
+    }
+    if (u.sessionUpdate === 'tool_call_update' && ['completed', 'failed'].includes(u.status)) out.push({ type: 'tool_done', id: u.toolCallId, error: u.status === 'failed' });
+  }
+  if (msg.method === 'session/request_permission') {
+    const t = msg.params?.toolCall || {};
+    const input = t.rawInput || t.args || {};
+    out.push({ type: 'permission', requestId: msg.id, id: t.toolCallId, name: t.name || t.kind || 'tool', title: t.title || toolTitle(input), input, options: msg.params.options || [] });
+  }
   return out;
 }
 
-const CLIS = {
-  claude: {
-    cmd: s => `"${CLAUDE_BIN}" -p --output-format stream-json --verbose --include-partial-messages${s ? ` --resume ${s}` : ''}`,
-    stdin: prompt => prompt,
-    parse: parseClaudeLine,
-  },
-  gemini: {
-    cmd: s => `"${GEMINI_BIN}" --input-format stream-json --output-format stream-json${s ? ` --conversation ${s}` : ''} -p=`,
-    stdin: prompt => `${JSON.stringify({ event: 'user', message: { role: 'user', content: prompt } })}\n`,
-    parse: parseAgyLine,
-  },
-};
+// Chamado de dentro de uma sessão do Claude Code, essas variáveis quebram o login do CLI filho.
+const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDECODE|CLAUDE_CODE_|ANTHROPIC_)/.test(k)));
 
-// No Windows, shell:true cria um cmd.exe; matar só ele deixaria o CLI vivo.
+// No Windows o CLI abre filhos (shell dos comandos); matar só ele deixaria os filhos vivos.
 function killTree(child) {
   if (child.exitCode !== null) return;
   if (process.platform === 'win32') execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], () => {});
   else child.kill();
 }
 
+// Sobe o CLI (sem shell), entrega cada linha JSON do stdout em onJson e mata o processo se o signal disparar.
+function start(bin, args, cwd, signal, onJson) {
+  const child = spawn(bin, args, { cwd, env: cleanEnv(), windowsHide: true });
+  let buf = '', stderr = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', chunk => {
+    buf += chunk;
+    const lines = buf.split('\n');
+    buf = lines.pop();
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      let json;
+      try { json = JSON.parse(line); } catch { continue; }
+      onJson(json);
+    }
+  });
+  child.stderr.on('data', d => { stderr += d; });
+  child.stdin.on('error', () => {}); // processo morto antes de ler o stdin: o erro real vem no close
+  const onAbort = () => killTree(child);
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const done = new Promise((resolve, reject) => {
+    child.on('error', err => reject(err.code === 'ENOENT' ? new Error(`CLI não encontrado (${bin}): instale e faça login (veja o README)`) : err));
+    child.on('close', code => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve({ code, stderr: stderr.trim() });
+    });
+  });
+  const write = obj => child.stdin.writable && child.stdin.write(`${JSON.stringify(obj)}\n`);
+  return { child, write, done };
+}
+
+async function runClaude({ cwd, session, variant, mode, prompt, addDirs = [], emit, askPermission, signal }) {
+  const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+    '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--permission-mode', mode];
+  if (variant) args.push('--model', variant);
+  if (session) args.push('--resume', session);
+  for (const d of addDirs) args.push('--add-dir', d);
+  let error = null;
+  const p = start(CLAUDE_BIN, args, cwd, signal, async ev => {
+    if (ev.type === 'result') p.child.stdin.end();
+    if (ev.type === 'control_request' && ev.request?.subtype !== 'can_use_tool') {
+      return p.write({ type: 'control_response', response: { subtype: 'error', request_id: ev.request_id, error: 'não suportado pelo hub' } });
+    }
+    for (const e of claudeEvents(ev)) {
+      if (e.type === 'error') { error = e.message; continue; }
+      if (e.type !== 'permission') { emit(e); continue; }
+      const allow = await askPermission(e);
+      p.write({ type: 'control_response', response: { subtype: 'success', request_id: e.requestId, response: allow
+        ? { behavior: 'allow', updatedInput: e.input }
+        : { behavior: 'deny', message: 'O usuário negou esta ação pelo Aquino\'s Hub.' } } });
+    }
+  });
+  p.write({ type: 'user', message: { role: 'user', content: prompt } });
+  const { code, stderr } = await p.done;
+  if (signal?.aborted) throw new Error('cancelado');
+  if (error) throw new Error(error);
+  if (code !== 0) throw new Error(stderr || `claude saiu com código ${code}`);
+}
+
+async function runGemini({ cwd, session, variant, mode, prompt, emit, askPermission, signal }) {
+  let nextId = 0, live = false;
+  const pending = new Map();
+  const p = start(GEMINI_BIN, ['acp'], cwd, signal, async msg => {
+    if (msg.id != null && !msg.method) { // resposta a um pedido nosso
+      const r = pending.get(msg.id);
+      pending.delete(msg.id);
+      return msg.error ? r?.reject(new Error(msg.error.message || 'erro no agy')) : r?.resolve(msg.result);
+    }
+    if (msg.method === 'session/update' && !live) return; // session/load reenvia o histórico: ignora
+    if (msg.method === 'session/request_permission') {
+      const [e] = agyEvents(msg);
+      const allow = await askPermission(e);
+      const opt = e.options.find(o => o.kind?.startsWith(allow ? 'allow' : 'reject')) || { optionId: allow ? 'allow' : 'deny' };
+      return p.write({ jsonrpc: '2.0', id: msg.id, result: { outcome: { outcome: 'selected', optionId: opt.optionId } } });
+    }
+    if (msg.id != null) return p.write({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'não suportado pelo hub' } });
+    agyEvents(msg).forEach(emit);
+  });
+  const call = (method, params) => new Promise((resolve, reject) => {
+    const id = ++nextId;
+    pending.set(id, { resolve, reject });
+    p.write({ jsonrpc: '2.0', id, method, params });
+  });
+  // Se o processo morrer, solta quem estiver esperando resposta.
+  p.done.then(({ code, stderr }) => {
+    for (const r of pending.values()) r.reject(new Error(signal?.aborted ? 'cancelado' : stderr || `agy saiu com código ${code}`));
+  }, err => { for (const r of pending.values()) r.reject(err); });
+  try {
+    await call('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
+    let sessionId = null;
+    if (session) {
+      try { await call('session/resume', { sessionId: session, cwd, mcpServers: [] }); sessionId = session; }
+      catch { try { await call('session/load', { sessionId: session, cwd, mcpServers: [] }); sessionId = session; } catch {} }
+    }
+    if (!sessionId) sessionId = (await call('session/new', { cwd, mcpServers: [] })).sessionId;
+    emit({ type: 'session', id: sessionId });
+    if (variant) await call('session/set_model', { sessionId, modelId: variant });
+    if (mode !== 'default') await call('session/set_mode', { sessionId, modeId: mode });
+    live = true;
+    await call('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] });
+  } finally {
+    killTree(p.child);
+  }
+  if (signal?.aborted) throw new Error('cancelado');
+}
+
 /**
- * Roda o CLI do modelo. A mensagem vai só pelo STDIN.
- * session: id salvo da conversa naquele CLI (retoma o contexto lá).
- * Resolve com {text, sessionId}. Aborta (mata o processo) quando signal dispara.
+ * Roda um turno do agente na pasta cwd. A mensagem vai só pelo stdin, nunca pela linha de comando.
+ * onEvent(evento) recebe texto e ferramentas; askPermission(evento) → Promise<boolean>.
+ * Resolve com {text, sessionId, tools}.
  */
-export function run({ model, history, message, session, onDelta, signal }) {
-  const cli = CLIS[model];
+export async function run({ model, variant, mode = 'default', history, message, session, cwd, addDirs, onEvent, askPermission, signal }) {
   const resume = session && SESSION_RE.test(session) ? session : null;
   // shortcut: com sessão retomada, o CLI não vê as respostas do outro modelo dadas depois; mandar o trecho que falta se isso incomodar.
   const prompt = resume ? message : buildPrompt(history, message);
-
-  return new Promise((resolve, reject) => {
-    const child = spawn(cli.cmd(resume), { shell: true, windowsHide: true });
-    let text = '', buf = '', stderr = '', sessionId = resume, cliError = null;
-    const onAbort = () => killTree(child);
-    signal?.addEventListener('abort', onAbort, { once: true });
-
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', chunk => {
-      buf += chunk;
-      const lines = buf.split('\n');
-      buf = lines.pop();
-      for (const line of lines) {
-        const r = cli.parse(line);
-        if (r.sessionId) sessionId = r.sessionId;
-        if (r.delta) { text += r.delta; onDelta(r.delta); }
-        if (r.error) cliError = r.error;
-      }
-    });
-    child.stderr.on('data', d => { stderr += d; });
-    child.stdin.on('error', () => {}); // processo morto antes de ler o stdin: o erro real vem no close
-    child.on('error', reject);
-    child.on('close', code => {
-      signal?.removeEventListener('abort', onAbort);
-      if (signal?.aborted) return reject(new Error('cancelado'));
-      if (cliError) return reject(new Error(cliError));
-      // Comando inexistente: a mensagem do cmd vem em cp850 e fica ilegível, então troca por uma clara
-      if (code === 127 || /reconhecido|not recognized/i.test(stderr)) return reject(new Error(`CLI do ${model} não encontrado: instale e faça login (veja o README)`));
-      if (code !== 0) return reject(new Error(stderr.trim() || `${model} saiu com código ${code}`));
-      resolve({ text, sessionId });
-    });
-    child.stdin.end(cli.stdin(prompt), 'utf8');
-  });
+  let text = '', sessionId = resume;
+  const tools = new Map();
+  const emit = e => {
+    if (e.type === 'session') { sessionId = e.id; return; }
+    if (e.type === 'text') text += e.text;
+    if (e.type === 'tool' && tools.has(e.id)) return; // o mesmo tool_use chega de novo em mensagens repetidas
+    if (e.type === 'tool') tools.set(e.id, { name: e.name, title: e.title, status: 'running' });
+    if (e.type === 'tool_done' && tools.has(e.id) && tools.get(e.id).status === 'running') tools.get(e.id).status = e.error ? 'error' : 'done';
+    onEvent(e);
+  };
+  const ask = async e => {
+    if (!tools.has(e.id)) emit({ type: 'tool', id: e.id, name: e.name, title: e.title, input: e.input });
+    const allow = await askPermission(e);
+    if (!allow) { tools.get(e.id).status = 'denied'; onEvent({ type: 'tool_done', id: e.id, denied: true }); }
+    return allow;
+  };
+  const modeName = MODES.find(m => m.id === mode)?.[model] || 'default';
+  const runner = model === 'claude' ? runClaude : runGemini;
+  await runner({ cwd, session: resume, variant, mode: modeName, prompt, addDirs, emit, askPermission: ask, signal });
+  // O agy encerra o turno logo depois de uma ação negada, deixando ferramentas sem fim.
+  for (const t of tools.values()) if (t.status === 'running') t.status = 'stopped';
+  return { text, sessionId, tools: [...tools.values()] };
 }
