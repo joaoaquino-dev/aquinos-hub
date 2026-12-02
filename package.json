@@ -2,8 +2,8 @@
   "name": "aquinos-hub",
   "version": "0.1.0",
   "private": true,
-  "description": "Hub pessoal de IA: Claude e Gemini via assinatura, num só lugar",
-  "main": "server.js",
+  "description": "Hub pessoal de IA local: Claude e Gemini via CLIs oficiais, usando as assinaturas",
+  "type": "module",
   "engines": { "node": ">=22.13" },
   "scripts": {
     "start": "node server.js",

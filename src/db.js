@@ -1,57 +1,54 @@
-// Histórico das conversas em SQLite (node:sqlite, nativo do Node 22+)
-const path = require('node:path');
-const fs = require('node:fs');
-const { DatabaseSync } = require('node:sqlite');
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
-const dir = path.join(__dirname, '..', 'data');
-fs.mkdirSync(dir, { recursive: true });
-const db = new DatabaseSync(path.join(dir, 'hub.db'));
-
+const dir = join(import.meta.dirname, '..', 'data');
+mkdirSync(dir, { recursive: true });
+const db = new DatabaseSync(join(dir, 'hub.db'));
 db.exec(`
+  PRAGMA foreign_keys = ON;
   CREATE TABLE IF NOT EXISTS conversations (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id INTEGER PRIMARY KEY,
     title TEXT NOT NULL,
     model TEXT NOT NULL,
     claude_session TEXT,
-    created_at TEXT DEFAULT (datetime('now')),
-    updated_at TEXT DEFAULT (datetime('now'))
+    gemini_session TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
   CREATE TABLE IF NOT EXISTS messages (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id INTEGER PRIMARY KEY,
     conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     role TEXT NOT NULL,
     content TEXT NOT NULL,
     model TEXT,
-    created_at TEXT DEFAULT (datetime('now'))
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
 `);
+// Bancos criados antes do gemini_session
+if (!db.prepare('PRAGMA table_info(conversations)').all().some(c => c.name === 'gemini_session')) {
+  db.exec('ALTER TABLE conversations ADD COLUMN gemini_session TEXT');
+}
 
-module.exports = {
-  createConversation(model, firstMessage) {
-    const title = firstMessage.trim().replace(/\s+/g, ' ').slice(0, 60);
-    const r = db.prepare('INSERT INTO conversations (title, model) VALUES (?, ?)').run(title, model);
-    return this.getConversation(Number(r.lastInsertRowid));
+const s = {
+  list: db.prepare('SELECT id, title, model, updated_at FROM conversations ORDER BY updated_at DESC, id DESC'),
+  get: db.prepare('SELECT * FROM conversations WHERE id = ?'),
+  messages: db.prepare('SELECT role, content, model, created_at FROM messages WHERE conversation_id = ? ORDER BY id'),
+  create: db.prepare('INSERT INTO conversations (title, model) VALUES (?, ?)'),
+  touch: db.prepare('UPDATE conversations SET model = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'),
+  setSession: {
+    claude: db.prepare('UPDATE conversations SET claude_session = ? WHERE id = ?'),
+    gemini: db.prepare('UPDATE conversations SET gemini_session = ? WHERE id = ?'),
   },
-  getConversation(id) {
-    const c = db.prepare('SELECT * FROM conversations WHERE id = ?').get(id);
-    if (!c) return null;
-    return { ...c, messages: this.getMessages(id) };
-  },
-  listConversations() {
-    return db.prepare('SELECT id, title, model, updated_at FROM conversations ORDER BY updated_at DESC').all();
-  },
-  getMessages(id) {
-    return db.prepare('SELECT role, content, model FROM messages WHERE conversation_id = ? ORDER BY id').all(id);
-  },
-  addMessage(id, role, content, model) {
-    db.prepare('INSERT INTO messages (conversation_id, role, content, model) VALUES (?, ?, ?, ?)').run(id, role, content, model);
-    db.prepare("UPDATE conversations SET updated_at = datetime('now') WHERE id = ?").run(id);
-  },
-  setClaudeSession(id, session) {
-    db.prepare('UPDATE conversations SET claude_session = ? WHERE id = ?').run(session, id);
-  },
-  deleteConversation(id) {
-    db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(id);
-    db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
-  },
+  addMessage: db.prepare('INSERT INTO messages (conversation_id, role, content, model) VALUES (?, ?, ?, ?)'),
+  remove: db.prepare('DELETE FROM conversations WHERE id = ?'),
 };
+
+export const listConversations = () => s.list.all();
+export const getConversation = id => s.get.get(id);
+export const getMessages = id => s.messages.all(id);
+export const createConversation = (title, model) => Number(s.create.run(title, model).lastInsertRowid);
+export const touchConversation = (id, model) => s.touch.run(model, id);
+export const setSession = (id, model, session) => s.setSession[model].run(session, id);
+export const addMessage = (id, role, content, model = null) => s.addMessage.run(id, role, content, model);
+export const deleteConversation = id => s.remove.run(id).changes > 0;
