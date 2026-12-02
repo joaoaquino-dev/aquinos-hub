@@ -1,148 +1,493 @@
-const $ = (s) => document.querySelector(s);
-const state = { conversationId: null, model: localStorage.getItem('hub-model') || 'claude', busy: false };
+import { render } from './md.js';
 
-function escapeHtml(s) {
-  return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const $ = s => document.querySelector(s);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+// Ícones de traço (estilo lucide), injetados nos [data-icon]
+const ICONS = {
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
+  clip: '<path d="m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.6 8.6a2 2 0 0 1-2.8-2.8L15.5 7"/>',
+  up: '<path d="M12 19V5M5 12l7-7 7 7"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>',
+  theme: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+};
+const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
+const paintIcons = (root = document) => root.querySelectorAll('[data-icon]:empty').forEach(e => { e.innerHTML = icon(e.dataset.icon); });
+
+const TOOL_NAMES = {
+  Read: 'Ler arquivo', read_file: 'Ler arquivo', view_file: 'Ler arquivo',
+  Write: 'Criar arquivo', write_file: 'Criar arquivo', write_to_file: 'Criar arquivo',
+  Edit: 'Editar arquivo', MultiEdit: 'Editar arquivo', NotebookEdit: 'Editar notebook', replace_file_content: 'Editar arquivo', edit: 'Editar arquivo',
+  Bash: 'Rodar comando', PowerShell: 'Rodar comando', run_command: 'Rodar comando', execute: 'Rodar comando',
+  Glob: 'Buscar arquivos', Grep: 'Buscar no código', list_dir: 'Listar pasta', find_by_name: 'Buscar arquivos', grep_search: 'Buscar no código',
+  WebFetch: 'Abrir página', read_url_content: 'Abrir página', WebSearch: 'Pesquisar na web', search_web: 'Pesquisar na web',
+  TodoWrite: 'Atualizar tarefas', Task: 'Subagente',
+};
+const toolName = n => TOOL_NAMES[n] || n;
+const STATUS = { running: 'executando', done: 'feito', error: 'falhou', denied: 'negado', stopped: 'interrompido' };
+
+const store = {
+  get: (k, d) => { try { return JSON.parse(localStorage[k]) ?? d; } catch { return d; } },
+  set: (k, v) => { localStorage[k] = JSON.stringify(v); },
+};
+
+const state = {
+  models: [], modes: [], projects: [], conversations: [],
+  current: null,           // conversa aberta {id, title, project_id, messages}
+  newProjectId: store.get('newProjectId', null), // pasta escolhida para a próxima conversa nova
+  closed: new Set(store.get('closedProjects', [])),
+  attachments: [],         // [{name, path?, loading}]
+  abort: null,
+};
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `erro ${res.status}`);
+  return data;
 }
-// Markdown mínimo: blocos de código e `inline`
-function render(text) {
-  return escapeHtml(text)
-    .replace(/```[\w-]*\n?([\s\S]*?)```/g, (_, code) => `<pre class="code">${code}</pre>`)
-    .replace(/`([^`\n]+)`/g, '<code class="inline">$1</code>');
+const postJson = (path, body, method = 'POST') => api(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+// ---------- tema ----------
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  localStorage.theme = theme;
+  $('#theme-label').textContent = theme === 'dark' ? 'Tema claro' : 'Tema escuro';
+  document.querySelector('meta[name=theme-color]').content = theme === 'dark' ? '#262624' : '#faf9f5';
+}
+$('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+
+// ---------- sidebar ----------
+function convItem(c) {
+  const li = el('li', `item${state.current?.id === c.id ? ' active' : ''}`);
+  li.tabIndex = 0;
+  li.innerHTML = `<span class="label"></span><span class="tag"></span><span class="actions"><button class="icon-btn" type="button" title="Apagar conversa" aria-label="Apagar conversa">${icon('x')}</button></span>`;
+  li.querySelector('.label').textContent = c.title;
+  li.querySelector('.tag').textContent = c.model === 'gemini' ? 'agy' : '';
+  li.onclick = () => openConversation(c.id);
+  li.onkeydown = e => { if (e.key === 'Enter') openConversation(c.id); };
+  li.querySelector('button').onclick = async e => {
+    e.stopPropagation();
+    if (!confirm(`Apagar a conversa "${c.title}"?`)) return;
+    await api(`/api/conversations/${c.id}`, { method: 'DELETE' });
+    if (state.current?.id === c.id) newConversation(state.current.project_id);
+    await loadSidebar();
+  };
+  return li;
 }
 
-function addMessage(role, text, model) {
-  $('#empty')?.remove();
-  const el = document.createElement('div');
-  el.className = `msg ${role}`;
-  const who = role === 'user' ? '> você' : role === 'error' ? '! erro' : `< ${model}`;
-  el.innerHTML = `<div class="who">${who}</div><div class="body"></div>`;
-  el.querySelector('.body').innerHTML = render(text);
-  $('#messages').appendChild(el);
-  $('#messages').scrollTop = $('#messages').scrollHeight;
-  return el.querySelector('.body');
-}
-
-async function loadModels() {
-  const models = await fetch('/api/models').then((r) => r.json());
-  $('#models').innerHTML = '';
-  for (const m of models) {
-    const b = document.createElement('button');
-    b.textContent = m.label.toLowerCase();
-    b.className = m.id === state.model ? 'on' : '';
-    b.onclick = () => { state.model = m.id; localStorage.setItem('hub-model', m.id); loadModels(); };
-    $('#models').appendChild(b);
-  }
-}
-
-async function loadConversations() {
-  const list = await fetch('/api/conversations').then((r) => r.json());
-  const ul = $('#conversations');
-  ul.innerHTML = '';
-  for (const c of list) {
-    const li = document.createElement('li');
-    li.className = c.id === state.conversationId ? 'active' : '';
-    li.innerHTML = `<span></span><em class="tag">${c.model}</em><button class="del" title="apagar">×</button>`;
-    li.querySelector('span').textContent = c.title;
-    li.onclick = () => openConversation(c.id);
-    li.querySelector('.del').onclick = async (e) => {
-      e.stopPropagation();
-      if (!confirm('Apagar esta conversa?')) return;
-      await fetch(`/api/conversations/${c.id}`, { method: 'DELETE' });
-      if (state.conversationId === c.id) newChat();
-      loadConversations();
+function renderSidebar() {
+  const projects = $('#projects');
+  projects.replaceChildren();
+  for (const p of state.projects) {
+    const li = el('li', `project${state.closed.has(p.id) ? ' closed' : ''}`);
+    const row = el('div', 'item');
+    row.title = p.path;
+    row.innerHTML = `<span data-icon="folder"></span><span class="label"></span><span class="actions">
+      <button class="icon-btn new" type="button" title="Nova conversa neste projeto" aria-label="Nova conversa neste projeto">${icon('plus')}</button>
+      <button class="icon-btn del" type="button" title="Remover projeto da lista" aria-label="Remover projeto da lista">${icon('x')}</button></span>`;
+    row.querySelector('.label').textContent = p.name;
+    row.onclick = () => {
+      state.closed.has(p.id) ? state.closed.delete(p.id) : state.closed.add(p.id);
+      store.set('closedProjects', [...state.closed]);
+      li.classList.toggle('closed');
     };
-    ul.appendChild(li);
+    row.querySelector('.new').onclick = e => { e.stopPropagation(); newConversation(p.id); };
+    row.querySelector('.del').onclick = async e => {
+      e.stopPropagation();
+      if (!confirm(`Remover "${p.name}" do hub?\n\nAs conversas desse projeto no hub serão apagadas. Os arquivos da pasta não são tocados.`)) return;
+      await api(`/api/projects/${p.id}`, { method: 'DELETE' });
+      if (state.current?.project_id === p.id || state.newProjectId === p.id) newConversation(null);
+      await loadSidebar();
+    };
+    const list = el('ul');
+    const convs = state.conversations.filter(c => c.project_id === p.id);
+    convs.forEach(c => list.append(convItem(c)));
+    if (!convs.length) list.append(el('li', 'empty-note', 'Nenhuma conversa ainda'));
+    li.append(row, list);
+    projects.append(li);
   }
+  if (!state.projects.length) projects.append(el('li', 'empty-note', 'Adicione uma pasta para trabalhar nela'));
+
+  const chats = $('#chats');
+  chats.replaceChildren(...state.conversations.filter(c => !c.project_id).map(convItem));
+  if (!chats.children.length) chats.append(el('li', 'empty-note', 'Sem conversas soltas'));
+  paintIcons($('#sidebar'));
+  renderProjectPick();
 }
 
-async function openConversation(id) {
-  const c = await fetch(`/api/conversations/${id}`).then((r) => r.json());
-  state.conversationId = id;
-  $('#messages').innerHTML = '';
-  $('#conv-title').textContent = slug(c.title);
-  for (const m of c.messages) addMessage(m.role, m.content, m.model);
-  loadConversations();
+async function loadSidebar() {
+  [state.projects, state.conversations] = await Promise.all([api('/api/projects'), api('/api/conversations')]);
+  if (state.newProjectId && !state.projects.some(p => p.id === state.newProjectId)) state.newProjectId = null;
+  renderSidebar();
 }
 
-function newChat() {
-  state.conversationId = null;
-  $('#conv-title').textContent = 'nova-sessao';
-  $('#messages').innerHTML = '';
-  loadConversations();
+$('#add-project').onclick = async () => {
+  const btn = $('#add-project');
+  btn.disabled = true;
+  try {
+    // Abre o seletor de pasta do Windows (pode aparecer atrás da janela).
+    let p = await postJson('/api/projects', { pick: true });
+    if (p.cancelled) {
+      const typed = prompt('Nenhuma pasta escolhida. Se preferir, cole o caminho completo da pasta:');
+      if (!typed) return;
+      p = await postJson('/api/projects', { path: typed });
+    }
+    await loadSidebar();
+    state.closed.delete(p.id);
+    newConversation(p.id);
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+$('#new-chat').onclick = () => newConversation(state.current ? state.current.project_id : state.newProjectId);
+$('#menu').onclick = () => document.body.classList.toggle('side-open');
+
+// ---------- seletores do composer ----------
+function renderProjectPick() {
+  const pick = $('#project-pick');
+  pick.hidden = !!state.current;
+  pick.replaceChildren(el('option', null, 'Sem pasta'), ...state.projects.map(p => {
+    const o = el('option', null, `📁 ${p.name}`);
+    o.value = p.id;
+    return o;
+  }));
+  pick.firstChild.value = '';
+  pick.value = state.newProjectId ?? '';
+}
+$('#project-pick').onchange = e => {
+  state.newProjectId = e.target.value ? Number(e.target.value) : null;
+  store.set('newProjectId', state.newProjectId);
+  renderHeader();
+};
+
+function renderModelPick() {
+  const sel = $('#model');
+  sel.replaceChildren(...state.models.map(m => {
+    const g = el('optgroup');
+    g.label = m.name;
+    g.append(...m.variants.map(v => { const o = el('option', null, m.id === 'gemini' ? v.name : `${m.name} ${v.name}`); o.value = `${m.id}:${v.id}`; return o; }));
+    return g;
+  }));
+  sel.value = store.get('model', 'claude:sonnet');
+  if (!sel.value) sel.selectedIndex = 0;
+  sel.onchange = () => store.set('model', sel.value);
+  const mode = $('#mode');
+  mode.replaceChildren(...state.modes.map(m => { const o = el('option', null, m.name); o.value = m.id; return o; }));
+  mode.value = store.get('mode', 'default');
+  mode.onchange = () => store.set('mode', mode.value);
+}
+
+// ---------- conversa ----------
+const projectOf = id => state.projects.find(p => p.id === id);
+
+function renderHeader() {
+  const c = state.current;
+  $('#title').textContent = c ? c.title : 'Nova conversa';
+  $('#title').disabled = !c;
+  const p = projectOf(c ? c.project_id : state.newProjectId);
+  $('#where').innerHTML = p ? `<span data-icon="folder"></span><span></span>` : '';
+  if (p) { $('#where').lastChild.textContent = p.path; $('#where').title = p.path; paintIcons($('#where')); }
+  document.title = c ? `${c.title} · Aquino's Hub` : "Aquino's Hub";
+}
+
+$('#title').onclick = async () => {
+  const c = state.current;
+  if (!c) return;
+  const title = prompt('Novo nome da conversa:', c.title);
+  if (!title?.trim()) return;
+  await postJson(`/api/conversations/${c.id}`, { title }, 'PATCH');
+  c.title = title.trim();
+  renderHeader();
+  await loadSidebar();
+};
+
+function newConversation(projectId = null) {
+  if (state.abort) return;
+  state.current = null;
+  state.newProjectId = projectId;
+  store.set('newProjectId', projectId);
+  $('#messages').replaceChildren(emptyEl);
+  renderHeader();
+  renderSidebar();
+  document.body.classList.remove('side-open');
   $('#input').focus();
 }
 
-const slug = (t) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').slice(0, 30);
 
-async function send(text) {
-  state.busy = true;
-  $('#send').disabled = true;
-  addMessage('user', text);
-  const body = addMessage('assistant', '', state.model);
-  body.classList.add('cursor');
-  let full = '';
+async function openConversation(id) {
+  if (state.abort) return; // não troca no meio de uma resposta
+  const c = await api(`/api/conversations/${id}`);
+  state.current = c;
+  const box = $('#messages');
+  box.replaceChildren();
+  for (const m of c.messages) {
+    if (m.role === 'user') box.append(userMsg(m.content));
+    else {
+      const a = assistantMsg(m.model);
+      for (const t of m.tools) a.addTool({ id: Math.random(), name: t.name, title: t.title }, t.status);
+      a.setText(m.content || (m.tools.length ? '' : '(sem resposta)'));
+    }
+  }
+  renderHeader();
+  renderSidebar();
+  document.body.classList.remove('side-open');
+  box.scrollTop = box.scrollHeight;
+}
 
+function userMsg(text) {
+  // O servidor guarda os caminhos dos anexos no fim da mensagem; na tela basta o nome.
+  text = text.replace(/\n\nArquivos anexados:\n((?:- .*\n?)+)$/, (_, list) =>
+    `\n\n📎 ${list.trim().split('\n').map(l => l.split(/[\\/]/).pop()).join(', ')}`);
+  const wrap = el('div', 'msg user');
+  wrap.append(el('div', 'bubble', text));
+  return wrap;
+}
+
+function assistantMsg(model) {
+  const wrap = el('div', 'msg assistant');
+  const who = el('div', 'who');
+  who.innerHTML = `<img src="/icon.svg" alt=""><span></span>`;
+  who.lastChild.textContent = state.models.find(m => m.id === model)?.name || model;
+  const tools = el('div', 'tools');
+  const body = el('div', 'body');
+  wrap.append(who, tools, body);
+  $('#messages').append(wrap);
+  const rows = new Map();
+  let text = '', frame = 0;
+  const paint = () => { frame = 0; body.innerHTML = render(text); };
+  return {
+    wrap,
+    setText(t) { text = t; if (!frame) frame = requestAnimationFrame(paint); },
+    addText(t) { this.setText(text + t); },
+    get text() { return text; },
+    addTool(t, status = 'running') {
+      if (rows.has(t.id)) return rows.get(t.id);
+      const row = el('div', `tool ${status}`);
+      row.append(el('span', 'name', toolName(t.name)), el('span', 'what', t.title || ''), el('span', 'status', STATUS[status]));
+      row.querySelector('.what').title = t.title || '';
+      tools.append(row);
+      rows.set(t.id, row);
+      return row;
+    },
+    setTool(id, status) {
+      const row = rows.get(id);
+      if (!row || (row.classList.contains('denied') && status !== 'denied')) return;
+      row.className = `tool ${status}`;
+      row.querySelector('.status').textContent = STATUS[status];
+    },
+    finishTools() { for (const [id, row] of rows) if (row.classList.contains('running')) this.setTool(id, 'stopped'); },
+    askPermission(p, modelName) {
+      const card = el('div', 'permission');
+      card.append(el('div', 'q', `${modelName} quer: ${toolName(p.name)}`));
+      if (p.title) card.append(el('div', 'what', p.title));
+      const det = el('details');
+      det.append(el('summary', null, 'Detalhes'), el('pre', null, JSON.stringify(p.input, null, 2)));
+      const buttons = el('div', 'buttons');
+      const allow = el('button', 'btn allow', 'Permitir');
+      const deny = el('button', 'btn', 'Negar');
+      allow.type = deny.type = 'button';
+      buttons.append(allow, deny);
+      card.append(det, buttons);
+      tools.append(card);
+      scrollDown(true);
+      allow.focus();
+      const answer = async ok => {
+        allow.disabled = deny.disabled = true;
+        try {
+          await postJson('/api/permission', { id: p.id, allow: ok });
+          card.remove(); // a linha da ferramenta já mostra executando/negado
+        } catch (err) {
+          buttons.replaceWith(el('div', 'answer', err.message));
+        }
+        card.classList.add('answered');
+      };
+      allow.onclick = () => answer(true);
+      deny.onclick = () => answer(false);
+    },
+  };
+}
+
+function scrollDown(force) {
+  const box = $('#messages');
+  if (force || box.scrollHeight - box.scrollTop - box.clientHeight < 160) box.scrollTop = box.scrollHeight;
+}
+
+// Lê o stream SSE do POST /api/chat
+async function* sse(res) {
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buf += value;
+    const parts = buf.split('\n\n');
+    buf = parts.pop();
+    for (const part of parts) {
+      const event = part.match(/^event: (.*)$/m)?.[1];
+      const data = part.match(/^data: (.*)$/m)?.[1];
+      if (event && data) yield { event, data: JSON.parse(data) };
+    }
+  }
+}
+
+function setBusy(busy) {
+  const send = $('#send');
+  send.classList.toggle('stop', busy);
+  send.innerHTML = icon(busy ? 'stop' : 'up');
+  send.setAttribute('aria-label', busy ? 'Parar' : 'Enviar');
+  send.disabled = false;
+}
+
+async function send() {
+  const input = $('#input');
+  const message = input.value.trim();
+  if (!message || state.abort) return;
+  if (state.attachments.some(a => a.loading)) return alert('Espere os anexos terminarem de subir.');
+  const [model, variant] = $('#model').value.split(':');
+  const mode = $('#mode').value;
+  const attachments = state.attachments.map(a => a.path);
+  const names = state.attachments.map(a => a.name);
+  input.value = '';
+  autosize();
+  state.attachments = [];
+  renderAttachments();
+
+  $('#empty')?.remove();
+  $('#messages').append(userMsg(names.length ? `${message}\n\n📎 ${names.join(', ')}` : message));
+  const modelName = state.models.find(m => m.id === model)?.name || model;
+  const a = assistantMsg(model);
+  a.wrap.querySelector('.body').classList.add('cursor');
+  scrollDown(true);
+
+  state.abort = new AbortController();
+  setBusy(true);
   try {
     const res = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversationId: state.conversationId, model: state.model, message: text }),
+      body: JSON.stringify({ conversationId: state.current?.id, projectId: state.newProjectId, model, variant, mode, message, attachments }),
+      signal: state.abort.signal,
     });
-    if (!res.ok) throw new Error((await res.json()).error);
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = '';
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      const events = buf.split('\n\n');
-      buf = events.pop();
-      for (const raw of events) {
-        const event = raw.match(/^event: (.*)$/m)?.[1];
-        const data = JSON.parse(raw.match(/^data: (.*)$/m)?.[1] || '{}');
-        if (event === 'start' && !state.conversationId) {
-          state.conversationId = data.conversationId;
-          $('#conv-title').textContent = slug(text);
-          loadConversations();
-        }
-        if (event === 'delta') {
-          full += data.text;
-          body.innerHTML = render(full);
-          $('#messages').scrollTop = $('#messages').scrollHeight;
-        }
-        if (event === 'error') addMessage('error', data.message);
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `erro ${res.status}`);
+    for await (const { event, data } of sse(res)) {
+      if (event === 'start' && !state.current) {
+        state.current = { id: data.conversationId, title: message.split('\n')[0].slice(0, 60), project_id: data.projectId };
+        renderHeader();
+        loadSidebar();
       }
+      if (event === 'text') a.addText(data.text);
+      if (event === 'tool') a.addTool(data);
+      if (event === 'tool_done') a.setTool(data.id, data.denied ? 'denied' : data.error ? 'error' : 'done');
+      if (event === 'permission') a.askPermission(data, modelName);
+      if (event === 'error') throw new Error(data.message);
+      scrollDown();
     }
+    if (!a.text && !a.wrap.querySelector('.tool')) a.setText('(sem resposta)');
   } catch (err) {
-    addMessage('error', err.message);
+    if (err.name !== 'AbortError') {
+      a.wrap.classList.add('error');
+      a.setText(`${a.text}\n\n**Erro:** ${err.message}`);
+    }
   } finally {
-    body.classList.remove('cursor');
-    if (!full) body.parentElement.remove();
-    state.busy = false;
-    $('#send').disabled = false;
-    $('#input').focus();
+    a.wrap.querySelector('.body').classList.remove('cursor');
+    a.finishTools();
+    a.wrap.querySelectorAll('.permission:not(.answered) .buttons').forEach(b => b.replaceWith(el('div', 'answer', 'Cancelado')));
+    state.abort = null;
+    setBusy(false);
+    loadSidebar();
+    input.focus();
   }
 }
 
-$('#composer').onsubmit = (e) => {
+$('#composer').onsubmit = e => {
   e.preventDefault();
-  const text = $('#input').value.trim();
-  if (!text || state.busy) return;
-  $('#input').value = '';
-  $('#input').style.height = 'auto';
-  send(text);
+  if (state.abort) state.abort.abort(); else send();
 };
-$('#input').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#composer').requestSubmit(); }
-});
-$('#input').addEventListener('input', (e) => {
-  e.target.style.height = 'auto';
-  e.target.style.height = e.target.scrollHeight + 'px';
-});
-$('#new-chat').onclick = newChat;
 
-loadModels();
-loadConversations();
+// ---------- input ----------
+function autosize() {
+  const input = $('#input');
+  input.style.height = 'auto';
+  input.style.height = `${input.scrollHeight}px`;
+}
+$('#input').addEventListener('input', autosize);
+$('#input').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer').requestSubmit(); }
+});
+
+// ---------- anexos ----------
+function renderAttachments() {
+  const ul = $('#attachments');
+  ul.replaceChildren(...state.attachments.map(a => {
+    const li = el('li', a.loading ? 'loading' : '');
+    li.append(el('span', null, a.name));
+    const rm = el('button', 'icon-btn');
+    rm.type = 'button';
+    rm.title = rm.ariaLabel = `Remover ${a.name}`;
+    rm.innerHTML = icon('x');
+    rm.onclick = () => { state.attachments = state.attachments.filter(x => x !== a); renderAttachments(); };
+    li.append(rm);
+    return li;
+  }));
+}
+
+async function attach(files) {
+  for (const file of files) {
+    const a = { name: file.name, loading: true };
+    state.attachments.push(a);
+    renderAttachments();
+    try {
+      const r = await api('/api/upload', { method: 'POST', headers: { 'X-File-Name': encodeURIComponent(file.name) }, body: file });
+      Object.assign(a, { path: r.path, loading: false });
+    } catch (err) {
+      state.attachments = state.attachments.filter(x => x !== a);
+      alert(`${file.name}: ${err.message}`);
+    }
+    renderAttachments();
+  }
+}
+$('#file').onchange = e => { attach([...e.target.files]); e.target.value = ''; };
+$('#input').addEventListener('paste', e => { if (e.clipboardData.files.length) { e.preventDefault(); attach([...e.clipboardData.files]); } });
+const composer = $('#composer');
+composer.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); composer.classList.add('dragging'); } });
+composer.addEventListener('dragleave', e => { if (!composer.contains(e.relatedTarget)) composer.classList.remove('dragging'); });
+composer.addEventListener('drop', e => { e.preventDefault(); composer.classList.remove('dragging'); attach([...e.dataTransfer.files]); });
+
+// Copiar blocos de código
+$('#messages').addEventListener('click', async e => {
+  const btn = e.target.closest('.copy');
+  if (!btn) return;
+  await navigator.clipboard.writeText(btn.closest('pre').querySelector('code').textContent);
+  btn.textContent = 'Copiado';
+  setTimeout(() => { btn.textContent = 'Copiar'; }, 1200);
+});
+
+// ---------- início ----------
+function greet() {
+  const h = new Date().getHours();
+  $('#greeting').textContent = `${h < 5 || h >= 18 ? 'Boa noite' : h < 12 ? 'Bom dia' : 'Boa tarde'}, João`;
+}
+
+const emptyEl = $('#empty');
+paintIcons();
+setTheme(document.documentElement.dataset.theme);
+greet();
+setBusy(false);
+try {
+  const { models, modes } = await api('/api/models');
+  Object.assign(state, { models, modes });
+  renderModelPick();
+  await loadSidebar();
+  renderHeader();
+} catch (err) {
+  $('#messages').append(el('p', 'hint', `Não consegui falar com o servidor: ${err.message}`));
+}
+$('#input').focus();

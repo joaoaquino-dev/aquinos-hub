@@ -1,0 +1,79 @@
+// Markdown → HTML, sem dependências. Todo texto passa por esc(): a saída pode ir para innerHTML.
+const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const safeUrl = u => /^(https?:|mailto:)/i.test(u);
+
+export function inline(src) {
+  const codes = [];
+  let s = src.replace(/`([^`\n]+)`/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`);
+  s = esc(s)
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, text, url) => safeUrl(url) ? `<a href="${url}" target="_blank" rel="noreferrer">${text}</a>` : text)
+    .replace(/(?<=^|[\s(])(https?:\/\/[^\s<)]+)/g, '<a href="$1" target="_blank" rel="noreferrer">$1</a>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/~~(.+?)~~/g, '<del>$1</del>')
+    .replace(/(?<![*\w])\*(?![\s*])(.+?)(?<!\s)\*(?!\*)/g, '<em>$1</em>')
+    .replace(/(?<!\w)_(?![\s_])(.+?)(?<!\s)_(?!\w)/g, '<em>$1</em>');
+  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[i])}</code>`);
+}
+
+const FENCE = /^\s*(```|~~~)\s*([\w+#.-]*)/;
+const LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+const isBlockStart = (line, next = '') => FENCE.test(line) || /^#{1,6}\s/.test(line) || /^>/.test(line) || LIST.test(line)
+  || /^\s*([-*_])(\s*\1){2,}\s*$/.test(line) || (line.includes('|') && TABLE_SEP.test(next));
+const cells = row => row.trim().replace(/^\||\|$/g, '').split('|').map(c => inline(c.trim()));
+
+export function render(src) {
+  const lines = String(src).replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i];
+    const fence = line.match(FENCE);
+    if (fence) {
+      const body = [];
+      for (i++; i < lines.length && !lines[i].trim().startsWith(fence[1]); i++) body.push(lines[i]);
+      i++; // fecha a cerca (ou passa do fim, se a resposta ainda está chegando)
+      out.push(`<pre><div class="code-head"><span>${esc(fence[2] || 'código')}</span><button class="copy" type="button">Copiar</button></div><code>${esc(body.join('\n'))}</code></pre>`);
+    } else if (!line.trim()) {
+      i++;
+    } else if (/^#{1,6}\s/.test(line)) {
+      const [, hashes, text] = line.match(/^(#{1,6})\s+(.*)$/);
+      out.push(`<h${hashes.length}>${inline(text)}</h${hashes.length}>`);
+      i++;
+    } else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
+      out.push('<hr>');
+      i++;
+    } else if (/^>/.test(line)) {
+      const body = [];
+      for (; i < lines.length && /^>/.test(lines[i]); i++) body.push(lines[i].replace(/^>\s?/, ''));
+      out.push(`<blockquote>${render(body.join('\n'))}</blockquote>`);
+    } else if (line.includes('|') && TABLE_SEP.test(lines[i + 1] || '')) {
+      const head = cells(line);
+      const rows = [];
+      for (i += 2; i < lines.length && lines[i].includes('|') && lines[i].trim(); i++) rows.push(cells(lines[i]));
+      out.push(`<div class="table"><table><thead><tr>${head.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${
+        rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+    } else if (LIST.test(line)) {
+      const base = line.match(LIST)[1].length;
+      const ordered = /\d/.test(line.match(LIST)[2]);
+      const items = [];
+      for (; i < lines.length; i++) {
+        const l = lines[i];
+        const m = l.match(LIST);
+        if (m && m[1].length <= base + 1) items.push([m[3]]);
+        else if (l.trim() && (/^\s/.test(l) || !isBlockStart(l))) items.at(-1).push(l.replace(new RegExp(`^\\s{0,${base + 3}}`), ''));
+        else if (!l.trim() && LIST.test(lines[i + 1] || '') && lines[i + 1].match(LIST)[1].length >= base) continue;
+        else break;
+      }
+      const li = items.map(([first, ...rest]) => {
+        const sub = rest.length ? render(rest.join('\n')) : '';
+        return `<li>${inline(first)}${sub}</li>`;
+      });
+      out.push(ordered ? `<ol>${li.join('')}</ol>` : `<ul>${li.join('')}</ul>`);
+    } else {
+      const para = [];
+      for (; i < lines.length && lines[i].trim() && !(para.length && isBlockStart(lines[i], lines[i + 1])); i++) para.push(lines[i]);
+      out.push(`<p>${para.map(inline).join('<br>')}</p>`);
+    }
+  }
+  return out.join('\n');
+}

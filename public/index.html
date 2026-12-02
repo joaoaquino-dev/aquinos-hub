@@ -1,46 +1,66 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Aquino's Hub</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' fill='%230B0A10'/><text x='2' y='12' font-family='monospace' font-size='11' fill='%23A855F7'>&gt;_</text></svg>" />
-  <link rel="stylesheet" href="/style.css" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.json">
+  <meta name="theme-color" content="#262624">
+  <script>document.documentElement.dataset.theme = localStorage.theme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');</script>
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <aside id="sidebar">
-    <div class="brand"><span class="prompt">&gt;_</span> aquino's<b>hub</b></div>
-    <button id="new-chat">+ nova sessão</button>
-    <div class="label">// histórico</div>
-    <ul id="conversations"></ul>
-    <div class="foot">127.0.0.1 · local</div>
+    <div class="side-top">
+      <div class="brand"><img src="/icon.svg" alt=""> Aquino's Hub</div>
+      <button id="new-chat" class="side-btn primary" type="button"><span data-icon="plus"></span> Nova conversa</button>
+    </div>
+    <nav class="side-scroll">
+      <div class="side-section">
+        <div class="side-label">Projetos <button id="add-project" class="icon-btn" type="button" title="Adicionar pasta" aria-label="Adicionar pasta"><span data-icon="plus"></span></button></div>
+        <ul id="projects"></ul>
+      </div>
+      <div class="side-section">
+        <div class="side-label">Conversas</div>
+        <ul id="chats"></ul>
+      </div>
+    </nav>
+    <div class="side-bottom">
+      <button id="theme" class="side-btn" type="button"><span data-icon="theme"></span> <span id="theme-label">Tema</span></button>
+    </div>
   </aside>
 
-  <main>
-    <header>
-      <div class="path">aquino@hub:~/<span id="conv-title">nova-sessao</span>$</div>
-      <div class="models" id="models"></div>
+  <main id="main">
+    <header id="topbar">
+      <button id="menu" class="icon-btn" type="button" aria-label="Mostrar conversas"><span data-icon="menu"></span></button>
+      <button id="title" type="button" title="Renomear">Nova conversa</button>
+      <span id="where" class="chip"></span>
     </header>
 
-    <section id="messages">
-      <div class="empty" id="empty">
-        <pre class="logo">
- _              _           _       _  _      _
- /_\  __ _ _  _(_)_ _  ___ ( )___  | || |_  _| |__
-/ _ \/ _` | || | | ' \/ _ \|/(_-<  | __ | || | '_ \
-/_/ \_\__, |\_,_|_|_||_\___/  /__/  |_||_|\_,_|_.__/
-        |_|</pre>
-        <p>escolha um modelo e digite. <kbd>Enter</kbd> envia, <kbd>Shift+Enter</kbd> quebra linha.</p>
+    <section id="messages" aria-live="polite">
+      <div id="empty">
+        <h1 id="greeting">Olá, João</h1>
+        <p>Converse com o Claude ou o Antigravity. Escolha uma pasta de projeto para eles lerem, editarem arquivos e rodarem comandos, sempre com a sua aprovação.</p>
       </div>
     </section>
 
     <form id="composer">
-      <span class="caret">$</span>
-      <textarea id="input" rows="1" placeholder="digite sua mensagem_" autofocus></textarea>
-      <button type="submit" id="send">enviar ↵</button>
+      <div id="drop-hint">Solte os arquivos para anexar</div>
+      <ul id="attachments"></ul>
+      <textarea id="input" rows="1" placeholder="Pergunte qualquer coisa..." autocomplete="off"></textarea>
+      <div class="composer-bar">
+        <label class="icon-btn" title="Anexar arquivos" aria-label="Anexar arquivos"><span data-icon="clip"></span><input id="file" type="file" multiple hidden></label>
+        <select id="project-pick" title="Pasta de trabalho"></select>
+        <span class="grow"></span>
+        <select id="mode" title="Aprovação de ações"></select>
+        <select id="model" title="Modelo"></select>
+        <button id="send" type="submit" aria-label="Enviar"><span data-icon="up"></span></button>
+      </div>
     </form>
+    <p class="hint">O hub roda só neste PC. Os agentes podem errar: confira antes de aprovar.</p>
   </main>
 
-  <script src="/app.js"></script>
+  <script type="module" src="/app.js"></script>
 </body>
 </html>

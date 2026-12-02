@@ -19,8 +19,8 @@ export const MODELS = [
     { id: 'gemini-4-neon-high', name: 'Gemini 4 Neon' },
     { id: 'gemini-4-carbon-high', name: 'Gemini 4 Carbon' },
     { id: 'gemini-4-hydrogen-high', name: 'Gemini 4 Hydrogen' },
-    { id: 'claude-sonnet-5-5-medium', name: 'Claude Sonnet 5.5' },
-    { id: 'claude-opus-5-5-high', name: 'Claude Opus 5.5' },
+    { id: 'claude-sonnet-5-5-medium', name: 'Claude Sonnet 5.5 (via agy)' },
+    { id: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (via agy)' },
   ] },
 ];
 // Modo de aprovação: id do hub → nome no Claude Code e no agy
