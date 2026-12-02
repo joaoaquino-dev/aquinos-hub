@@ -15,6 +15,7 @@ const SCRATCH = join(db.DATA_DIR, 'workspace'); // pasta das conversas sem proje
 mkdirSync(SCRATCH, { recursive: true });
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json' };
 const pendingPermissions = new Map(); // id → resolve(boolean)
+let limits = null; // último uso do plano do Claude que o CLI informou (o agy não informa)
 
 function json(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -78,7 +79,7 @@ async function chat(req, res) {
       model, variant, effort, mode, history, message: text, cwd,
       session: conv?.[`${model}_session`],
       addDirs: files.length ? [UPLOADS] : [],
-      onEvent: e => send(e.type, e),
+      onEvent: e => { if (e.type === 'limits') limits = { ...e, at: Date.now() }; send(e.type, e); },
       askPermission: e => new Promise(ok => {
         const pid = randomUUID();
         mine.add(pid);
@@ -88,7 +89,7 @@ async function chat(req, res) {
       signal: abort.signal,
     });
     if (result.sessionId) db.setSession(id, model, result.sessionId);
-    db.addMessage(id, 'assistant', result.text, model, result.tools);
+    db.addMessage(id, 'assistant', result.text, model, result.tools, result.meta);
     db.touchConversation(id, model);
     send('end', { conversationId: id });
   } catch (err) {
@@ -158,6 +159,7 @@ const server = http.createServer(async (req, res) => {
   const proj = pathname.match(/^\/api\/projects\/(\d+)$/);
   try {
     if (method === 'GET' && pathname === '/api/models') return json(res, 200, { models: MODELS, efforts: EFFORTS, modes: MODES.map(({ id, name }) => ({ id, name })) });
+    if (method === 'GET' && pathname === '/api/limits') return json(res, 200, limits);
     if (method === 'GET' && pathname === '/api/projects') return json(res, 200, db.listProjects());
     if (method === 'POST' && pathname === '/api/projects') return await addProject(req, res);
     if (proj && method === 'DELETE') return db.removeProject(Number(proj[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'projeto não encontrado' });

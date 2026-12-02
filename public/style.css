@@ -281,3 +281,9 @@ code, pre, textarea.mono { font-family: "Cascadia Code", Consolas, ui-monospace,
 #settings[open] { animation: pop .22s var(--ease); }
 #settings[open]::backdrop { animation: fade .22s ease-out; }
 @media (max-width: 760px) { #sidebar { transition: transform .28s var(--ease); } }
+
+/* modelo real e tokens */
+.meta { color: var(--muted); font-size: 12px; margin-top: 8px; }
+.meta:empty { display: none; }
+.meta.warn { color: var(--danger); }
+.limits { color: var(--muted); font-size: 12px; padding: 4px 10px 8px; }
