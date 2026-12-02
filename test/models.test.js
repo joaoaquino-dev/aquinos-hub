@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MODELS, isModel, isVariant, isMode, isEffort, buildPrompt, toolTitle, claudeEvents, agyEvents } from '../src/models.js';
+import { MODELS, isModel, isVariant, isMode, isEffort, buildPrompt, toolTitle, claudeEvents, agyEvents, missedTurns } from '../src/models.js';
 
 test('modelos, versões e modos válidos', () => {
   assert.deepEqual(MODELS.map(m => m.id), ['claude', 'gemini']);
@@ -58,4 +58,13 @@ test('agy (ACP): texto, ferramenta, fim e pedido de permissão', () => {
   const options = [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }];
   assert.deepEqual(agyEvents({ id: '1', method: 'session/request_permission', params: { toolCall: { toolCallId: 'c2', name: 'run_command', title: 'dir', rawInput: {} }, options } }),
     [{ type: 'permission', requestId: '1', id: 'c2', name: 'run_command', title: 'dir', input: {}, options }]);
+});
+
+test('sessão retomada recebe as falas da outra IA que ela não viu', () => {
+  const h = [{ role: 'user', content: 'a' }, { role: 'assistant', model: 'claude', content: 'b' },
+    { role: 'user', content: 'c' }, { role: 'assistant', model: 'gemini', content: 'd' }];
+  assert.deepEqual(missedTurns(h, 'claude'), h.slice(2));
+  assert.deepEqual(missedTurns(h, 'gemini'), []);
+  assert.equal(buildPrompt(missedTurns(h, 'gemini'), 'e'), 'e');
+  assert.deepEqual(claudeEvents({ type: 'result', result: 'uso: 10%' }), [{ type: 'result', text: 'uso: 10%' }]);
 });

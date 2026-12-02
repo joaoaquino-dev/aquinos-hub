@@ -46,6 +46,12 @@ export function buildPrompt(history, message) {
   return `${turns.join('\n\n')}\n\n[usuário]\n${message}`;
 }
 
+// Na sessão retomada o CLI só conhece as próprias respostas: devolve o que veio depois da última dele.
+export function missedTurns(history, model) {
+  const last = history.findLastIndex(m => m.role === 'assistant' && m.model === model);
+  return history.slice(last + 1);
+}
+
 // Resumo de uma linha do que a ferramenta vai fazer (caminho, comando, url...)
 export function toolTitle(input = {}) {
   const v = input.command || input.file_path || input.notebook_path || input.url || input.pattern || input.query || input.path || input.description || '';
@@ -69,6 +75,8 @@ export function claudeEvents(ev) {
     const r = ev.request;
     out.push({ type: 'permission', requestId: ev.request_id, id: r.tool_use_id, name: r.tool_name, title: toolTitle(r.input) || r.description || '', input: r.input });
   }
+  // Comandos como /usage não geram texto em stream: a saída vem só no result.
+  if (ev.type === 'result' && !ev.is_error && ev.result) out.push({ type: 'result', text: ev.result });
   if (ev.type === 'result' && ev.is_error) out.push({ type: 'error', message: ev.result || ev.errors?.join('\n') || 'erro no claude' });
   return out;
 }
@@ -219,12 +227,12 @@ async function runGemini({ cwd, session, variant, effort, mode, prompt, emit, as
  */
 export async function run({ model, variant, effort, mode = 'default', history, message, session, cwd, addDirs, onEvent, askPermission, signal }) {
   const resume = session && SESSION_RE.test(session) ? session : null;
-  // shortcut: com sessão retomada, o CLI não vê as respostas do outro modelo dadas depois; mandar o trecho que falta se isso incomodar.
-  const prompt = resume ? message : buildPrompt(history, message);
+  const prompt = buildPrompt(resume ? missedTurns(history, model) : history, message);
   let text = '', sessionId = resume;
   const tools = new Map();
   const emit = e => {
     if (e.type === 'session') { sessionId = e.id; return; }
+    if (e.type === 'result') { if (text) return; e = { type: 'text', text: e.text }; }
     if (e.type === 'text') text += e.text;
     if (e.type === 'tool' && tools.has(e.id)) return; // o mesmo tool_use chega de novo em mensagens repetidas
     if (e.type === 'tool') tools.set(e.id, { name: e.name, title: e.title, status: 'running' });
