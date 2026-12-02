@@ -1,93 +1,201 @@
-// Aquino's Hub — servidor local (fase 1)
-// Sem dependências: usa só módulos nativos do Node 22+.
-const http = require('node:http');
-const fs = require('node:fs');
-const path = require('node:path');
-const db = require('./src/db');
-const { runModel, MODELS } = require('./src/models');
+import http from 'node:http';
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
+import { mkdirSync } from 'node:fs';
+import { join, extname, normalize, sep, basename, isAbsolute, resolve } from 'node:path';
+import * as db from './src/db.js';
+import { MODELS, MODES, EFFORTS, isModel, isVariant, isMode, isEffort, run } from './src/models.js';
 
-const PORT = process.env.PORT || 3777;
-const HOST = '127.0.0.1'; // só a sua máquina acessa
-const PUBLIC = path.join(__dirname, 'public');
-const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml' };
+const HOST = '127.0.0.1';
+const PORT = Number(process.env.PORT) || 3777;
+const PUBLIC = join(import.meta.dirname, 'public');
+const UPLOADS = join(db.DATA_DIR, 'uploads');
+const SCRATCH = join(db.DATA_DIR, 'workspace'); // pasta das conversas sem projeto
+mkdirSync(SCRATCH, { recursive: true });
+const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json' };
+const pendingPermissions = new Map(); // id → resolve(boolean)
 
 function json(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(data));
 }
 
-function readBody(req) {
-  return new Promise((resolve, reject) => {
-    let body = '';
-    req.on('data', (c) => { body += c; if (body.length > 1e6) req.destroy(); });
-    req.on('end', () => { try { resolve(body ? JSON.parse(body) : {}); } catch (e) { reject(e); } });
+async function readBody(req, limit) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new Error('corpo grande demais');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+const readJson = async req => JSON.parse((await readBody(req, 1_000_000)).toString('utf8') || '{}');
+const isDir = async p => (await stat(p).catch(() => null))?.isDirectory() ?? false;
+
+async function chat(req, res) {
+  let input;
+  try { input = await readJson(req); } catch { return json(res, 400, { error: 'JSON inválido' }); }
+  const { model, message, variant, effort, mode = 'default', attachments = [] } = input;
+  if (!isModel(model)) return json(res, 400, { error: 'modelo inválido' });
+  if (variant && !isVariant(model, variant)) return json(res, 400, { error: 'versão de modelo inválida' });
+  if (effort && !isEffort(effort)) return json(res, 400, { error: 'nível de raciocínio inválido' });
+  if (!isMode(mode)) return json(res, 400, { error: 'modo inválido' });
+  if (typeof message !== 'string' || !message.trim()) return json(res, 400, { error: 'mensagem vazia' });
+  // Anexo só vale se for um arquivo que o próprio hub salvou em data/uploads.
+  const files = Array.isArray(attachments) ? attachments.map(a => resolve(String(a))) : [];
+  if (files.some(f => !f.startsWith(UPLOADS + sep))) return json(res, 400, { error: 'anexo inválido' });
+
+  let id = input.conversationId ? Number(input.conversationId) : null;
+  const conv = id ? db.getConversation(id) : null;
+  if (id && !conv) return json(res, 404, { error: 'conversa não encontrada' });
+  const projectId = conv ? conv.project_id : (input.projectId ? Number(input.projectId) : null);
+  const project = projectId ? db.getProject(projectId) : null;
+  if (projectId && !project) return json(res, 404, { error: 'projeto não encontrado' });
+  const cwd = project ? project.path : SCRATCH;
+  if (!(await isDir(cwd))) return json(res, 400, { error: `pasta não existe mais: ${cwd}` });
+
+  const history = id ? db.getMessages(id) : [];
+  const text = files.length ? `${message}\n\nArquivos anexados:\n${files.map(f => `- ${f}`).join('\n')}` : message;
+  if (!id) id = db.createConversation(message.trim().split('\n')[0].slice(0, 60), model, projectId);
+  db.addMessage(id, 'user', text);
+  db.touchConversation(id, model);
+
+  // Janela fechada / fetch abortado → mata o CLI e nega o que estiver esperando aprovação.
+  const abort = new AbortController();
+  const mine = new Set();
+  res.on('close', () => {
+    if (!res.writableFinished) abort.abort();
+    for (const pid of mine) { pendingPermissions.get(pid)?.(false); pendingPermissions.delete(pid); }
   });
+
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+  const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  send('start', { conversationId: id, model, projectId });
+  try {
+    const result = await run({
+      model, variant, effort, mode, history, message: text, cwd,
+      session: conv?.[`${model}_session`],
+      addDirs: files.length ? [UPLOADS] : [],
+      onEvent: e => send(e.type, e),
+      askPermission: e => new Promise(ok => {
+        const pid = randomUUID();
+        mine.add(pid);
+        pendingPermissions.set(pid, allow => { mine.delete(pid); ok(allow); });
+        send('permission', { id: pid, toolId: e.id, name: e.name, title: e.title, input: e.input });
+      }),
+      signal: abort.signal,
+    });
+    if (result.sessionId) db.setSession(id, model, result.sessionId);
+    db.addMessage(id, 'assistant', result.text, model, result.tools);
+    db.touchConversation(id, model);
+    send('end', { conversationId: id });
+  } catch (err) {
+    if (!abort.signal.aborted) send('error', { message: err.message });
+  }
+  res.end();
 }
 
-function serveStatic(req, res) {
-  const url = req.url === '/' ? '/index.html' : req.url.split('?')[0];
-  const file = path.normalize(path.join(PUBLIC, url));
-  if (!file.startsWith(PUBLIC)) return json(res, 403, { error: 'proibido' });
-  fs.readFile(file, (err, data) => {
-    if (err) return json(res, 404, { error: 'não encontrado' });
-    res.writeHead(200, { 'Content-Type': (TYPES[path.extname(file)] || 'text/plain') + '; charset=utf-8' });
+async function upload(req, res) {
+  // Nome vem num header próprio: força preflight de CORS, então outro site não consegue enviar arquivo.
+  const name = basename(decodeURIComponent(req.headers['x-file-name'] || '')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 120);
+  if (!name || name === '.' || name === '..') return json(res, 400, { error: 'nome de arquivo inválido' });
+  let data;
+  try { data = await readBody(req, 25_000_000); } catch { return json(res, 413, { error: 'arquivo maior que 25 MB' }); }
+  const dir = join(UPLOADS, randomUUID());
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, name);
+  await writeFile(path, data);
+  json(res, 200, { name, path });
+}
+
+// Seletor de pasta nativo do Windows (o navegador não entrega o caminho real da pasta).
+function pickFolder() {
+  const script = `Add-Type -AssemblyName System.Windows.Forms
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$d = New-Object System.Windows.Forms.FolderBrowserDialog
+$d.Description = 'Escolha a pasta do projeto'
+$d.ShowNewFolderButton = $true
+$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }
+if ($d.ShowDialog($owner) -eq 'OK') { $d.SelectedPath }`;
+  return new Promise(ok => execFile('powershell.exe', ['-NoProfile', '-STA', '-Command', script], { encoding: 'utf8', windowsHide: false },
+    (err, out) => ok(err ? null : out.trim() || null)));
+}
+
+async function addProject(req, res) {
+  let input;
+  try { input = await readJson(req); } catch { return json(res, 400, { error: 'JSON inválido' }); }
+  const path = input.pick ? await pickFolder() : String(input.path || '').trim();
+  if (!path) return json(res, 200, { cancelled: true });
+  if (!isAbsolute(path) || !(await isDir(path))) return json(res, 400, { error: 'pasta não encontrada' });
+  const full = resolve(path);
+  json(res, 200, db.addProject(basename(full) || full, full));
+}
+
+async function serveStatic(pathname, res) {
+  const file = normalize(join(PUBLIC, decodeURIComponent(pathname === '/' ? '/index.html' : pathname)));
+  if (!file.startsWith(PUBLIC + sep)) return json(res, 403, { error: 'proibido' });
+  try {
+    const data = await readFile(file);
+    res.writeHead(200, { 'Content-Type': `${TYPES[extname(file)] || 'application/octet-stream'}; charset=utf-8` });
     res.end(data);
-  });
+  } catch {
+    json(res, 404, { error: 'não encontrado' });
+  }
 }
 
 const server = http.createServer(async (req, res) => {
+  // Só o próprio host: bloqueia DNS rebinding vindo de outros sites abertos no navegador.
+  if (![`${HOST}:${PORT}`, `localhost:${PORT}`].includes(req.headers.host)) return json(res, 403, { error: 'host não permitido' });
+  const { pathname } = new URL(req.url, `http://${HOST}`);
+  const { method } = req;
+  // Exigir JSON impede que outro site dispare ações com um <form> simples (CSRF).
+  if (method === 'POST' && pathname !== '/api/upload' && !req.headers['content-type']?.startsWith('application/json')) {
+    return json(res, 415, { error: 'use application/json' });
+  }
+  const conv = pathname.match(/^\/api\/conversations\/(\d+)$/);
+  const proj = pathname.match(/^\/api\/projects\/(\d+)$/);
   try {
-    const { pathname } = new URL(req.url, `http://${HOST}`);
-
-    if (req.method === 'GET' && pathname === '/api/models') return json(res, 200, MODELS);
-    if (req.method === 'GET' && pathname === '/api/conversations') return json(res, 200, db.listConversations());
-
-    const m = pathname.match(/^\/api\/conversations\/(\d+)$/);
-    if (m && req.method === 'GET') return json(res, 200, db.getConversation(Number(m[1])));
-    if (m && req.method === 'DELETE') { db.deleteConversation(Number(m[1])); return json(res, 200, { ok: true }); }
-
-    if (req.method === 'POST' && pathname === '/api/chat') {
-      const { conversationId, model, message } = await readBody(req);
-      if (!MODELS.find((x) => x.id === model)) return json(res, 400, { error: 'modelo inválido' });
-      if (!message || !message.trim()) return json(res, 400, { error: 'mensagem vazia' });
-
-      const conv = conversationId ? db.getConversation(conversationId) : db.createConversation(model, message);
-      if (!conv) return json(res, 404, { error: 'conversa não encontrada' });
-      const history = db.getMessages(conv.id);
-      db.addMessage(conv.id, 'user', message, model);
-
-      // Streaming via Server-Sent Events
-      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
-      const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-      send('start', { conversationId: conv.id });
-
-      let full = '';
-      const job = runModel({
-        model, message, history,
-        sessionId: conv.claude_session,
-        onText: (t) => { full += t; send('delta', { text: t }); },
-        onSession: (id) => db.setClaudeSession(conv.id, id),
-      });
-      req.on('close', () => job.cancel());
-      try {
-        await job.done;
-        db.addMessage(conv.id, 'assistant', full, model);
-        send('end', { ok: true });
-      } catch (err) {
-        if (full) db.addMessage(conv.id, 'assistant', full, model);
-        send('error', { message: err.message });
-      }
-      return res.end();
+    if (method === 'GET' && pathname === '/api/models') return json(res, 200, { models: MODELS, efforts: EFFORTS, modes: MODES.map(({ id, name }) => ({ id, name })) });
+    if (method === 'GET' && pathname === '/api/projects') return json(res, 200, db.listProjects());
+    if (method === 'POST' && pathname === '/api/projects') return await addProject(req, res);
+    if (proj && method === 'DELETE') return db.removeProject(Number(proj[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'projeto não encontrado' });
+    if (method === 'GET' && pathname === '/api/conversations') return json(res, 200, db.listConversations());
+    if (conv && method === 'GET') {
+      const c = db.getConversation(Number(conv[1]));
+      if (!c) return json(res, 404, { error: 'conversa não encontrada' });
+      const { claude_session, gemini_session, ...pub } = c;
+      return json(res, 200, { ...pub, messages: db.getMessages(c.id) });
     }
-
-    if (req.method === 'GET') return serveStatic(req, res);
-    json(res, 404, { error: 'rota não encontrada' });
+    if (conv && method === 'PATCH') {
+      const { title } = await readJson(req);
+      if (typeof title !== 'string' || !title.trim()) return json(res, 400, { error: 'título vazio' });
+      return db.renameConversation(Number(conv[1]), title.trim().slice(0, 120)) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'conversa não encontrada' });
+    }
+    if (conv && method === 'DELETE') {
+      return db.deleteConversation(Number(conv[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'conversa não encontrada' });
+    }
+    if (method === 'POST' && pathname === '/api/upload') {
+      if (!req.headers['x-file-name']) return json(res, 400, { error: 'falta X-File-Name' });
+      return await upload(req, res);
+    }
+    if (method === 'POST' && pathname === '/api/permission') {
+      const { id, allow } = await readJson(req);
+      const resolveFn = pendingPermissions.get(id);
+      if (!resolveFn) return json(res, 404, { error: 'pedido não está mais pendente' });
+      pendingPermissions.delete(id);
+      resolveFn(allow === true);
+      return json(res, 200, { ok: true });
+    }
+    if (method === 'POST' && pathname === '/api/chat') return await chat(req, res);
+    if (method === 'GET' && !pathname.startsWith('/api/')) return await serveStatic(pathname, res);
+    json(res, 404, { error: 'não encontrado' });
   } catch (err) {
     console.error(err);
-    if (!res.headersSent) json(res, 500, { error: err.message });
+    if (!res.headersSent) json(res, 500, { error: 'erro interno' });
+    else res.end();
   }
 });
 
-server.listen(PORT, HOST, () => {
-  console.log(`\n  aquino@hub:~$ online em http://${HOST}:${PORT}\n`);
-});
+server.listen(PORT, HOST, () => console.log(`aquino's hub → http://${HOST}:${PORT}`));
