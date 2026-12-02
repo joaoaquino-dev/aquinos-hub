@@ -67,6 +67,7 @@ test('sessão retomada recebe as falas da outra IA que ela não viu', () => {
   assert.deepEqual(missedTurns(h, 'gemini'), []);
   assert.equal(buildPrompt(missedTurns(h, 'gemini'), 'e'), 'e');
   assert.deepEqual(claudeEvents({ type: 'result', result: 'uso: 10%' }), [{ type: 'result', text: 'uso: 10%' }]);
+});
 
 test('modelo real, tokens e uso do plano', () => {
   assert.deepEqual(claudeEvents({ type: 'system', subtype: 'init', model: 'claude-haiku-5-5' }), [{ type: 'model', id: 'claude-haiku-5-5' }]);
