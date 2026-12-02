@@ -288,6 +288,12 @@ function assistantMsg(model) {
       const card = el('div', 'permission');
       card.append(el('div', 'q', `${modelName} quer: ${toolName(p.name)}`));
       if (p.title) card.append(el('div', 'what', p.title));
+      // Prévia do que muda: trecho trocado numa edição, começo do arquivo numa criação
+      const i = p.input || {};
+      const lines = (s, sign) => String(s).split('\n').slice(0, 30).map(l => `${sign} ${l}`).join('\n');
+      const preview = typeof i.old_string === 'string' ? `${lines(i.old_string, '-')}\n${lines(i.new_string ?? '', '+')}`
+        : typeof i.content === 'string' ? lines(i.content, '+') : '';
+      if (preview) card.append(el('pre', 'preview', preview));
       const det = el('details');
       det.append(el('summary', null, 'Detalhes'), el('pre', null, JSON.stringify(p.input, null, 2)));
       const buttons = el('div', 'buttons');
