@@ -247,4 +247,37 @@ code, pre, textarea.mono { font-family: "Cascadia Code", Consolas, ui-monospace,
   #messages { padding: 8px 12px 20px; }
   .chip { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after, ::backdrop { animation: none !important; transition: none !important; } }
+
+/* ---------- movimento: curto, suave, só transform/opacity para manter 60fps ---------- */
+:root { --ease: cubic-bezier(.2, .8, .2, 1); }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes pop { from { opacity: 0; transform: translateY(6px) scale(.97); } }
+.msg, .tool, .permission, #attachments li { animation: rise .32s var(--ease) both; }
+.msg.user { animation-duration: .24s; }
+#messages.history { animation: fade .25s ease-out; }
+#messages.history .msg, #messages.history .tool { animation: none; }
+#empty { animation: rise .5s var(--ease) both; }
+.permission.answered { transition: border-color .25s; border-color: var(--border); }
+.permission .answer { animation: fade .2s ease-out; }
+.tool, .tool .status { transition: color .2s, border-color .2s; }
+
+/* "pensando…": três pontos enquanto não chegou texto; depois volta o ponto pulsando no fim */
+.body.cursor:empty::after { width: auto; height: 8px; background: radial-gradient(circle, var(--muted) 3px, #0000 3.5px) 0 0 / 12px 8px repeat-x; width: 36px; border-radius: 0; animation: dots 1.2s infinite ease-in-out; }
+@keyframes dots { 50% { opacity: .35; transform: translateX(2px); } }
+.body.cursor > :last-child::after { content: ""; display: inline-block; width: 8px; height: 8px; margin-left: 4px; border-radius: 50%; background: var(--accent); animation: pulse 1s infinite; vertical-align: middle; }
+.body.cursor:not(:empty)::after { display: none; }
+
+/* micro-interações */
+.side-btn, .item, .icon-btn, .btn, .copy, .composer-bar select, #title { transition: background-color .15s, color .15s, transform .1s; }
+.side-btn:active, .icon-btn:active, .btn:active, #send:not(:disabled):active { transform: scale(.95); }
+#send { transition: background-color .2s, color .2s, opacity .2s, transform .1s; }
+#composer { transition: border-color .2s, box-shadow .2s; }
+#composer:focus-within { box-shadow: 0 4px 20px rgb(0 0 0 / .18); }
+.item .actions { animation: fade .15s; }
+
+/* configurações abrem com pop e fundo em fade */
+#settings[open] { animation: pop .22s var(--ease); }
+#settings[open]::backdrop { animation: fade .22s ease-out; }
+@media (max-width: 760px) { #sidebar { transition: transform .28s var(--ease); } }

@@ -234,6 +234,8 @@ async function openConversation(id) {
   state.current = c;
   const box = $('#messages');
   box.replaceChildren();
+  // histórico entra com um fade único; só mensagens novas animam uma a uma
+  box.classList.remove('history'); void box.offsetWidth; box.classList.add('history');
   for (const m of c.messages) {
     if (m.role === 'user') box.append(userMsg(m.content));
     else {
@@ -373,6 +375,7 @@ async function send() {
   renderAttachments();
 
   $('#empty')?.remove();
+  $('#messages').classList.remove('history');
   $('#messages').append(userMsg(names.length ? `${message}\n\n📎 ${names.join(', ')}` : message));
   const modelName = state.models.find(m => m.id === model)?.name || model;
   const a = assistantMsg(model);
