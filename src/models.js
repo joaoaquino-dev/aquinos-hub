@@ -39,6 +39,9 @@ export const isModel = id => MODELS.some(m => m.id === id);
 export const isVariant = (model, v) => MODELS.find(m => m.id === model)?.variants.some(x => x.id === v) ?? false;
 export const isMode = id => MODES.some(m => m.id === id);
 
+// Pediu 'sonnet' e veio 'claude-sonnet-5-5' está certo; pediu 'opus' e veio 'claude-sonnet-...' não.
+export const isMismatch = (requested, actual) => !!(requested && actual && !actual.includes(requested));
+
 // Histórico + nova mensagem em texto, para a primeira mensagem de um modelo na conversa.
 export function buildPrompt(history, message) {
   if (!history.length) return message;
@@ -66,6 +69,18 @@ export function toolTitle(input = {}) {
 export function claudeEvents(ev) {
   const out = [];
   if (ev.session_id) out.push({ type: 'session', id: ev.session_id });
+  // Modelo que de fato respondeu: o init diz o configurado, cada mensagem do assistant diz o que gerou.
+  if (ev.type === 'system' && ev.subtype === 'init' && ev.model) out.push({ type: 'model', id: ev.model });
+  if (ev.type === 'assistant' && ev.message?.model) out.push({ type: 'model', id: ev.message.model });
+  if (ev.type === 'result' && ev.usage) {
+    const u = ev.usage;
+    out.push({ type: 'usage', input: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), output: u.output_tokens || 0 });
+  }
+  // Uso do plano (janela de 5h e semanal), em fração de 0 a 1.
+  if (ev.type === 'rate_limit_event' && ev.rate_limit_info?.unifiedWindows) {
+    const w = ev.rate_limit_info.unifiedWindows;
+    out.push({ type: 'limits', windows: Object.fromEntries(Object.entries(w).map(([k, v]) => [k, { used: v.utilization, resetsAt: v.resetsAt }])) });
+  }
   if (ev.type === 'stream_event' && ev.event?.delta?.type === 'text_delta') out.push({ type: 'text', text: ev.event.delta.text });
   for (const c of (ev.type === 'assistant' || ev.type === 'user') && Array.isArray(ev.message?.content) ? ev.message.content : []) {
     if (c.type === 'tool_use') out.push({ type: 'tool', id: c.id, name: c.name, title: toolTitle(c.input), input: c.input });
@@ -86,6 +101,8 @@ export function agyEvents(msg) {
   const out = [];
   if (msg.method === 'session/update') {
     const u = msg.params?.update || {};
+    const m = u.sessionUpdate === 'config_option_update' && u.configOptions?.find(o => o.id === 'model');
+    if (m?.currentValue) out.push({ type: 'model', id: m.currentValue });
     if (u.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text') out.push({ type: 'text', text: u.content.text });
     if (u.sessionUpdate === 'tool_call') {
       const input = u.rawInput || u.args || {};
@@ -213,7 +230,8 @@ async function runGemini({ cwd, session, variant, effort, mode, prompt, emit, as
     if (effort) await call('session/set_config_option', { sessionId, configId: 'thought_level', value: effort }).catch(() => {});
     if (mode !== 'default') await call('session/set_mode', { sessionId, modeId: mode });
     live = true;
-    await call('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] });
+    const { usage: u } = await call('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] }) || {};
+    if (u) emit({ type: 'usage', input: (u.inputTokens || 0) + (u.cachedReadTokens || 0) + (u.cachedWriteTokens || 0), output: (u.outputTokens || 0) + (u.thoughtTokens || 0) });
   } finally {
     killTree(p.child);
   }
@@ -228,11 +246,13 @@ async function runGemini({ cwd, session, variant, effort, mode, prompt, emit, as
 export async function run({ model, variant, effort, mode = 'default', history, message, session, cwd, addDirs, onEvent, askPermission, signal }) {
   const resume = session && SESSION_RE.test(session) ? session : null;
   const prompt = buildPrompt(resume ? missedTurns(history, model) : history, message);
-  let text = '', sessionId = resume;
+  let text = '', sessionId = resume, modelId = null, usage = null;
   const tools = new Map();
   const emit = e => {
     if (e.type === 'session') { sessionId = e.id; return; }
     if (e.type === 'result') { if (text) return; e = { type: 'text', text: e.text }; }
+    if (e.type === 'model') { modelId = e.id; e.mismatch = isMismatch(variant, e.id); }
+    if (e.type === 'usage') usage = { input: (usage?.input || 0) + e.input, output: (usage?.output || 0) + e.output };
     if (e.type === 'text') text += e.text;
     if (e.type === 'tool' && tools.has(e.id)) return; // o mesmo tool_use chega de novo em mensagens repetidas
     if (e.type === 'tool') tools.set(e.id, { name: e.name, title: e.title, status: 'running' });
@@ -250,5 +270,5 @@ export async function run({ model, variant, effort, mode = 'default', history, m
   await runner({ cwd, session: resume, variant, effort, mode: modeName, prompt, addDirs, emit, askPermission: ask, signal });
   // O agy encerra o turno logo depois de uma ação negada, deixando ferramentas sem fim.
   for (const t of tools.values()) if (t.status === 'running') t.status = 'stopped';
-  return { text, sessionId, tools: [...tools.values()] };
+  return { text, sessionId, tools: [...tools.values()], meta: { modelId, requested: variant || null, mismatch: isMismatch(variant, modelId), usage } };
 }
