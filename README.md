@@ -1,39 +1,84 @@
-# >_ aquino's hub
+# Aquino's Hub
 
-App pessoal de IA que roda só no meu PC (`127.0.0.1:3777`) e junta o **Claude** e o **Gemini** num lugar só, usando as minhas assinaturas pelos CLIs oficiais. Nenhuma chave de API.
+**App desktop local que junta o Claude Code e o Antigravity (Gemini) numa interface só, com projetos por pasta, aprovação de cada ação do agente e zero dependências npm.**
 
-## Requisitos
+Usa as minhas assinaturas pelos CLIs oficiais (`claude` e `agy`), sem nenhuma chave de API, e roda só no meu PC (`127.0.0.1`).
 
-- Node.js 22.13+ (usa `node:sqlite`, nativo). Zero dependências npm.
-- [Claude Code](https://docs.claude.com/en/docs/claude-code) instalado e logado: rode `claude` uma vez e faça `/login`.
-- CLI do Antigravity (`agy`) instalado e logado com a conta do Google AI Pro. O Gemini CLI não aceita mais contas pessoais ("migrate to the Antigravity suite"), então o modelo `gemini` do Hub roda pelo `agy`.
+![Agente pedindo aprovação para editar um arquivo](docs/aprovacao.jpg)
 
-Se algum CLI não estiver no PATH, aponte o caminho por variável de ambiente: `CLAUDE_BIN` ou `GEMINI_BIN`. O `claude.exe` em `~/.local/bin` e o `agy.exe` em `%LOCALAPPDATA%\agy\bin` são achados sozinhos.
+![Resposta com as ações feitas, código e verificação](docs/resultado.jpg)
+
+## O que ele faz
+
+- **Projetos = pastas.** Escolho uma pasta pelo seletor nativo do Windows e cada projeto guarda as próprias conversas, como no Antigravity e no Claude Desktop.
+- **Agentes de verdade.** O Claude e o Antigravity leem e editam arquivos, buscam no código, rodam comandos e acessam a web dentro da pasta do projeto.
+- **Você aprova cada ação.** Antes de editar um arquivo ou rodar um comando, aparece um cartão com o alvo, a prévia do trecho alterado e os botões **Permitir** / **Negar**. Há também os modos "Aceitar edições" e "Só planejar".
+- **Escolha de modelo:** Claude Sonnet, Opus e Haiku; Gemini 4 (Neon, Carbon, Hydrogen) e Claude via Antigravity.
+- **Anexos** por botão, colar ou arrastar.
+- **Markdown completo** (código com botão copiar, tabelas, listas, citações), renderizado por um parser próprio que escapa todo HTML.
+- **Tema claro e escuro**, histórico em SQLite, botão de parar que encerra o processo do agente.
+- **Abre como app:** atalho na área de trabalho com ícone próprio, janela sem abas nem barra de endereço.
+
+## Decisões técnicas
+
+| Decisão | Por quê |
+|---|---|
+| Node.js puro, **sem dependências npm** | `node:http`, `node:sqlite`, `node:child_process` e `node:test` bastam. Nada para atualizar, nenhuma superfície de supply chain. |
+| CLIs oficiais em vez de API | Usa as assinaturas que já pago (Claude Pro, Google AI Pro), sem custo por token. |
+| Protocolos estruturados dos CLIs | Claude Code em `stream-json` com `--permission-prompt-tool stdio`; Antigravity pelo **Agent Client Protocol** (JSON-RPC sobre stdio). Os dois viram o mesmo formato de evento no servidor. |
+| Mensagem só pelo **stdin**, `spawn` sem shell | O texto do usuário nunca vira linha de comando: sem injeção de comando. |
+| SSE para streaming | Uma resposta HTTP por turno, com eventos `text`, `tool`, `permission`, `end`. Simples de depurar e sem WebSocket. |
+| Janela `--app` do navegador em vez de Electron | Experiência de app desktop sem baixar ~100 MB de dependências nem passo de build. |
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+  UI["Interface<br/>public/ (HTML, CSS, JS)"] -- "POST /api/chat (SSE)" --> S["server.js<br/>node:http"]
+  UI -- "POST /api/permission" --> S
+  S --> DB[("SQLite<br/>data/hub.db")]
+  S -- "stream-json via stdin/stdout" --> C["claude (Claude Code)"]
+  S -- "ACP JSON-RPC via stdio" --> A["agy acp (Antigravity)"]
+  C & A --> P["Pasta do projeto"]
+```
+
+- `src/models.js`: roda um turno do agente e traduz os eventos de cada CLI (`claudeEvents`, `agyEvents`) para um formato único. Pedidos de permissão ficam pendentes até a resposta da interface.
+- `server.js`: API REST + SSE, upload de anexos, seletor de pasta nativo e proteção contra DNS rebinding e CSRF.
+- `src/db.js`: projetos, conversas, mensagens e as ações de cada resposta, com migração automática de bancos antigos.
+- `public/md.js`: markdown → HTML seguro, testado contra XSS.
+
+## Segurança
+
+- Escuta só em `127.0.0.1` e recusa qualquer `Host` diferente (DNS rebinding).
+- Ações exigem `Content-Type: application/json` ou header próprio, o que bloqueia formulários de outros sites (CSRF).
+- Anexos só são aceitos se estiverem na pasta de uploads do próprio hub.
+- Modelo, versão e modo são validados contra listas fixas antes de chegar ao processo.
 
 ## Como rodar
+
+Requisitos: Windows, Node.js 22.13+, [Claude Code](https://docs.claude.com/en/docs/claude-code) logado (`claude` e depois `/login`) e o CLI do Antigravity (`agy`) logado. O `claude.exe` em `~/.local/bin` e o `agy.exe` em `%LOCALAPPDATA%\agy\bin` são encontrados sozinhos; em outro lugar, use `CLAUDE_BIN` / `GEMINI_BIN`.
+
+```powershell
+npm run atalho
+```
+
+Cria o atalho **Aquino's Hub** na área de trabalho e no menu Iniciar. Depois é só abrir pelo atalho. Para desenvolver:
 
 ```powershell
 npm start
 ```
 
-Abra http://127.0.0.1:3777. Testes: `npm test`.
-
-## Como funciona
-
-- `server.js` serve `public/` e a API:
-  - `GET /api/models`
-  - `GET /api/conversations`, `GET/DELETE /api/conversations/:id`
-  - `POST /api/chat {conversationId?, model, message}` → SSE com eventos `start`, `delta`, `end`, `error`
-- `src/models.js` chama os CLIs com `spawn`, sempre com a mensagem pelo **stdin**:
-  - Claude: `claude -p --output-format stream-json --verbose --include-partial-messages`, lendo os eventos linha a linha. O `session_id` fica salvo na conversa e as próximas mensagens usam `--resume <id>`.
-  - Gemini: `agy --input-format stream-json --output-format stream-json -p=`, com a mensagem num JSON pelo stdin. O texto vem de `step_update` do tipo `agent_response`, e o `conversation_id` salvo é usado com `--conversation <id>`.
-  - Se a página fecha no meio da resposta, o processo do CLI é encerrado.
-- `src/db.js`: histórico em SQLite em `data/hub.db` (fora do git).
-- O servidor só escuta em `127.0.0.1` e recusa outros `Host` (proteção contra DNS rebinding).
+```powershell
+npm test
+```
 
 ## Roadmap
 
-1. Chat com Claude e Gemini ✅
-2. Pasta de trabalho + aprovação de ações
-3. Navegador via Playwright MCP
+1. ✅ Chat com Claude e Gemini, com histórico
+2. ✅ Projetos por pasta, aprovação de ações, escolha de modelo, anexos e app desktop
+3. Navegador controlado pelo agente (Playwright MCP)
 4. Controle de tela e acesso pelo celular via Tailscale
+
+---
+
+Feito por [João Aquino](https://github.com/joaoaquino-dev).
