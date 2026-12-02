@@ -1,12 +1,14 @@
 {
   "name": "aquinos-hub",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Hub pessoal de IA local: Claude e Gemini via CLIs oficiais, usando as assinaturas",
+  "description": "App desktop local de IA: Claude Code e Antigravity com projetos, aprovação de ações e anexos, usando as assinaturas pelos CLIs oficiais",
   "type": "module",
   "engines": { "node": ">=22.13" },
   "scripts": {
     "start": "node server.js",
+    "app": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/abrir.ps1",
+    "atalho": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/instalar-atalho.ps1",
     "test": "node --test"
   }
 }
