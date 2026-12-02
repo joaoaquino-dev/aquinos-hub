@@ -220,7 +220,7 @@ code, pre, textarea.mono { font-family: "Cascadia Code", Consolas, ui-monospace,
 }
 #attachments li span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #attachments li.loading { opacity: .6; }
-.composer-bar { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.composer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
 .grow { flex: 1; }
 .composer-bar select {
   max-width: 190px; padding: 4px 8px; border: 1px solid transparent; border-radius: 8px;

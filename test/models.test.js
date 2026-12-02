@@ -1,16 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MODELS, isModel, isVariant, isMode, buildPrompt, toolTitle, claudeEvents, agyEvents } from '../src/models.js';
+import { MODELS, isModel, isVariant, isMode, isEffort, buildPrompt, toolTitle, claudeEvents, agyEvents } from '../src/models.js';
 
 test('modelos, versões e modos válidos', () => {
   assert.deepEqual(MODELS.map(m => m.id), ['claude', 'gemini']);
   assert.ok(isModel('gemini'));
   assert.ok(!isModel('gpt'));
   assert.ok(isVariant('claude', 'opus'));
-  assert.ok(!isVariant('claude', 'gemini-4-neon-high'));
+  assert.ok(!isVariant('claude', 'gemini-4-neon'));
+  assert.ok(isVariant('gemini', 'gemini-4-neon'));
   assert.ok(!isVariant('gpt', 'x'));
   assert.ok(isMode('acceptEdits'));
   assert.ok(!isMode('bypassPermissions'));
+  assert.ok(isEffort('xhigh'));
+  assert.ok(!isEffort('turbo'));
 });
 
 test('prompt: sem histórico é só a mensagem', () => {

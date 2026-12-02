@@ -16,11 +16,11 @@ export const MODELS = [
     { id: 'sonnet', name: 'Sonnet' }, { id: 'opus', name: 'Opus' }, { id: 'haiku', name: 'Haiku' },
   ] },
   { id: 'gemini', name: 'Antigravity', variants: [
-    { id: 'gemini-4-neon-high', name: 'Gemini 4 Neon' },
-    { id: 'gemini-4-carbon-high', name: 'Gemini 4 Carbon' },
-    { id: 'gemini-4-hydrogen-high', name: 'Gemini 4 Hydrogen' },
-    { id: 'claude-sonnet-5-5-medium', name: 'Claude Sonnet 5.5 (via agy)' },
-    { id: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (via agy)' },
+    { id: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+    { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
+    { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' },
+    { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
+    { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
   ] },
 ];
 // Modo de aprovação: id do hub → nome no Claude Code e no agy
@@ -29,6 +29,12 @@ export const MODES = [
   { id: 'acceptEdits', name: 'Aceitar edições', claude: 'acceptEdits', gemini: 'accept-edits' },
   { id: 'plan', name: 'Só planejar', claude: 'plan', gemini: 'plan' },
 ];
+// Nível de raciocínio: --effort no Claude Code, thought_level no agy (cada modelo aceita só alguns).
+export const EFFORTS = [
+  { id: 'low', name: 'Raciocínio baixo' }, { id: 'medium', name: 'Raciocínio médio' },
+  { id: 'high', name: 'Raciocínio alto' }, { id: 'xhigh', name: 'Raciocínio máximo' },
+];
+export const isEffort = id => EFFORTS.some(e => e.id === id);
 export const isModel = id => MODELS.some(m => m.id === id);
 export const isVariant = (model, v) => MODELS.find(m => m.id === model)?.variants.some(x => x.id === v) ?? false;
 export const isMode = id => MODES.some(m => m.id === id);
@@ -128,10 +134,11 @@ function start(bin, args, cwd, signal, onJson) {
   return { child, write, done };
 }
 
-async function runClaude({ cwd, session, variant, mode, prompt, addDirs = [], emit, askPermission, signal }) {
+async function runClaude({ cwd, session, variant, effort, mode, prompt, addDirs = [], emit, askPermission, signal }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--permission-mode', mode];
   if (variant) args.push('--model', variant);
+  if (effort) args.push('--effort', effort);
   if (session) args.push('--resume', session);
   for (const d of addDirs) args.push('--add-dir', d);
   let error = null;
@@ -156,7 +163,7 @@ async function runClaude({ cwd, session, variant, mode, prompt, addDirs = [], em
   if (code !== 0) throw new Error(stderr || `claude saiu com código ${code}`);
 }
 
-async function runGemini({ cwd, session, variant, mode, prompt, emit, askPermission, signal }) {
+async function runGemini({ cwd, session, variant, effort, mode, prompt, emit, askPermission, signal }) {
   let nextId = 0, live = false;
   const pending = new Map();
   const p = start(GEMINI_BIN, ['acp'], cwd, signal, async msg => {
@@ -194,6 +201,8 @@ async function runGemini({ cwd, session, variant, mode, prompt, emit, askPermiss
     if (!sessionId) sessionId = (await call('session/new', { cwd, mcpServers: [] })).sessionId;
     emit({ type: 'session', id: sessionId });
     if (variant) await call('session/set_model', { sessionId, modelId: variant });
+    // Nível que o modelo não aceita: segue no padrão dele em vez de falhar.
+    if (effort) await call('session/set_config_option', { sessionId, configId: 'thought_level', value: effort }).catch(() => {});
     if (mode !== 'default') await call('session/set_mode', { sessionId, modeId: mode });
     live = true;
     await call('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] });
@@ -208,7 +217,7 @@ async function runGemini({ cwd, session, variant, mode, prompt, emit, askPermiss
  * onEvent(evento) recebe texto e ferramentas; askPermission(evento) → Promise<boolean>.
  * Resolve com {text, sessionId, tools}.
  */
-export async function run({ model, variant, mode = 'default', history, message, session, cwd, addDirs, onEvent, askPermission, signal }) {
+export async function run({ model, variant, effort, mode = 'default', history, message, session, cwd, addDirs, onEvent, askPermission, signal }) {
   const resume = session && SESSION_RE.test(session) ? session : null;
   // shortcut: com sessão retomada, o CLI não vê as respostas do outro modelo dadas depois; mandar o trecho que falta se isso incomodar.
   const prompt = resume ? message : buildPrompt(history, message);
@@ -230,7 +239,7 @@ export async function run({ model, variant, mode = 'default', history, message, 
   };
   const modeName = MODES.find(m => m.id === mode)?.[model] || 'default';
   const runner = model === 'claude' ? runClaude : runGemini;
-  await runner({ cwd, session: resume, variant, mode: modeName, prompt, addDirs, emit, askPermission: ask, signal });
+  await runner({ cwd, session: resume, variant, effort, mode: modeName, prompt, addDirs, emit, askPermission: ask, signal });
   // O agy encerra o turno logo depois de uma ação negada, deixando ferramentas sem fim.
   for (const t of tools.values()) if (t.status === 'running') t.status = 'stopped';
   return { text, sessionId, tools: [...tools.values()] };

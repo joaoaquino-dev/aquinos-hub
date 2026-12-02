@@ -5,7 +5,7 @@ import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
 import { join, extname, normalize, sep, basename, isAbsolute, resolve } from 'node:path';
 import * as db from './src/db.js';
-import { MODELS, MODES, isModel, isVariant, isMode, run } from './src/models.js';
+import { MODELS, MODES, EFFORTS, isModel, isVariant, isMode, isEffort, run } from './src/models.js';
 
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.PORT) || 3777;
@@ -37,9 +37,10 @@ const isDir = async p => (await stat(p).catch(() => null))?.isDirectory() ?? fal
 async function chat(req, res) {
   let input;
   try { input = await readJson(req); } catch { return json(res, 400, { error: 'JSON inválido' }); }
-  const { model, message, variant, mode = 'default', attachments = [] } = input;
+  const { model, message, variant, effort, mode = 'default', attachments = [] } = input;
   if (!isModel(model)) return json(res, 400, { error: 'modelo inválido' });
   if (variant && !isVariant(model, variant)) return json(res, 400, { error: 'versão de modelo inválida' });
+  if (effort && !isEffort(effort)) return json(res, 400, { error: 'nível de raciocínio inválido' });
   if (!isMode(mode)) return json(res, 400, { error: 'modo inválido' });
   if (typeof message !== 'string' || !message.trim()) return json(res, 400, { error: 'mensagem vazia' });
   // Anexo só vale se for um arquivo que o próprio hub salvou em data/uploads.
@@ -74,7 +75,7 @@ async function chat(req, res) {
   send('start', { conversationId: id, model, projectId });
   try {
     const result = await run({
-      model, variant, mode, history, message: text, cwd,
+      model, variant, effort, mode, history, message: text, cwd,
       session: conv?.[`${model}_session`],
       addDirs: files.length ? [UPLOADS] : [],
       onEvent: e => send(e.type, e),
@@ -156,7 +157,7 @@ const server = http.createServer(async (req, res) => {
   const conv = pathname.match(/^\/api\/conversations\/(\d+)$/);
   const proj = pathname.match(/^\/api\/projects\/(\d+)$/);
   try {
-    if (method === 'GET' && pathname === '/api/models') return json(res, 200, { models: MODELS, modes: MODES.map(({ id, name }) => ({ id, name })) });
+    if (method === 'GET' && pathname === '/api/models') return json(res, 200, { models: MODELS, efforts: EFFORTS, modes: MODES.map(({ id, name }) => ({ id, name })) });
     if (method === 'GET' && pathname === '/api/projects') return json(res, 200, db.listProjects());
     if (method === 'POST' && pathname === '/api/projects') return await addProject(req, res);
     if (proj && method === 'DELETE') return db.removeProject(Number(proj[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'projeto não encontrado' });

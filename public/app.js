@@ -169,16 +169,22 @@ $('#project-pick').onchange = e => {
 };
 
 function renderModelPick() {
-  const sel = $('#model');
-  sel.replaceChildren(...state.models.map(m => {
-    const g = el('optgroup');
-    g.label = m.name;
-    g.append(...m.variants.map(v => { const o = el('option', null, m.id === 'gemini' ? v.name : `${m.name} ${v.name}`); o.value = `${m.id}:${v.id}`; return o; }));
-    return g;
-  }));
-  sel.value = store.get('model', 'claude:sonnet');
-  if (!sel.value) sel.selectedIndex = 0;
-  sel.onchange = () => store.set('model', sel.value);
+  const option = (value, text) => { const o = el('option', null, text); o.value = value; return o; };
+  const fill = (sel, items, key, fallback) => {
+    sel.replaceChildren(...items.map(i => option(i.id, i.name)));
+    sel.value = store.get(key, fallback);
+    if (!sel.value) sel.selectedIndex = 0;
+    sel.onchange = () => store.set(key, sel.value);
+  };
+  // IA → modelos daquela IA (a escolha de modelo fica salva por IA)
+  const ai = $('#ai'), model = $('#model');
+  const fillModels = () => {
+    fill(model, state.models.find(m => m.id === ai.value).variants, `model:${ai.value}`, '');
+  };
+  fill(ai, state.models, 'ai', 'claude');
+  ai.onchange = () => { store.set('ai', ai.value); fillModels(); };
+  fillModels();
+  fill($('#effort'), [{ id: '', name: 'Raciocínio padrão' }, ...state.efforts], 'effort', '');
   const mode = $('#mode');
   mode.replaceChildren(...state.modes.map(m => { const o = el('option', null, m.name); o.value = m.id; return o; }));
   mode.value = store.get('mode', 'default');
@@ -357,7 +363,7 @@ async function send() {
   const message = input.value.trim();
   if (!message || state.abort) return;
   if (state.attachments.some(a => a.loading)) return alert('Espere os anexos terminarem de subir.');
-  const [model, variant] = $('#model').value.split(':');
+  const model = $('#ai').value, variant = $('#model').value, effort = $('#effort').value || undefined;
   const mode = $('#mode').value;
   const attachments = state.attachments.map(a => a.path);
   const names = state.attachments.map(a => a.name);
@@ -379,7 +385,7 @@ async function send() {
     const res = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversationId: state.current?.id, projectId: state.newProjectId, model, variant, mode, message, attachments }),
+      body: JSON.stringify({ conversationId: state.current?.id, projectId: state.newProjectId, model, variant, effort, mode, message, attachments }),
       signal: state.abort.signal,
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `erro ${res.status}`);
@@ -488,8 +494,8 @@ setTheme(document.documentElement.dataset.theme);
 greet();
 setBusy(false);
 try {
-  const { models, modes } = await api('/api/models');
-  Object.assign(state, { models, modes });
+  const { models, modes, efforts } = await api('/api/models');
+  Object.assign(state, { models, modes, efforts });
   renderModelPick();
   await loadSidebar();
   renderHeader();
