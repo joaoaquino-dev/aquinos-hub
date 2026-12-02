@@ -2,10 +2,10 @@ import http from 'node:http';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, existsSync } from 'node:fs';
 import { join, extname, normalize, sep, basename, isAbsolute, resolve } from 'node:path';
 import * as db from './src/db.js';
-import { MODELS, MODES, EFFORTS, isModel, isVariant, isMode, isEffort, run } from './src/models.js';
+import { MODELS, MODES, EFFORTS, CLI_PATHS, isModel, isVariant, isMode, isEffort, run } from './src/models.js';
 
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.PORT) || 3777;
@@ -138,7 +138,7 @@ async function serveStatic(pathname, res) {
   if (!file.startsWith(PUBLIC + sep)) return json(res, 403, { error: 'proibido' });
   try {
     const data = await readFile(file);
-    res.writeHead(200, { 'Content-Type': `${TYPES[extname(file)] || 'application/octet-stream'}; charset=utf-8` });
+    res.writeHead(200, { 'Content-Type': `${TYPES[extname(file)] || 'application/octet-stream'}; charset=utf-8`, 'Cache-Control': 'no-cache' }); // a janela do app pegava JS antigo depois de atualizar
     res.end(data);
   } catch {
     json(res, 404, { error: 'não encontrado' });
@@ -158,6 +158,10 @@ const server = http.createServer(async (req, res) => {
   const proj = pathname.match(/^\/api\/projects\/(\d+)$/);
   try {
     if (method === 'GET' && pathname === '/api/models') return json(res, 200, { models: MODELS, efforts: EFFORTS, modes: MODES.map(({ id, name }) => ({ id, name })) });
+    if (method === 'GET' && pathname === '/api/status') return json(res, 200, {
+      dataDir: db.DATA_DIR,
+      clis: MODELS.map(m => ({ name: m.name, path: CLI_PATHS[m.id], found: isAbsolute(CLI_PATHS[m.id]) && existsSync(CLI_PATHS[m.id]) })),
+    });
     if (method === 'GET' && pathname === '/api/projects') return json(res, 200, db.listProjects());
     if (method === 'POST' && pathname === '/api/projects') return await addProject(req, res);
     if (proj && method === 'DELETE') return db.removeProject(Number(proj[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'projeto não encontrado' });

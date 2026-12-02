@@ -27,6 +27,7 @@
       </div>
     </nav>
     <div class="side-bottom">
+      <button id="open-settings" class="side-btn" type="button"><span data-icon="gear"></span> Configurações</button>
       <button id="theme" class="side-btn" type="button"><span data-icon="theme"></span> <span id="theme-label">Tema</span></button>
     </div>
   </aside>
@@ -62,6 +63,23 @@
     </form>
     <p class="hint">O hub roda só neste PC. Os agentes podem errar: confira antes de aprovar.</p>
   </main>
+
+  <dialog id="settings" aria-labelledby="settings-title">
+    <form method="dialog">
+      <header><h2 id="settings-title">Configurações</h2><button class="icon-btn" value="close" aria-label="Fechar"><span data-icon="x"></span></button></header>
+      <h3>Aparência</h3>
+      <label>Tema <select id="set-theme"><option value="dark">Escuro</option><option value="light">Claro</option></select></label>
+      <h3>Padrão das mensagens</h3>
+      <label>IA <select data-mirror="ai"></select></label>
+      <label>Modelo <select data-mirror="model"></select></label>
+      <label>Raciocínio <select data-mirror="effort"></select></label>
+      <label>Aprovação de ações <select data-mirror="mode"></select></label>
+      <h3>CLIs</h3>
+      <ul id="cli-status"></ul>
+      <h3>Dados</h3>
+      <p class="muted">Histórico e anexos ficam só neste PC, em <code id="data-dir"></code>.</p>
+    </form>
+  </dialog>
 
   <script type="module" src="/app.js"></script>
 </body>

@@ -8,6 +8,7 @@ const find = (env, path, fallback) => process.env[env] || (existsSync(path) ? pa
 const CLAUDE_BIN = find('CLAUDE_BIN', join(homedir(), '.local', 'bin', 'claude.exe'), 'claude');
 // O Gemini CLI não aceita mais contas pessoais; o Google AI Pro roda pelo CLI do Antigravity (agy).
 const GEMINI_BIN = find('GEMINI_BIN', join(process.env.LOCALAPPDATA || '', 'agy', 'bin', 'agy.exe'), 'agy');
+export const CLI_PATHS = { claude: CLAUDE_BIN, gemini: GEMINI_BIN };
 const SESSION_RE = /^[0-9a-f-]{36}$/i;
 
 // shortcut: lista fixa de modelos (o agy informa os dele no session/new); atualizar quando sair modelo novo.

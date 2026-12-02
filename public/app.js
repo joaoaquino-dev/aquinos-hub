@@ -14,6 +14,7 @@ const ICONS = {
   theme: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
 const paintIcons = (root = document) => root.querySelectorAll('[data-icon]:empty').forEach(e => { e.innerHTML = icon(e.dataset.icon); });
@@ -60,6 +61,38 @@ function setTheme(theme) {
   document.querySelector('meta[name=theme-color]').content = theme === 'dark' ? '#262624' : '#faf9f5';
 }
 $('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+
+// ---------- configurações ----------
+// Os seletores do diálogo espelham os do composer: mudar um muda o outro (e fica salvo).
+function syncSettings() {
+  $('#set-theme').value = document.documentElement.dataset.theme;
+  document.querySelectorAll('[data-mirror]').forEach(sel => {
+    const src = $(`#${sel.dataset.mirror}`);
+    sel.replaceChildren(...[...src.options].map(o => o.cloneNode(true)));
+    sel.value = src.value;
+  });
+}
+document.querySelectorAll('[data-mirror]').forEach(sel => {
+  sel.onchange = () => {
+    const src = $(`#${sel.dataset.mirror}`);
+    src.value = sel.value;
+    src.dispatchEvent(new Event('change'));
+    syncSettings(); // trocar a IA troca a lista de modelos
+  };
+});
+$('#set-theme').onchange = e => setTheme(e.target.value);
+$('#open-settings').onclick = async () => {
+  syncSettings();
+  $('#settings').showModal();
+  const s = await api('/api/status').catch(() => null);
+  if (!s) return;
+  $('#data-dir').textContent = s.dataDir;
+  $('#cli-status').replaceChildren(...s.clis.map(c => {
+    const li = el('li', c.found ? 'ok' : 'missing');
+    li.append(el('strong', null, c.name), el('span', null, c.found ? ` encontrado em ${c.path}` : ' não encontrado: instale e faça login (veja o README)'));
+    return li;
+  }));
+};
 
 // ---------- sidebar ----------
 function convItem(c) {
