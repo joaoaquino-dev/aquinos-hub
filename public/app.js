@@ -270,7 +270,17 @@ function assistantMsg(model) {
   $('#messages').append(wrap);
   const rows = new Map();
   let text = '', frame = 0;
-  const paint = () => { frame = 0; body.innerHTML = render(text); };
+  const born = []; // quando cada bloco surgiu, para o fade continuar entre um repaint e outro
+  const paint = () => {
+    frame = 0;
+    body.innerHTML = render(text);
+    const now = performance.now();
+    [...body.children].forEach((b, i) => {
+      born[i] ??= born.length ? now : 0; // o primeiro bloco já entra junto com a mensagem
+      const age = now - born[i];
+      if (age < 350) { b.classList.add('fresh'); b.style.animationDelay = `${-age}ms`; }
+    });
+  };
   return {
     wrap,
     setText(t) { text = t; if (!frame) frame = requestAnimationFrame(paint); },
