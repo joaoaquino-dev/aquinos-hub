@@ -90,7 +90,8 @@ code, pre, textarea.mono { font-family: "Cascadia Code", Consolas, ui-monospace,
 .item:hover .tag { display: none; }
 .project > .item [data-icon] { color: var(--muted); }
 .project ul { margin-left: 16px !important; padding-left: 8px !important; border-left: 1px solid var(--border) !important; }
-.project.closed ul { display: none; }
+.project ul { overflow: hidden; interpolate-size: allow-keywords; transition: height .22s var(--ease), opacity .18s; }
+.project.closed ul { height: 0; opacity: 0; visibility: hidden; transition: height .22s var(--ease), opacity .18s, visibility 0s .22s; }
 .empty-note { padding: 4px 10px; color: var(--muted); font-size: 13px; }
 .side-bottom { padding: 8px 12px 12px; border-top: 1px solid var(--border); }
 
@@ -257,7 +258,7 @@ code, pre, textarea.mono { font-family: "Cascadia Code", Consolas, ui-monospace,
 .msg, .tool, .permission, #attachments li { animation: rise .32s var(--ease) both; }
 .msg.user { animation-duration: .24s; }
 #messages.history { animation: fade .25s ease-out; }
-#messages.history .msg, #messages.history .tool { animation: none; }
+#messages.history .msg, #messages.history .tool, #messages.history .fresh { animation: none; }
 #empty { animation: rise .5s var(--ease) both; }
 .permission.answered { transition: border-color .25s; border-color: var(--border); }
 .permission .answer { animation: fade .2s ease-out; }
@@ -287,3 +288,5 @@ code, pre, textarea.mono { font-family: "Cascadia Code", Consolas, ui-monospace,
 .meta:empty { display: none; }
 .meta.warn { color: var(--danger); }
 .limits { color: var(--muted); font-size: 12px; padding: 4px 10px 8px; }
+/* texto em streaming: cada bloco novo aparece suave em vez de "pular" na tela */
+.body > .fresh { animation: fade .35s ease-out; }
