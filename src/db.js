@@ -93,6 +93,11 @@ const s = {
     FROM conversations c
     WHERE c.title LIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.content LIKE :q ESCAPE '\\')
     ORDER BY c.updated_at DESC, c.id DESC LIMIT 30`),
+  artifactMessages: db.prepare(`SELECT m.id, m.conversation_id, m.content, m.created_at, c.title AS conversation_title
+    FROM messages m
+    JOIN conversations c ON c.id = m.conversation_id
+    WHERE m.role = 'assistant' AND (m.content LIKE '%\`\`\`%' OR m.content LIKE '%~~~%')
+    ORDER BY m.id DESC LIMIT 200`),
 };
 
 export const listProjects = () => s.projects.all();
@@ -111,6 +116,7 @@ export const updateProjectInstructions = (id, instructions) => s.updateProjectIn
 export const removeProject = id => s.removeProject.run(id).changes > 0;
 
 export const listConversations = () => s.list.all();
+export const listArtifactMessages = () => s.artifactMessages.all();
 export function searchConversations(text) {
   const term = String(text || '').trim();
   if (!term) return [];
