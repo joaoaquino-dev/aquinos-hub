@@ -4,6 +4,7 @@ import { createQueue } from './queue.js';
 import { exportFilename, formatConversationMarkdown } from './export.js';
 import { normalizeLang, isPreviewable, inferTitle, artifactFilename, buildPreviewSrcdoc } from './artifacts.js';
 import { extractDiffSpec, computeLineDiff } from './diff.js';
+import { extractChoiceGroups, formatChoiceReply } from './choices.js';
 
 const $ = s => document.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -2248,6 +2249,144 @@ function refreshMessageActions() {
       if (btn) btn.hidden = false;
     }
   }
+  syncChoicePanel(busy);
+}
+
+function syncChoicePanel(busy = !!currentRun()) {
+  const box = $('#messages');
+  if (!box) return;
+  const last = !busy && box.lastElementChild?.classList.contains('assistant') ? box.lastElementChild : null;
+
+  box.querySelectorAll('.choice-panel').forEach(p => {
+    if (!last || p.parentElement !== last) p.remove();
+  });
+  if (!last) return;
+
+  const rawText = last._rawText || '';
+  const groups = extractChoiceGroups(rawText);
+  if (!groups.length) {
+    last.querySelector('.choice-panel')?.remove();
+    delete last.dataset.choiceSig;
+    return;
+  }
+
+  const sig = JSON.stringify(groups.map(g => [g.question, g.options.map(o => [o.index, o.label, o.recommended])]));
+  if (last.dataset.choiceSig === sig && last.querySelector('.choice-panel')) return;
+  last.querySelector('.choice-panel')?.remove();
+  last.dataset.choiceSig = sig;
+
+  const selections = new Map();
+  const panel = el('div', 'choice-panel');
+  panel.setAttribute('role', 'region');
+  panel.setAttribute('aria-label', 'Responder opções');
+
+  const head = el('div', 'choice-head');
+  head.append(
+    el('span', 'choice-head-title', groups.length > 1 ? 'Selecione suas opções' : 'Selecione uma opção'),
+    el('span', 'choice-head-hint', groups.length > 1 ? `${groups.length} perguntas` : 'Clique para escolher'),
+  );
+  panel.append(head);
+
+  const noteInput = el('input', 'choice-note');
+  noteInput.type = 'text';
+  noteInput.placeholder = 'Observação ou outra resposta (opcional)...';
+  noteInput.setAttribute('aria-label', 'Observação ou outra resposta');
+
+  const fillBtn = el('button', 'choice-fill', 'Editar no campo');
+  fillBtn.type = 'button';
+
+  const sendBtn = el('button', 'choice-send', 'Enviar resposta');
+  sendBtn.type = 'button';
+
+  const updateActions = () => {
+    const picked = selections.size;
+    const hasNote = Boolean(noteInput.value.trim());
+    const canSend = picked > 0 || hasNote;
+    sendBtn.disabled = !canSend;
+    fillBtn.disabled = !canSend;
+    if (groups.length > 1) {
+      sendBtn.textContent = picked > 0 ? `Enviar respostas (${picked}/${groups.length})` : 'Enviar resposta';
+    } else {
+      sendBtn.textContent = 'Enviar resposta';
+    }
+  };
+
+  for (let gIdx = 0; gIdx < groups.length; gIdx++) {
+    const g = groups[gIdx];
+    const groupEl = el('div', 'choice-group');
+    if (g.question) {
+      const qTitle = el('div', 'choice-q', groups.length > 1 ? `${gIdx + 1}. ${g.question}` : g.question);
+      groupEl.append(qTitle);
+    }
+    const optsWrap = el('div', 'choice-opts');
+    for (const opt of g.options) {
+      const btn = el('button', 'choice-opt');
+      btn.type = 'button';
+      btn.setAttribute('aria-pressed', 'false');
+      const num = el('span', 'choice-num', String(opt.index));
+      const textWrap = el('span', 'choice-text');
+      if (opt.recommended) textWrap.append(el('span', 'choice-rec', 'Recomendado'));
+      textWrap.append(el('span', 'choice-label', opt.label));
+      btn.append(num, textWrap);
+      btn.onclick = () => {
+        const already = selections.get(gIdx) === opt.index;
+        if (already) selections.delete(gIdx);
+        else selections.set(gIdx, opt.index);
+        optsWrap.querySelectorAll('.choice-opt').forEach((b, idx) => {
+          const active = selections.get(gIdx) === g.options[idx].index;
+          b.classList.toggle('selected', active);
+          b.setAttribute('aria-pressed', String(active));
+        });
+        updateActions();
+      };
+      optsWrap.append(btn);
+    }
+    groupEl.append(optsWrap);
+    panel.append(groupEl);
+  }
+
+  const submitChoice = () => {
+    const reply = formatChoiceReply(groups, selections, noteInput.value);
+    if (!reply || currentRun()) return;
+    panel.remove();
+    delete last.dataset.choiceSig;
+    send({
+      message: reply,
+      model: $('#ai').value,
+      variant: $('#model').value,
+      effort: $('#effort').value || undefined,
+      mode: $('#mode').value,
+      attachments: [],
+      names: [],
+    });
+  };
+
+  fillBtn.onclick = () => {
+    const reply = formatChoiceReply(groups, selections, noteInput.value);
+    if (!reply) return;
+    const input = $('#input');
+    input.value = reply;
+    autosize();
+    updateComposerActions();
+    input.focus();
+  };
+  sendBtn.onclick = submitChoice;
+  noteInput.addEventListener('input', updateActions);
+  noteInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitChoice(); }
+  });
+
+  const foot = el('div', 'choice-foot');
+  const btns = el('div', 'choice-btns');
+  btns.append(fillBtn, sendBtn);
+  foot.append(noteInput, btns);
+  panel.append(foot);
+  updateActions();
+
+  const metaRow = last.querySelector('.meta-row');
+  if (metaRow) last.insertBefore(panel, metaRow);
+  else last.append(panel);
+  scrollDown();
 }
 
 async function forkFromMessage(wrap) {
@@ -2510,7 +2649,7 @@ function assistantMsg(model, msgId = null) {
   };
   return {
     wrap,
-    setText(t) { text = t; if (!frame) frame = requestAnimationFrame(paint); },
+    setText(t) { text = t; wrap._rawText = t; if (!frame) frame = requestAnimationFrame(paint); },
     addText(t) { this.setText(text + t); },
     get text() { return text; },
     // Modelo que o CLI disse ter respondido, tempo e tokens gastos; avisa se não for o escolhido.
