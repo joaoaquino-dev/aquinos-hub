@@ -242,7 +242,7 @@ async function runClaude({ cwd, session, variant, effort, mode, prompt, addDirs 
         ? { behavior: 'allow', updatedInput: e.input }
         : { behavior: 'deny', message: 'O usuário negou esta ação pelo Aquino Code.' } } });
     }
-  });
+  }, env);
   onInjectReady?.(text => p.write({ type: 'user', message: { role: 'user', content: text } }));
   p.write({ type: 'user', message: { role: 'user', content: prompt } });
   const { code, stderr } = await p.done;
