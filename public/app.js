@@ -486,7 +486,12 @@ for (const k of ['chats', 'projects']) $(`#${k}-toggle`).onclick = () => {
 document.addEventListener('keydown', async e => {
   if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'r' || e.altKey) return;
   e.preventDefault();
-  const r = await fetch('/api/restart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => null);
+  const restart = force => fetch('/api/restart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ force }) }).catch(() => null);
+  let r = await restart(false);
+  if (r?.status === 409 && (await r.clone().json().catch(() => ({}))).busy) {
+    if (!confirm('Tem agente respondendo agora. Reiniciar o servidor vai interromper. Continuar?')) return;
+    r = await restart(true);
+  }
   // espera o servidor velho cair e o novo responder; sem supervisor (409) só recarrega
   for (let i = 0, down = !r?.ok; i < 50; i++) {
     await new Promise(res => setTimeout(res, 200));
