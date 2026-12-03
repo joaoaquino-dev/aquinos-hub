@@ -426,7 +426,18 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
 
 /* ---------- diálogo e avisos ---------- */
 #modal { width: min(440px, calc(100% - 32px)); padding: 22px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--text); box-shadow: 0 24px 64px rgb(0 0 0 / .45); }
-#modal::backdrop { background: rgb(0 0 0 / .5); backdrop-filter: blur(3px); }
+#search { width: min(600px, calc(100% - 32px)); margin-top: 12vh; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); box-shadow: 0 24px 64px rgb(0 0 0 / .45); }
+#search-input { width: 100%; padding: 14px 16px; border: 0; border-bottom: 1px solid var(--border); background: transparent; font-size: 15px; }
+#search-input:focus { outline: 0; }
+#search-results { list-style: none; margin: 0; padding: 6px; max-height: 50vh; overflow-y: auto; }
+#search-results:empty { display: none; }
+#search-results li { padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+#search-results li[aria-selected="true"], #search-results li:hover { background: var(--hover); }
+#search-results .s-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#search-results .s-snippet { display: block; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#search-results .s-empty { color: var(--muted); cursor: default; }
+.side-btn kbd { margin-left: auto; color: var(--muted); font-family: inherit; font-size: 11px; }
+#search::backdrop, #modal::backdrop { background: rgb(0 0 0 / .5); backdrop-filter: blur(3px); }
 #modal h2 { margin: 0 0 6px; font-size: 17px; font-weight: 600; }
 #modal p { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
 #modal p:empty { display: none; }

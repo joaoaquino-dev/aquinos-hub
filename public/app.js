@@ -616,7 +616,43 @@ $('#add-project').onclick = async () => {
   }
 };
 
-$('#new-chat').onclick = () => newConversation(state.current ? state.current.project_id : state.newProjectId);
+// ---------- busca (Ctrl+K) ----------
+{
+  const d = $('#search'), input = $('#search-input'), list = $('#search-results');
+  let sel = 0, timer, seq = 0;
+  const items = () => [...list.querySelectorAll('li[data-id]')];
+  const mark = i => items().forEach((li, j) => li.setAttribute('aria-selected', String(j === i)));
+  const go = id => { d.close(); openConversation(id); };
+  async function run() {
+    const q = input.value.trim(), my = ++seq;
+    const rows = q ? await api(`/api/search?q=${encodeURIComponent(q)}`).catch(() => []) : [];
+    if (my !== seq) return; // resposta atrasada de uma busca anterior
+    list.replaceChildren(...rows.map(r => {
+      const li = el('li');
+      li.dataset.id = r.id;
+      li.setAttribute('role', 'option');
+      li.append(el('span', 's-title', r.title), ...(r.snippet ? [el('span', 's-snippet', r.snippet)] : []));
+      li.onclick = () => go(r.id);
+      return li;
+    }));
+    if (q && !rows.length) list.append(el('li', 's-empty', 'Nada encontrado'));
+    sel = 0; mark(0);
+  }
+  const open = () => { input.value = ''; list.replaceChildren(); d.showModal(); input.focus(); };
+  $('#open-search').onclick = open;
+  input.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 150); };
+  input.onkeydown = e => {
+    const n = items().length;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (n) { sel = (sel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; mark(sel); items()[sel].scrollIntoView({ block: 'nearest' }); } }
+    if (e.key === 'Enter' && n) { e.preventDefault(); go(Number(items()[sel].dataset.id)); }
+  };
+  d.onclick = e => { if (e.target === d) d.close(); };
+  document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); d.open ? d.close() : open(); }
+  });
+}
+
+$('#new-chat').onclick =() => newConversation(state.current ? state.current.project_id : state.newProjectId);
 $('#menu').onclick = () => document.body.classList.toggle('side-open');
 
 // ---------- seletores do composer ----------

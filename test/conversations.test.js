@@ -20,6 +20,20 @@ test.after(() => {
   try { rmSync(dataDir, { recursive: true, force: true }); } catch {}
 });
 
+test('busca acha conversa por título e por mensagem, escapando % e _', async () => {
+  const a = db.createConversation('Roteiro canal dark', 'claude');
+  const b = db.createConversation('Outra', 'claude');
+  db.addMessage(b, 'user', 'como faço 100% de cobertura_total no teste?');
+  const get = async q => (await fetch(`${base}/api/search?q=${encodeURIComponent(q)}`)).json();
+  assert.deepEqual((await get('ROTEIRO')).map(r => r.id), [a]);
+  const [hit] = await get('100%');
+  assert.equal(hit.id, b);
+  assert.match(hit.snippet, /100% de cobertura/);
+  assert.deepEqual((await get('a_dark')).map(r => r.id), []); // _ não vira curinga
+  assert.deepEqual(await get('xyz%_naoexiste'), []);
+  assert.deepEqual(await get('  '), []);
+});
+
 async function patch(path, body) {
   const res = await fetch(`${base}${path}`, {
     method: 'PATCH',
