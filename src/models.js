@@ -210,7 +210,7 @@ function start(bin, args, cwd, signal, onJson) {
   return { child, write, done };
 }
 
-async function runClaude({ cwd, session, variant, effort, mode, prompt, addDirs = [], emit, askPermission, signal }) {
+async function runClaude({ cwd, session, variant, effort, mode, prompt, addDirs = [], emit, askPermission, onInjectReady, signal }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--permission-mode', mode];
   if (variant) args.push('--model', variant);
@@ -232,6 +232,7 @@ async function runClaude({ cwd, session, variant, effort, mode, prompt, addDirs 
         : { behavior: 'deny', message: 'O usuário negou esta ação pelo Aquino\'s Hub.' } } });
     }
   });
+  onInjectReady?.(text => p.write({ type: 'user', message: { role: 'user', content: text } }));
   p.write({ type: 'user', message: { role: 'user', content: prompt } });
   const { code, stderr } = await p.done;
   if (signal?.aborted) throw new Error('cancelado');
@@ -294,7 +295,7 @@ async function runGemini({ cwd, session, variant, effort, mode, prompt, emit, as
  * onEvent(evento) recebe texto e ferramentas; askPermission(evento) → Promise<boolean>.
  * Resolve com {text, sessionId, tools}.
  */
-export async function run({ model, variant, effort, mode = 'default', history, message, session, cwd, addDirs, onEvent, askPermission, signal }) {
+export async function run({ model, variant, effort, mode = 'default', history, message, session, cwd, addDirs, onEvent, askPermission, onInjectReady, signal }) {
   const resume = session && SESSION_RE.test(session) ? session : null;
   const prompt = buildPrompt(resume ? missedTurns(history, model) : history, message);
   let text = '', sessionId = resume, modelId = null, usage = null;
@@ -322,7 +323,7 @@ export async function run({ model, variant, effort, mode = 'default', history, m
   };
   const modeName = MODES.find(m => m.id === mode)?.[model] || 'default';
   const runner = model === 'claude' ? runClaude : runGemini;
-  await runner({ cwd, session: resume, variant, effort, mode: modeName, prompt, addDirs, emit, askPermission: ask, signal });
+  await runner({ cwd, session: resume, variant, effort, mode: modeName, prompt, addDirs, emit, askPermission: ask, onInjectReady, signal });
   // O agy encerra o turno logo depois de uma ação negada, deixando ferramentas sem fim.
   for (const t of tools.values()) if (t.status === 'running') t.status = 'stopped';
   return { text, sessionId, tools: [...tools.values()], meta: { modelId, requested: variant || null, mismatch: isMismatch(variant, modelId), usage } };

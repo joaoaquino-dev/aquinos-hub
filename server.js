@@ -19,6 +19,7 @@ const SCRATCH = join(db.DATA_DIR, 'workspace'); // pasta das conversas sem proje
 mkdirSync(SCRATCH, { recursive: true });
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json' };
 const pendingPermissions = new Map(); // id → resolve(boolean)
+const activeRuns = new Map();         // runId → { convId, model, inject?: (text) => boolean }
 
 function json(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -67,21 +68,26 @@ async function chat(req, res) {
   db.touchConversation(id, model);
 
   // Janela fechada / fetch abortado → mata o CLI e nega o que estiver esperando aprovação.
+  const runId = randomUUID();
   const abort = new AbortController();
   const mine = new Set();
+  const runEntry = { convId: id, model, inject: null };
+  activeRuns.set(runId, runEntry);
   res.on('close', () => {
+    activeRuns.delete(runId);
     if (!res.writableFinished) abort.abort();
     for (const pid of mine) { pendingPermissions.get(pid)?.(false); pendingPermissions.delete(pid); }
   });
 
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
   const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-  send('start', { conversationId: id, model, projectId });
+  send('start', { conversationId: id, model, projectId, runId, supportsSteer: model === 'claude' });
   try {
     const result = await run({
       model, variant, effort, mode, history, message: text, cwd,
       session: conv?.[`${model}_session`],
       addDirs: files.length ? [UPLOADS] : [],
+      onInjectReady: fn => { runEntry.inject = fn; },
       onEvent: e => {
         if (e.type === 'limits') invalidateUsage(); // o plano mudou: a próxima consulta busca de novo
         if (e.type === 'tool') Object.assign(e, scopeTitle(e.title, cwd, e.input));
@@ -101,8 +107,28 @@ async function chat(req, res) {
     send('end', { conversationId: id });
   } catch (err) {
     if (!abort.signal.aborted) send('error', { message: err.message });
+  } finally {
+    activeRuns.delete(runId);
   }
   res.end();
+}
+
+async function steerChat(req, res) {
+  let input;
+  try { input = await readJson(req); } catch { return json(res, 400, { error: 'JSON inválido' }); }
+  const { runId, message, attachments = [] } = input;
+  if (typeof message !== 'string' || !message.trim()) return json(res, 400, { error: 'mensagem vazia' });
+  const active = activeRuns.get(runId);
+  if (!active) return json(res, 404, { error: 'execução não está mais ativa' });
+  const files = Array.isArray(attachments) ? attachments.map(a => resolve(String(a))) : [];
+  if (files.some(f => !f.startsWith(UPLOADS + sep))) return json(res, 400, { error: 'anexo inválido' });
+  const text = files.length ? `${message}\n\nArquivos anexados:\n${files.map(f => `- ${f}`).join('\n')}` : message;
+  const injected = typeof active.inject === 'function' ? Boolean(active.inject(text)) : false;
+  if (injected) {
+    db.addMessage(active.convId, 'user', text);
+    db.touchConversation(active.convId, active.model);
+  }
+  return json(res, 200, { ok: true, injected });
 }
 
 async function upload(req, res) {
@@ -263,6 +289,7 @@ export function createServer() {
         return json(res, 200, { ok: true });
       }
       if (method === 'POST' && pathname === '/api/chat') return await chat(req, res);
+      if (method === 'POST' && pathname === '/api/chat/steer') return await steerChat(req, res);
       if (method === 'GET' && !pathname.startsWith('/api/')) return await serveStatic(pathname, res);
       json(res, 404, { error: 'não encontrado' });
     } catch (err) {
