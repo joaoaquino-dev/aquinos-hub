@@ -492,3 +492,74 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
   .fp-target { display: none; }
   .fp-foot { justify-content: space-between; }
 }
+
+/* ---------- configurações e importação ---------- */
+#settings {
+  width: min(720px, calc(100% - 28px));
+  max-height: calc(100vh - 40px);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 24px 64px rgb(0 0 0 / .45);
+  overflow: hidden;
+}
+#settings::backdrop { background: rgb(0 0 0 / .5); backdrop-filter: blur(3px); }
+.settings-shell { display: flex; flex-direction: column; max-height: calc(100vh - 40px); }
+.settings-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 16px 20px 12px; border-bottom: 1px solid var(--border); flex: none;
+}
+.settings-head h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.settings-tabs {
+  display: flex; gap: 6px; padding: 8px 20px 0; border-bottom: 1px solid var(--border);
+  background: var(--side); flex: none;
+}
+.settings-tab {
+  padding: 8px 12px; border: 0; border-bottom: 2px solid transparent; background: none;
+  color: var(--muted); font-size: 13.5px; font-weight: 500;
+}
+.settings-tab:hover { color: var(--text); }
+.settings-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+.settings-body { padding: 18px 20px 22px; overflow-y: auto; display: grid; gap: 16px; }
+.settings-intro { margin: 0; font-size: 13.5px; color: var(--muted); }
+.import-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.import-card {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg);
+}
+.import-card-head { display: flex; align-items: center; gap: 10px; }
+.import-card-head img { width: 28px; height: 28px; border-radius: 7px; flex: none; }
+.import-card-head h3 { margin: 0; font-size: 14.5px; font-weight: 600; line-height: 1.25; }
+.import-meta { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+.import-desc { margin: 0; font-size: 13px; color: var(--muted); flex: 1; }
+.import-desc code, .import-meta code { font-size: 12px; color: var(--text); }
+.import-actions { display: flex; align-items: center; gap: 8px; }
+.import-actions .btn { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; cursor: pointer; }
+.import-actions .btn.disabled { opacity: .5; pointer-events: none; }
+.import-actions [data-icon] { width: 15px; height: 15px; }
+.import-status {
+  padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg);
+  display: grid; gap: 10px;
+}
+.import-status[hidden] { display: none; }
+.import-progress-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
+.import-progress-top span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); }
+.import-progress-top b { font-variant-numeric: tabular-nums; flex: none; }
+.import-summary { display: flex; flex-wrap: wrap; gap: 8px; }
+.import-pill {
+  padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border);
+  font-size: 12.5px; background: var(--surface);
+}
+.import-pill.ok { border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); color: var(--ok); }
+.import-pill.warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); color: var(--warn); }
+.import-pill.danger { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); color: var(--danger); }
+.import-issues { font-size: 13px; color: var(--muted); }
+.import-issues summary { cursor: pointer; color: var(--text); font-weight: 500; }
+.import-issues ul { margin: 8px 0 0; padding-left: 18px; max-height: 180px; overflow-y: auto; display: grid; gap: 4px; }
+.import-issues li code { font-size: 12px; color: var(--text); }
+@media (max-width: 640px) {
+  #settings { width: calc(100% - 16px); max-height: calc(100vh - 20px); }
+  .import-grid { grid-template-columns: 1fr; }
+}

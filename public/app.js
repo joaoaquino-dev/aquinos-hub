@@ -23,6 +23,8 @@ const ICONS = {
   arrowUp: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>',
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
 const paintIcons = (root = document) => root.querySelectorAll('[data-icon]:empty').forEach(e => { e.innerHTML = icon(e.dataset.icon); });
@@ -563,6 +565,162 @@ $('#usage-refresh').onclick = () => loadUsage(true);
 setInterval(() => $('#usage').open ? loadUsage() : renderUsage(), 60_000);
 setInterval(() => !$('#usage').open && loadUsage(), 300_000);
 loadUsage();
+
+// ---------- configurações / importação de histórico ----------
+let importing = false;
+
+function setImportBusy(busy) {
+  importing = busy;
+  $('#imp-btn-claude-code').disabled = busy;
+  $('#imp-btn-antigravity').disabled = busy;
+  $('#imp-file-claude').disabled = busy;
+  $('#imp-file-gemini').disabled = busy;
+  $('#imp-lbl-claude-export').classList.toggle('disabled', busy);
+  $('#imp-lbl-gemini-takeout').classList.toggle('disabled', busy);
+}
+
+async function scanImports() {
+  $('#imp-scan-claude').textContent = 'Verificando sessões locais…';
+  $('#imp-scan-agy').textContent = 'Verificando conversas locais…';
+  try {
+    const info = await api('/api/import/scan');
+    $('#imp-scan-claude').textContent = info.claudeCode.found
+      ? `${info.claudeCode.sessions} arquivo(s) .jsonl encontrados`
+      : 'Pasta ~/.claude/projects não encontrada';
+    if (info.antigravity.found) {
+      const extra = info.antigravity.binaryOnly ? ` · ${info.antigravity.binaryOnly} só em .pb` : '';
+      $('#imp-scan-agy').textContent = `${info.antigravity.sessions} transcript(s) encontrados${extra}`;
+    } else {
+      $('#imp-scan-agy').textContent = 'Pasta local do Antigravity não encontrada';
+    }
+  } catch (err) {
+    $('#imp-scan-claude').textContent = err.message;
+    $('#imp-scan-agy').textContent = err.message;
+  }
+}
+
+function renderImportResult(res) {
+  const box = $('#imp-result');
+  box.hidden = false;
+  const summary = el('div', 'import-summary');
+  summary.append(
+    el('span', `import-pill${res.imported > 0 ? ' ok' : ''}`, `${res.imported} importada(s)`),
+    el('span', 'import-pill', `${res.duplicates} já existente(s)`),
+  );
+  const notImported = (res.skipped || 0) + (res.failed || 0);
+  if (notImported > 0) {
+    summary.append(el('span', `import-pill ${res.failed > 0 ? 'danger' : 'warn'}`, `${notImported} não importada(s)`));
+  }
+  const nodes = [summary];
+  if (res.issues?.length) {
+    const det = el('details', 'import-issues');
+    det.open = res.imported === 0;
+    det.append(el('summary', null, `Ver o que não foi possível importar (${res.issues.length})`));
+    const ul = el('ul');
+    for (const issue of res.issues) {
+      const li = el('li');
+      const code = el('code', 'mono', issue.item);
+      li.append(code, ` — ${issue.reason}`);
+      ul.append(li);
+    }
+    det.append(ul);
+    nodes.push(det);
+  }
+  box.replaceChildren(...nodes);
+}
+
+async function runImportStream(fetchPromise, label) {
+  if (importing) return;
+  setImportBusy(true);
+  const prog = $('#imp-progress'), bar = $('#imp-progress-bar');
+  const progLabel = $('#imp-progress-label'), progPct = $('#imp-progress-pct');
+  const resultBox = $('#imp-result');
+  prog.hidden = false;
+  resultBox.hidden = true;
+  progLabel.textContent = `Iniciando importação (${label})…`;
+  progPct.textContent = '0%';
+  bar.style.width = '0%';
+
+  try {
+    const res = await fetchPromise;
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `erro ${res.status}`);
+    let finalResult = null;
+    for await (const { event, data } of sse(res)) {
+      if (event === 'progress') {
+        const pct = data.total ? Math.round((data.current / data.total) * 100) : 100;
+        progPct.textContent = `${pct}%`;
+        bar.style.width = `${pct}%`;
+        progLabel.textContent = `${data.current}/${data.total} · ${data.label || label}`;
+      } else if (event === 'done') {
+        finalResult = data;
+      } else if (event === 'error') {
+        throw new Error(data.message);
+      }
+    }
+    progPct.textContent = '100%';
+    bar.style.width = '100%';
+    progLabel.textContent = `Importação concluída (${label})`;
+    if (finalResult) {
+      renderImportResult(finalResult);
+      if (finalResult.imported > 0) {
+        await loadSidebar();
+        toast(`${finalResult.imported} conversa(s) importada(s) com sucesso`);
+      } else if (finalResult.duplicates > 0) {
+        toast('Nenhuma conversa nova: todas já estavam no Hub');
+      }
+    }
+  } catch (err) {
+    prog.hidden = true;
+    resultBox.hidden = false;
+    resultBox.replaceChildren(el('p', 'usage-note warn', `Erro na importação: ${err.message}`));
+    toast(err.message, 'error');
+  } finally {
+    setImportBusy(false);
+  }
+}
+
+$('#open-settings').onclick = () => {
+  paintIcons($('#settings'));
+  $('#settings').showModal();
+  scanImports();
+};
+$('#settings-close').onclick = () => $('#settings').close();
+$('#settings').onclick = e => { if (e.target === $('#settings') && !importing) $('#settings').close(); };
+
+$('#imp-btn-claude-code').onclick = () => runImportStream(
+  fetch('/api/import/local', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source: 'claude-code' }) }),
+  'Claude Code',
+);
+$('#imp-btn-antigravity').onclick = () => runImportStream(
+  fetch('/api/import/local', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source: 'antigravity' }) }),
+  'Antigravity',
+);
+$('#imp-file-claude').onchange = e => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  runImportStream(
+    fetch('/api/import/file', {
+      method: 'POST',
+      headers: { 'X-Import-Source': 'claude-export', 'X-File-Name': encodeURIComponent(file.name) },
+      body: file,
+    }),
+    file.name,
+  );
+};
+$('#imp-file-gemini').onchange = e => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  runImportStream(
+    fetch('/api/import/file', {
+      method: 'POST',
+      headers: { 'X-Import-Source': 'gemini-takeout', 'X-File-Name': encodeURIComponent(file.name) },
+      body: file,
+    }),
+    file.name,
+  );
+};
 
 function renderHeader() {
   const c = state.current;

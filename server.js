@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import * as db from './src/db.js';
 import { listFolders } from './src/fs.js';
 import { getUsage, invalidateUsage } from './src/usage.js';
+import { scanLocalSources, importClaudeCode, importClaudeExport, importAntigravity, importGeminiTakeout } from './src/importer.js';
 import { MODELS, MODES, EFFORTS, isModel, isVariant, isMode, isEffort, run, scopeTitle } from './src/models.js';
 
 const HOST = '127.0.0.1';
@@ -142,6 +143,42 @@ async function addProject(req, res) {
   json(res, 200, db.addProject(basename(full) || full, full));
 }
 
+async function handleImportLocal(req, res) {
+  let input;
+  try { input = await readJson(req); } catch { return json(res, 400, { error: 'JSON inválido' }); }
+  const { source } = input;
+  if (!['claude-code', 'antigravity'].includes(source)) return json(res, 400, { error: 'fonte de importação inválida' });
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+  const send = (event, data) => { if (!res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
+  try {
+    const opts = { dbApi: db, scratchDir: SCRATCH, onProgress: p => send('progress', p) };
+    const result = source === 'claude-code' ? await importClaudeCode(opts) : await importAntigravity(opts);
+    send('done', result);
+  } catch (err) {
+    send('error', { message: err.message });
+  }
+  res.end();
+}
+
+async function handleImportFile(req, res) {
+  const source = String(req.headers['x-import-source'] || '');
+  const filename = basename(decodeURIComponent(req.headers['x-file-name'] || ''));
+  if (!['claude-export', 'gemini-takeout'].includes(source)) return json(res, 400, { error: 'fonte de importação inválida' });
+  if (!filename) return json(res, 400, { error: 'falta X-File-Name' });
+  let buffer;
+  try { buffer = await readBody(req, 150_000_000); } catch { return json(res, 413, { error: 'arquivo maior que 150 MB' }); }
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+  const send = (event, data) => { if (!res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
+  try {
+    const opts = { buffer, filename, dbApi: db, onProgress: p => send('progress', p) };
+    const result = source === 'claude-export' ? await importClaudeExport(opts) : await importGeminiTakeout(opts);
+    send('done', result);
+  } catch (err) {
+    send('error', { message: err.message });
+  }
+  res.end();
+}
+
 async function serveStatic(pathname, res) {
   const file = normalize(join(PUBLIC, decodeURIComponent(pathname === '/' ? '/index.html' : pathname)));
   if (!file.startsWith(PUBLIC + sep)) return json(res, 403, { error: 'proibido' });
@@ -164,7 +201,7 @@ export function createServer() {
     const { pathname, searchParams } = new URL(req.url, `http://${HOST}`);
     const { method } = req;
     // Exigir JSON impede que outro site dispare ações com um <form> simples (CSRF).
-    if (method === 'POST' && pathname !== '/api/upload' && !req.headers['content-type']?.startsWith('application/json')) {
+    if (method === 'POST' && pathname !== '/api/upload' && pathname !== '/api/import/file' && !req.headers['content-type']?.startsWith('application/json')) {
       return json(res, 415, { error: 'use application/json' });
     }
     const conv = pathname.match(/^\/api\/conversations\/(\d+)$/);
@@ -172,6 +209,9 @@ export function createServer() {
     try {
       if (method === 'GET' && pathname === '/api/models') return json(res, 200, { models: MODELS, efforts: EFFORTS, modes: MODES.map(({ id, name }) => ({ id, name })) });
       if (method === 'GET' && pathname === '/api/usage') return json(res, 200, await getUsage({ force: searchParams.has('force') }));
+      if (method === 'GET' && pathname === '/api/import/scan') return json(res, 200, scanLocalSources());
+      if (method === 'POST' && pathname === '/api/import/local') return await handleImportLocal(req, res);
+      if (method === 'POST' && pathname === '/api/import/file') return await handleImportFile(req, res);
       if (method === 'GET' && pathname === '/api/fs/list') {
         if (!isLoopback(req.socket?.remoteAddress)) return json(res, 403, { error: 'acesso permitido apenas em 127.0.0.1' });
         const includeRoots = searchParams.has('roots') || !searchParams.has('path');
