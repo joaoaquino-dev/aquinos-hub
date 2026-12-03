@@ -144,6 +144,8 @@ async function api(path, opts = {}) {
   return data;
 }
 const postJson = (path, body, method = 'POST') => api(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+// Falhas de API sem tratamento viram aviso em vez de sumir em silêncio.
+window.addEventListener('unhandledrejection', e => toast(e.reason?.message || 'Algo deu errado', 'error'));
 
 // ---------- avisos e diálogos (no lugar de alert/confirm/prompt) ----------
 function toast(text, kind = '', opts = {}) {
