@@ -42,6 +42,7 @@ export const DEFAULT_SETTINGS = {
   agent: {
     systemPrompt: '',
     showTokens: true,
+    claudeAiConnectors: false, // conectores da conta claude.ai custam ~15 mil tokens por chamada
   },
 };
 
@@ -77,6 +78,7 @@ export function normalizeSettings(raw = {}) {
     agent: {
       systemPrompt: str(a.systemPrompt, DEFAULT_SETTINGS.agent.systemPrompt, 4000),
       showTokens: bool(a.showTokens, DEFAULT_SETTINGS.agent.showTokens),
+      claudeAiConnectors: bool(a.claudeAiConnectors, DEFAULT_SETTINGS.agent.claudeAiConnectors),
     },
   };
 }

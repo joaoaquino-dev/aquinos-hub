@@ -668,10 +668,10 @@ const fmt = n => n >= 1000 ? `${(n / 1000).toLocaleString('pt-BR', { maximumFrac
 
 // Soma de tokens da conversa (o que os CLIs informaram; respostas antigas não têm).
 function renderTotals(messages = []) {
-  const t = { input: 0, output: 0 };
-  for (const m of messages) if (m.meta?.usage) { t.input += m.meta.usage.input; t.output += m.meta.usage.output; }
+  const t = { input: 0, cached: 0, output: 0 };
+  for (const m of messages) if (m.meta?.usage) { t.input += m.meta.usage.input; t.cached += m.meta.usage.cached || 0; t.output += m.meta.usage.output; }
   $('#totals').textContent = t.input || t.output ? `${fmt(t.input + t.output)} tokens` : '';
-  $('#totals').title = `Nesta conversa: ${fmt(t.input)} de entrada, ${fmt(t.output)} de saída`;
+  $('#totals').title = `Nesta conversa: ${fmt(t.input)} novos, ${fmt(t.cached)} em cache, ${fmt(t.output)} de saída`;
 }
 
 // ---------- uso dos planos (o /usage dos CLIs: não gasta tokens) ----------
@@ -887,6 +887,7 @@ async function loadSettingsUi() {
     $('#cfg-defaultEffort').value = g.defaultEffort;
     $('#cfg-systemPrompt').value = a.systemPrompt || '';
     $('#cfg-showTokens').checked = a.showTokens !== false;
+    $('#cfg-claudeAiConnectors').checked = !!a.claudeAiConnectors;
 
     $('#cfg-b-enabled').checked = b.enabled !== false;
     $('#cfg-b-autoOpenPanel').checked = b.autoOpenPanel !== false;
@@ -927,6 +928,7 @@ $('#cfg-save-general').onclick = async () => {
       agent: {
         systemPrompt: $('#cfg-systemPrompt').value,
         showTokens: $('#cfg-showTokens').checked,
+        claudeAiConnectors: $('#cfg-claudeAiConnectors').checked,
       },
     }, 'PATCH');
     applySettings(saved);
@@ -1565,7 +1567,7 @@ function assistantMsg(model) {
     setMeta(m) {
       if (!m) return;
       const parts = [m.modelId || 'modelo não informado'];
-      if (m.usage) parts.push(`${fmt(m.usage.input)} tokens de entrada`, `${fmt(m.usage.output)} de saída`);
+      if (m.usage) parts.push(`${fmt(m.usage.input)} novos`, ...(m.usage.cached ? [`${fmt(m.usage.cached)} em cache`] : []), `${fmt(m.usage.output)} de saída`);
       foot.textContent = (m.mismatch ? `⚠ pediu ${m.requested}, respondeu ` : '') + parts.join(' · ');
       foot.classList.toggle('warn', !!m.mismatch);
     },
@@ -1985,7 +1987,7 @@ async function send(queuedPayload = null, targetConv = null) {
       if (event === 'start') store.set(`conv:${data.conversationId}`, { ai: model, variant });
       if (event === 'text') a.addText(data.text);
       if (event === 'model') { Object.assign(meta, { modelId: data.id, mismatch: data.mismatch }); a.setMeta(meta); }
-      if (event === 'usage') { meta.usage = { input: (meta.usage?.input || 0) + data.input, output: (meta.usage?.output || 0) + data.output }; a.setMeta(meta); }
+      if (event === 'usage') { meta.usage = { input: (meta.usage?.input || 0) + data.input, cached: (meta.usage?.cached || 0) + (data.cached || 0), output: (meta.usage?.output || 0) + data.output }; a.setMeta(meta); }
       if (event === 'limits') loadUsage();
       if (event === 'title' && data.title) {
         run.title = data.title;

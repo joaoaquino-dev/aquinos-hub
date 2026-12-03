@@ -112,6 +112,7 @@ async function chat(req, res, boundPort = PORT) {
       addDirs: files.length ? [UPLOADS] : [],
       mcpConfigPath: mcp.configPath,
       mcpServers: mcp.servers,
+      claudeAiConnectors: cfg.agent.claudeAiConnectors,
       onInjectReady: fn => { runEntry.inject = fn; },
       onEvent: e => {
         if (e.type === 'limits') invalidateUsage(); // o plano mudou: a próxima consulta busca de novo

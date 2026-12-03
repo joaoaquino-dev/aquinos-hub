@@ -38,6 +38,7 @@ test('getSettings, updateSettings, getSystemInfo e clearUploads funcionam com pe
   assert.equal(updated.general.userName, 'Aquino');
   assert.equal(updated.general.density, 'compact');
   assert.equal(updated.agent.showTokens, false);
+  assert.equal(updated.agent.claudeAiConnectors, false);
 
   mkdirSync(join(dataDir, 'uploads'), { recursive: true });
   writeFileSync(join(dataDir, 'uploads', 'tmp.txt'), 'teste');
