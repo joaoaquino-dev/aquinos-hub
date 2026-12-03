@@ -2303,7 +2303,8 @@ $('#queue-clear').onclick = () => {
 
 function takeDraftPayload() {
   const input = $('#input');
-  const message = input.value.trim();
+  // Só anexo, sem texto: manda um pedido padrão (o servidor exige mensagem).
+  const message = input.value.trim() || (state.attachments.length ? 'Leia o(s) arquivo(s) anexado(s).' : '');
   if (!message) return null;
   if (state.attachments.some(a => a.loading)) { toast('Espere os anexos terminarem de subir.'); return null; }
   const payload = {
