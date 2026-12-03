@@ -27,7 +27,7 @@
       </div>
     </nav>
     <div class="side-bottom">
-      <div id="limits" class="limits"></div>
+      <button id="limits" class="limits" type="button" title="Ver uso dos planos">Uso dos planos</button>
       <button id="theme" class="side-btn" type="button"><span data-icon="theme"></span> <span id="theme-label">Tema</span></button>
     </div>
   </aside>
@@ -73,6 +73,13 @@
       <p></p>
       <input type="text" autocomplete="off">
       <div class="buttons"><button value="ok" class="btn allow ok">Confirmar</button><button value="" class="btn" formnovalidate>Cancelar</button></div>
+    </form>
+  </dialog>
+  <dialog id="usage">
+    <form method="dialog">
+      <div class="usage-head"><h2>Uso dos planos</h2><button value="" class="icon-btn" aria-label="Fechar"><span data-icon="x"></span></button></div>
+      <div id="usage-body"></div>
+      <div class="usage-foot"><span id="usage-at"></span><button id="usage-refresh" type="button" class="btn">Atualizar</button></div>
     </form>
   </dialog>
   <div id="toasts" aria-live="polite"></div>

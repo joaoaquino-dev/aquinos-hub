@@ -253,17 +253,62 @@ function renderTotals(messages = []) {
   $('#totals').title = `Nesta conversa: ${fmt(t.input)} de entrada, ${fmt(t.output)} de saída`;
 }
 
-// Uso do plano do Claude informado pelo CLI na última resposta. O agy não informa o dele.
-const WINDOWS = { five_hour: '5h', seven_day: 'semana', seven_day_opus: 'semana Opus' };
-function renderLimits(l) {
-  const box = $('#limits');
-  if (!l?.windows) { box.textContent = 'Plano Claude: aparece após a 1ª resposta'; return; }
-  box.textContent = 'Plano Claude · ' + Object.entries(l.windows)
-    .map(([k, w]) => `${WINDOWS[k] || k} ${Math.round(w.used * 100)}%`).join(' · ');
-  box.title = Object.entries(l.windows).map(([k, w]) =>
-    `${WINDOWS[k] || k}: ${Math.round(w.used * 100)}% usado, renova ${new Date(w.resetsAt * 1000).toLocaleString('pt-BR')}`).join('\n');
+// ---------- uso dos planos (o /usage dos CLIs: não gasta tokens) ----------
+const LABELS = { 'Current session': 'Sessão atual (5h)', 'Current week (all models)': 'Semana · todos os modelos' };
+const label = l => LABELS[l] || l.replace(/^Current week \((.+?)( only)?\)$/, 'Semana · $1');
+function countdown(ms) {
+  const m = Math.max(0, Math.round((ms - Date.now()) / 60000));
+  const d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60), min = m % 60;
+  return d ? `${d}d ${h}h` : h ? `${h}h ${min}min` : `${min}min`;
 }
-api('/api/limits').then(renderLimits, () => {});
+const resetText = w => w.resetsAt ? `renova em ${countdown(w.resetsAt)} · ${new Date(w.resetsAt).toLocaleString('pt-BR', { weekday: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' })}`
+  : w.resetText ? `renova ${w.resetText}` : 'sem uso na janela';
+
+let usage = null;
+function renderUsage() {
+  const claude = usage?.claude.groups[0]?.windows || [];
+  const gem = usage?.gemini.groups.find(g => /gemini/i.test(g.group))?.windows || [];
+  const pct = w => `${Math.round(w.used * 100)}%`;
+  const parts = [claude[0] && `Claude ${pct(claude[0])}`, gem.find(w => w.label.includes('5h')) && `Antigravity ${pct(gem.find(w => w.label.includes('5h')))}`].filter(Boolean);
+  $('#limits').textContent = usage ? (parts.length ? `Uso · ${parts.join(' · ')}` : 'Uso dos planos') : 'Uso dos planos…';
+
+  const body = $('#usage-body');
+  if (!usage) { body.replaceChildren(el('p', 'usage-note', 'Consultando os CLIs…')); return; }
+  const sections = [['Claude', '/ai-claude.svg', usage.claude], ['Antigravity', '/ai-gemini.svg', usage.gemini]].map(([name, img, src]) => {
+    const sec = el('section', 'usage-sec');
+    const h = el('h3'); h.innerHTML = `<img src="${img}" alt="">`; h.append(name); sec.append(h);
+    if (src.error) sec.append(el('p', 'usage-note warn', `Não consegui ler o uso: ${src.error}`));
+    for (const g of src.groups) {
+      if (src.groups.length > 1) sec.append(el('div', 'usage-group', g.group));
+      for (const w of g.windows) {
+        const row = el('div', 'usage-row');
+        const level = w.used >= .9 ? 'hot' : w.used >= .7 ? 'warm' : '';
+        const top = el('div', 'usage-top'); top.append(el('span', '', label(w.label)), el('b', level, pct(w)));
+        const bar = el('div', `usage-bar ${level}`); bar.append(el('i')); bar.firstChild.style.width = pct(w);
+        bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-valuenow', Math.round(w.used * 100));
+        row.append(top, bar, el('div', 'usage-reset', resetText(w)));
+        sec.append(row);
+      }
+      if (g.note) sec.append(el('p', 'usage-note', `${g.note.replace(/^Models within this group:\s*/, 'Dividem a mesma cota: ')}.`));
+    }
+    if (!src.error && !src.groups.some(g => g.windows.length)) sec.append(el('p', 'usage-note', 'O CLI não informou janelas de uso.'));
+    return sec;
+  });
+  body.replaceChildren(...sections);
+  $('#usage-at').textContent = `Atualizado ${new Date(usage.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+}
+async function loadUsage(force = false) {
+  $('#usage-refresh').disabled = true;
+  try { usage = await api(`/api/usage${force ? '?force' : ''}`); } catch (err) { toast(`Uso dos planos: ${err.message}`, 'error'); }
+  $('#usage-refresh').disabled = false;
+  renderUsage();
+}
+$('#limits').onclick = () => { $('#usage').showModal(); renderUsage(); loadUsage(); };
+$('#usage-refresh').onclick = () => loadUsage(true);
+// Painel aberto: atualiza a cada minuto (o servidor guarda 60s); fechado, só o resumo da barra lateral a cada 5 min.
+setInterval(() => $('#usage').open ? loadUsage() : renderUsage(), 60_000);
+setInterval(() => !$('#usage').open && loadUsage(), 300_000);
+loadUsage();
 
 function renderHeader() {
   const c = state.current;
@@ -512,7 +557,7 @@ async function send() {
       if (event === 'text') a.addText(data.text);
       if (event === 'model') { Object.assign(meta, { modelId: data.id, mismatch: data.mismatch }); a.setMeta(meta); }
       if (event === 'usage') { meta.usage = { input: (meta.usage?.input || 0) + data.input, output: (meta.usage?.output || 0) + data.output }; a.setMeta(meta); }
-      if (event === 'limits') renderLimits(data);
+      if (event === 'limits') loadUsage();
       if (event === 'tool') a.addTool(data);
       if (event === 'tool_done') a.setTool(data.id, data.denied ? 'denied' : data.error ? 'error' : 'done');
       if (event === 'permission') {

@@ -5,9 +5,9 @@ import { join, resolve, relative, isAbsolute } from 'node:path';
 
 // Os instaladores nativos nem sempre põem os binários no PATH.
 const find = (env, path, fallback) => process.env[env] || (existsSync(path) ? path : fallback);
-const CLAUDE_BIN = find('CLAUDE_BIN', join(homedir(), '.local', 'bin', 'claude.exe'), 'claude');
+export const CLAUDE_BIN = find('CLAUDE_BIN', join(homedir(), '.local', 'bin', 'claude.exe'), 'claude');
 // O Gemini CLI não aceita mais contas pessoais; o Google AI Pro roda pelo CLI do Antigravity (agy).
-const GEMINI_BIN = find('GEMINI_BIN', join(process.env.LOCALAPPDATA || '', 'agy', 'bin', 'agy.exe'), 'agy');
+export const GEMINI_BIN = find('GEMINI_BIN', join(process.env.LOCALAPPDATA || '', 'agy', 'bin', 'agy.exe'), 'agy');
 const SESSION_RE = /^[0-9a-f-]{36}$/i;
 
 // shortcut: lista fixa de modelos (o agy informa os dele no session/new); atualizar quando sair modelo novo.
@@ -136,7 +136,7 @@ export function agyEvents(msg) {
 }
 
 // Chamado de dentro de uma sessão do Claude Code, essas variáveis quebram o login do CLI filho.
-const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDECODE|CLAUDE_CODE_|ANTHROPIC_)/.test(k)));
+export const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDECODE|CLAUDE_CODE_|ANTHROPIC_)/.test(k)));
 
 // No Windows o CLI abre filhos (shell dos comandos); matar só ele deixaria os filhos vivos.
 function killTree(child) {

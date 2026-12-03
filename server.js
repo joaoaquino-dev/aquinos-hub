@@ -5,6 +5,7 @@ import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
 import { join, extname, normalize, sep, basename, isAbsolute, resolve } from 'node:path';
 import * as db from './src/db.js';
+import { getUsage, invalidateUsage } from './src/usage.js';
 import { MODELS, MODES, EFFORTS, isModel, isVariant, isMode, isEffort, run, scopeTitle } from './src/models.js';
 
 const HOST = '127.0.0.1';
@@ -15,7 +16,6 @@ const SCRATCH = join(db.DATA_DIR, 'workspace'); // pasta das conversas sem proje
 mkdirSync(SCRATCH, { recursive: true });
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json' };
 const pendingPermissions = new Map(); // id → resolve(boolean)
-let limits = null; // último uso do plano do Claude que o CLI informou (o agy não informa)
 
 function json(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -80,7 +80,7 @@ async function chat(req, res) {
       session: conv?.[`${model}_session`],
       addDirs: files.length ? [UPLOADS] : [],
       onEvent: e => {
-        if (e.type === 'limits') limits = { ...e, at: Date.now() };
+        if (e.type === 'limits') invalidateUsage(); // o plano mudou: a próxima consulta busca de novo
         if (e.type === 'tool') Object.assign(e, scopeTitle(e.title, cwd, e.input));
         send(e.type, e);
       },
@@ -153,7 +153,7 @@ async function serveStatic(pathname, res) {
 const server = http.createServer(async (req, res) => {
   // Só o próprio host: bloqueia DNS rebinding vindo de outros sites abertos no navegador.
   if (![`${HOST}:${PORT}`, `localhost:${PORT}`].includes(req.headers.host)) return json(res, 403, { error: 'host não permitido' });
-  const { pathname } = new URL(req.url, `http://${HOST}`);
+  const { pathname, searchParams } = new URL(req.url, `http://${HOST}`);
   const { method } = req;
   // Exigir JSON impede que outro site dispare ações com um <form> simples (CSRF).
   if (method === 'POST' && pathname !== '/api/upload' && !req.headers['content-type']?.startsWith('application/json')) {
@@ -163,7 +163,7 @@ const server = http.createServer(async (req, res) => {
   const proj = pathname.match(/^\/api\/projects\/(\d+)$/);
   try {
     if (method === 'GET' && pathname === '/api/models') return json(res, 200, { models: MODELS, efforts: EFFORTS, modes: MODES.map(({ id, name }) => ({ id, name })) });
-    if (method === 'GET' && pathname === '/api/limits') return json(res, 200, limits);
+    if (method === 'GET' && pathname === '/api/usage') return json(res, 200, await getUsage({ force: searchParams.has('force') }));
     if (method === 'GET' && pathname === '/api/projects') return json(res, 200, db.listProjects());
     if (method === 'POST' && pathname === '/api/projects') return await addProject(req, res);
     if (proj && method === 'DELETE') return db.removeProject(Number(proj[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'projeto não encontrado' });
