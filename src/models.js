@@ -216,7 +216,9 @@ function start(bin, args, cwd, signal, onJson, env = cleanEnv()) {
 
 async function runClaude({ cwd, session, variant, effort, mode, prompt, addDirs = [], mcpConfigPath = null, claudeAiConnectors = false, emit, askPermission, onInjectReady, signal }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-    '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--permission-mode', mode];
+    '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--permission-mode', mode,
+    // cwd/git/env vão para a 1ª mensagem: o prompt de sistema fica igual entre conversas e o cache é reaproveitado.
+    '--exclude-dynamic-system-prompt-sections'];
   if (variant) args.push('--model', variant);
   if (effort) args.push('--effort', effort);
   if (session) args.push('--resume', session);
