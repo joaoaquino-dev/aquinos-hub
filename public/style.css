@@ -89,6 +89,8 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
 .item:hover .actions, .item:focus-within .actions { display: flex; }
 .item .tag { font-size: 11px; color: var(--muted); }
 .item:hover .tag { display: none; }
+.item .dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--accent); animation: pulse 1s infinite; }
+.item.needs-perm .dot { background: var(--warn); }
 .project > .item [data-icon] { color: var(--muted); }
 .project ul { margin-left: 16px !important; padding-left: 8px !important; border-left: 1px solid var(--border) !important; }
 .project ul { overflow: hidden; interpolate-size: allow-keywords; transition: height .22s var(--ease), opacity .18s; }
