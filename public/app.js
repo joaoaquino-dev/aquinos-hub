@@ -1,10 +1,10 @@
-import { render } from './md.js';
+import { render, inline } from './md.js';
 import { DEFAULT_PREFS, normalizePrefs, previewText, formatTabTitle, projectAttention, createNotifier } from './notify.js';
 import { createQueue } from './queue.js';
 import { exportFilename, formatConversationMarkdown } from './export.js';
 import { normalizeLang, isPreviewable, inferTitle, artifactFilename, buildPreviewSrcdoc } from './artifacts.js';
 import { extractDiffSpec, computeLineDiff } from './diff.js';
-import { extractChoiceGroups, formatChoiceReply } from './choices.js';
+import { parseChoiceMessage, formatChoiceReply } from './choices.js';
 
 const $ = s => document.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -2252,22 +2252,49 @@ function refreshMessageActions() {
   syncChoicePanel(busy);
 }
 
+function restoreChoiceBody(msgEl) {
+  if (!msgEl || msgEl.dataset.choiceStripped !== '1') return;
+  const body = msgEl.querySelector('.body');
+  if (body) {
+    body.hidden = false;
+    body.innerHTML = render(msgEl._rawText || '');
+  }
+  delete msgEl.dataset.choiceStripped;
+}
+
 function syncChoicePanel(busy = !!currentRun()) {
   const box = $('#messages');
   if (!box) return;
   const last = !busy && box.lastElementChild?.classList.contains('assistant') ? box.lastElementChild : null;
 
-  box.querySelectorAll('.choice-panel').forEach(p => {
-    if (!last || p.parentElement !== last) p.remove();
+  box.querySelectorAll('.msg.assistant').forEach(m => {
+    if (m !== last) {
+      m.querySelector('.choice-panel')?.remove();
+      delete m.dataset.choiceSig;
+      restoreChoiceBody(m);
+    }
   });
   if (!last) return;
 
   const rawText = last._rawText || '';
-  const groups = extractChoiceGroups(rawText);
+  const { groups, remainderText } = parseChoiceMessage(rawText);
   if (!groups.length) {
     last.querySelector('.choice-panel')?.remove();
     delete last.dataset.choiceSig;
+    restoreChoiceBody(last);
     return;
+  }
+
+  const body = last.querySelector('.body');
+  if (body) {
+    if (remainderText) {
+      body.hidden = false;
+      body.innerHTML = render(remainderText);
+    } else {
+      body.innerHTML = '';
+      body.hidden = true;
+    }
+    last.dataset.choiceStripped = '1';
   }
 
   const sig = JSON.stringify(groups.map(g => [g.question, g.options.map(o => [o.index, o.label, o.recommended])]));
@@ -2315,7 +2342,8 @@ function syncChoicePanel(busy = !!currentRun()) {
     const g = groups[gIdx];
     const groupEl = el('div', 'choice-group');
     if (g.question) {
-      const qTitle = el('div', 'choice-q', groups.length > 1 ? `${gIdx + 1}. ${g.question}` : g.question);
+      const qTitle = el('div', 'choice-q');
+      qTitle.innerHTML = inline(groups.length > 1 ? `${gIdx + 1}. ${g.question}` : g.question);
       groupEl.append(qTitle);
     }
     const optsWrap = el('div', 'choice-opts');
@@ -2326,7 +2354,9 @@ function syncChoicePanel(busy = !!currentRun()) {
       const num = el('span', 'choice-num', String(opt.index));
       const textWrap = el('span', 'choice-text');
       if (opt.recommended) textWrap.append(el('span', 'choice-rec', 'Recomendado'));
-      textWrap.append(el('span', 'choice-label', opt.label));
+      const labelEl = el('span', 'choice-label');
+      labelEl.innerHTML = inline(opt.label);
+      textWrap.append(labelEl);
       btn.append(num, textWrap);
       btn.onclick = () => {
         const already = selections.get(gIdx) === opt.index;
@@ -2350,6 +2380,7 @@ function syncChoicePanel(busy = !!currentRun()) {
     if (!reply || currentRun()) return;
     panel.remove();
     delete last.dataset.choiceSig;
+    restoreChoiceBody(last);
     send({
       message: reply,
       model: $('#ai').value,
@@ -2383,8 +2414,8 @@ function syncChoicePanel(busy = !!currentRun()) {
   panel.append(foot);
   updateActions();
 
-  const metaRow = last.querySelector('.meta-row');
-  if (metaRow) last.insertBefore(panel, metaRow);
+  const footWrap = last.querySelector('.msg-foot');
+  if (footWrap) last.insertBefore(panel, footWrap);
   else last.append(panel);
   scrollDown();
 }

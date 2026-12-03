@@ -7,22 +7,21 @@ const RECOMMENDED_RE = /^\((?:recomendado|recommended)\)\s*/i;
 function cleanHeading(raw = '') {
   return String(raw || '')
     .replace(/^#{1,6}\s+/, '')
-    .replace(/\*\*(.+?)\*\*/g, '$1')
-    .replace(/__(.+?)__/g, '$1')
-    .replace(/`([^`]+)`/g, '$1')
     .trim();
 }
 
 /**
- * Detecta grupos de opções numeradas explícitas ([1], [2], ...) fora de blocos de código.
- * Retorna [{ id, question, options: [{ index, label, recommended }] }].
+ * Detecta grupos de opções numeradas explícitas ([1], [2], ...) fora de blocos de código
+ * e devolve também o texto restante sem os blocos duplicados de pergunta + opções.
+ * Retorna { groups: [{ id, question, options: [{ index, label, recommended }] }], remainderText }.
  */
-export function extractChoiceGroups(text = '') {
+export function parseChoiceMessage(text = '') {
   const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
   const groups = [];
+  const removed = new Set();
   let inFence = false;
   let fenceMarker = '';
-  let lastQuestionLines = [];
+  let lastQuestion = []; // [{ idx, text }]
 
   for (let i = 0; i < lines.length;) {
     const line = lines[i];
@@ -35,7 +34,7 @@ export function extractChoiceGroups(text = '') {
         inFence = false;
         fenceMarker = '';
       }
-      lastQuestionLines = [];
+      lastQuestion = [];
       i++;
       continue;
     }
@@ -48,7 +47,6 @@ export function extractChoiceGroups(text = '') {
       while (j < lines.length) {
         const cur = lines[j];
         if (!cur.trim()) {
-          // Permite uma linha em branco entre opções consecutivas se a próxima continuar a sequência
           const next = lines[j + 1]?.match(CHOICE_RE);
           if (next && Number(next[1]) === options.length + 1) { j++; continue; }
           break;
@@ -64,7 +62,6 @@ export function extractChoiceGroups(text = '') {
           j++;
           continue;
         }
-        // Continuação indentada da opção anterior
         if (options.length && /^\s{2,}\S/.test(cur)) {
           options[options.length - 1].label = `${options[options.length - 1].label} ${cur.trim()}`;
           j++;
@@ -74,28 +71,41 @@ export function extractChoiceGroups(text = '') {
       }
 
       if (options.length >= 2) {
-        const question = cleanHeading(lastQuestionLines.join(' '));
+        const question = cleanHeading(lastQuestion.map(q => q.text).join(' '));
         groups.push({ id: groups.length, question, options });
-        lastQuestionLines = [];
+        for (const q of lastQuestion) removed.add(q.idx);
+        for (let k = i; k < j; k++) removed.add(k);
+        lastQuestion = [];
         i = j;
         continue;
       }
     }
 
     if (!line.trim()) {
-      // Mantém a última pergunta se vier logo seguida de opções após linha em branco
       const nextLine = lines[i + 1] || '';
-      if (!CHOICE_RE.test(nextLine)) lastQuestionLines = [];
+      if (!CHOICE_RE.test(nextLine)) lastQuestion = [];
       i++;
       continue;
     }
 
-    lastQuestionLines.push(line.trim());
-    if (lastQuestionLines.length > 3) lastQuestionLines = lastQuestionLines.slice(-3);
+    lastQuestion.push({ idx: i, text: line.trim() });
+    if (lastQuestion.length > 3) lastQuestion = lastQuestion.slice(-3);
     i++;
   }
 
-  return groups;
+  const remainderText = groups.length
+    ? lines
+        .filter((_, idx) => !removed.has(idx))
+        .join('\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+    : String(text || '').trim();
+
+  return { groups, remainderText };
+}
+
+export function extractChoiceGroups(text = '') {
+  return parseChoiceMessage(text).groups;
 }
 
 /**
