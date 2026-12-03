@@ -4,7 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
 import { join, extname, normalize, sep, basename, isAbsolute, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as db from './src/db.js';
+import { listFolders } from './src/fs.js';
 import { getUsage, invalidateUsage } from './src/usage.js';
 import { MODELS, MODES, EFFORTS, isModel, isVariant, isMode, isEffort, run, scopeTitle } from './src/models.js';
 
@@ -152,58 +154,73 @@ async function serveStatic(pathname, res) {
   }
 }
 
-const server = http.createServer(async (req, res) => {
-  // Só o próprio host: bloqueia DNS rebinding vindo de outros sites abertos no navegador.
-  if (![`${HOST}:${PORT}`, `localhost:${PORT}`].includes(req.headers.host)) return json(res, 403, { error: 'host não permitido' });
-  const { pathname, searchParams } = new URL(req.url, `http://${HOST}`);
-  const { method } = req;
-  // Exigir JSON impede que outro site dispare ações com um <form> simples (CSRF).
-  if (method === 'POST' && pathname !== '/api/upload' && !req.headers['content-type']?.startsWith('application/json')) {
-    return json(res, 415, { error: 'use application/json' });
-  }
-  const conv = pathname.match(/^\/api\/conversations\/(\d+)$/);
-  const proj = pathname.match(/^\/api\/projects\/(\d+)$/);
-  try {
-    if (method === 'GET' && pathname === '/api/models') return json(res, 200, { models: MODELS, efforts: EFFORTS, modes: MODES.map(({ id, name }) => ({ id, name })) });
-    if (method === 'GET' && pathname === '/api/usage') return json(res, 200, await getUsage({ force: searchParams.has('force') }));
-    if (method === 'GET' && pathname === '/api/projects') return json(res, 200, db.listProjects());
-    if (method === 'POST' && pathname === '/api/projects') return await addProject(req, res);
-    if (proj && method === 'DELETE') return db.removeProject(Number(proj[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'projeto não encontrado' });
-    if (method === 'GET' && pathname === '/api/conversations') return json(res, 200, db.listConversations());
-    if (conv && method === 'GET') {
-      const c = db.getConversation(Number(conv[1]));
-      if (!c) return json(res, 404, { error: 'conversa não encontrada' });
-      const { claude_session, gemini_session, ...pub } = c;
-      return json(res, 200, { ...pub, messages: db.getMessages(c.id) });
-    }
-    if (conv && method === 'PATCH') {
-      const { title } = await readJson(req);
-      if (typeof title !== 'string' || !title.trim()) return json(res, 400, { error: 'título vazio' });
-      return db.renameConversation(Number(conv[1]), title.trim().slice(0, 120)) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'conversa não encontrada' });
-    }
-    if (conv && method === 'DELETE') {
-      return db.deleteConversation(Number(conv[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'conversa não encontrada' });
-    }
-    if (method === 'POST' && pathname === '/api/upload') {
-      if (!req.headers['x-file-name']) return json(res, 400, { error: 'falta X-File-Name' });
-      return await upload(req, res);
-    }
-    if (method === 'POST' && pathname === '/api/permission') {
-      const { id, allow } = await readJson(req);
-      const resolveFn = pendingPermissions.get(id);
-      if (!resolveFn) return json(res, 404, { error: 'pedido não está mais pendente' });
-      pendingPermissions.delete(id);
-      resolveFn(allow === true);
-      return json(res, 200, { ok: true });
-    }
-    if (method === 'POST' && pathname === '/api/chat') return await chat(req, res);
-    if (method === 'GET' && !pathname.startsWith('/api/')) return await serveStatic(pathname, res);
-    json(res, 404, { error: 'não encontrado' });
-  } catch (err) {
-    console.error(err);
-    if (!res.headersSent) json(res, 500, { error: 'erro interno' });
-    else res.end();
-  }
-});
+const isLoopback = addr => addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
 
-server.listen(PORT, HOST, () => console.log(`aquino's hub → http://${HOST}:${PORT}`));
+export function createServer() {
+  const server = http.createServer(async (req, res) => {
+    const boundPort = server.address()?.port ?? PORT;
+    // Só o próprio host: bloqueia DNS rebinding vindo de outros sites abertos no navegador.
+    if (![`${HOST}:${boundPort}`, `localhost:${boundPort}`].includes(req.headers.host)) return json(res, 403, { error: 'host não permitido' });
+    const { pathname, searchParams } = new URL(req.url, `http://${HOST}`);
+    const { method } = req;
+    // Exigir JSON impede que outro site dispare ações com um <form> simples (CSRF).
+    if (method === 'POST' && pathname !== '/api/upload' && !req.headers['content-type']?.startsWith('application/json')) {
+      return json(res, 415, { error: 'use application/json' });
+    }
+    const conv = pathname.match(/^\/api\/conversations\/(\d+)$/);
+    const proj = pathname.match(/^\/api\/projects\/(\d+)$/);
+    try {
+      if (method === 'GET' && pathname === '/api/models') return json(res, 200, { models: MODELS, efforts: EFFORTS, modes: MODES.map(({ id, name }) => ({ id, name })) });
+      if (method === 'GET' && pathname === '/api/usage') return json(res, 200, await getUsage({ force: searchParams.has('force') }));
+      if (method === 'GET' && pathname === '/api/fs/list') {
+        if (!isLoopback(req.socket?.remoteAddress)) return json(res, 403, { error: 'acesso permitido apenas em 127.0.0.1' });
+        const includeRoots = searchParams.has('roots') || !searchParams.has('path');
+        const result = await listFolders(searchParams.get('path'), { includeRoots });
+        return result.ok ? json(res, 200, result.data) : json(res, result.status, { error: result.error });
+      }
+      if (method === 'GET' && pathname === '/api/projects') return json(res, 200, db.listProjects());
+      if (method === 'POST' && pathname === '/api/projects') return await addProject(req, res);
+      if (proj && method === 'DELETE') return db.removeProject(Number(proj[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'projeto não encontrado' });
+      if (method === 'GET' && pathname === '/api/conversations') return json(res, 200, db.listConversations());
+      if (conv && method === 'GET') {
+        const c = db.getConversation(Number(conv[1]));
+        if (!c) return json(res, 404, { error: 'conversa não encontrada' });
+        const { claude_session, gemini_session, ...pub } = c;
+        return json(res, 200, { ...pub, messages: db.getMessages(c.id) });
+      }
+      if (conv && method === 'PATCH') {
+        const { title } = await readJson(req);
+        if (typeof title !== 'string' || !title.trim()) return json(res, 400, { error: 'título vazio' });
+        return db.renameConversation(Number(conv[1]), title.trim().slice(0, 120)) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'conversa não encontrada' });
+      }
+      if (conv && method === 'DELETE') {
+        return db.deleteConversation(Number(conv[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'conversa não encontrada' });
+      }
+      if (method === 'POST' && pathname === '/api/upload') {
+        if (!req.headers['x-file-name']) return json(res, 400, { error: 'falta X-File-Name' });
+        return await upload(req, res);
+      }
+      if (method === 'POST' && pathname === '/api/permission') {
+        const { id, allow } = await readJson(req);
+        const resolveFn = pendingPermissions.get(id);
+        if (!resolveFn) return json(res, 404, { error: 'pedido não está mais pendente' });
+        pendingPermissions.delete(id);
+        resolveFn(allow === true);
+        return json(res, 200, { ok: true });
+      }
+      if (method === 'POST' && pathname === '/api/chat') return await chat(req, res);
+      if (method === 'GET' && !pathname.startsWith('/api/')) return await serveStatic(pathname, res);
+      json(res, 404, { error: 'não encontrado' });
+    } catch (err) {
+      console.error(err);
+      if (!res.headersSent) json(res, 500, { error: 'erro interno' });
+      else res.end();
+    }
+  });
+  return server;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const server = createServer();
+  server.listen(PORT, HOST, () => console.log(`aquino's hub → http://${HOST}:${PORT}`));
+}
