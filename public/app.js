@@ -1,5 +1,5 @@
 import { render } from './md.js';
-import { DEFAULT_PREFS, normalizePrefs, previewText, formatTabTitle, createNotifier } from './notify.js';
+import { DEFAULT_PREFS, normalizePrefs, previewText, formatTabTitle, projectAttention, createNotifier } from './notify.js';
 import { createQueue } from './queue.js';
 
 const $ = s => document.querySelector(s);
@@ -101,7 +101,7 @@ function totalPendingPerms() {
 }
 
 function updateDocumentTitle() {
-  const baseTitle = state.current ? `${state.current.title} · Aquino's Hub` : "Aquino's Hub";
+  const baseTitle = state.current ? `${state.current.title} · Aquino Code` : 'Aquino Code';
   document.title = formatTabTitle({ baseTitle, pendingPerms: totalPendingPerms(), unreadCount: state.unread.size });
 }
 
@@ -185,8 +185,31 @@ const autoAllowed = (p, id = state.current?.id) => {
   const a = getAllow(id);
   return !p.outside && (a.all || a.tools.includes(toolName(p.name)));
 };
+function syncModeUi() {
+  const mode = $('#mode');
+  if (!mode) return;
+  mode.classList.toggle('turbo', mode.value === 'turbo');
+  renderAllow();
+}
 function renderAllow() {
-  const a = getAllow(), bar = $('#allow');
+  const bar = $('#allow');
+  if (!bar) return;
+  if ($('#mode')?.value === 'turbo') {
+    const turbo = el('button', 'chip toggle turbo', 'Modo Turbo');
+    turbo.type = 'button';
+    turbo.setAttribute('aria-pressed', 'true');
+    turbo.title = 'Modo Turbo ativo: todas as ações rodam sem pedir aprovação. Clique para voltar a pedir aprovação.';
+    turbo.onclick = () => {
+      const m = $('#mode');
+      m.value = 'default';
+      store.set('mode', 'default');
+      syncModeUi();
+      toast('Modo Turbo desativado');
+    };
+    bar.replaceChildren(turbo);
+    return;
+  }
+  const a = getAllow();
   const all = el('button', `chip toggle${a.all ? ' on' : ''}`, a.all ? 'Permitindo tudo' : 'Aprovação manual');
   all.type = 'button';
   all.setAttribute('aria-pressed', a.all);
@@ -292,7 +315,7 @@ function convItem(c) {
   li.onkeydown = e => { if (e.key === 'Enter') openConversation(c.id); };
   li.querySelector('button').onclick = async e => {
     e.stopPropagation();
-    if (!await ask({ title: 'Apagar conversa?', text: `"${c.title}" some do hub.`, ok: 'Apagar', danger: true })) return;
+    if (!await ask({ title: 'Apagar conversa?', text: `"${c.title}" some do Aquino Code.`, ok: 'Apagar', danger: true })) return;
     state.runs.get(c.id)?.abort.abort();
     await api(`/api/conversations/${c.id}`, { method: 'DELETE' });
     if (state.current?.id === c.id) newConversation(state.current.project_id);
@@ -305,10 +328,20 @@ function renderSidebar() {
   const projects = $('#projects');
   projects.replaceChildren();
   for (const p of state.projects) {
+    const convs = state.conversations.filter(c => c.project_id === p.id);
+    const attn = projectAttention({
+      projectId: p.id,
+      convIds: convs.map(c => c.id),
+      runs: state.runs,
+      unread: state.unread,
+    });
     const li = el('li', `project${state.closed.has(p.id) ? ' closed' : ''}`);
-    const row = el('div', 'item');
+    const row = el('div', `item${attn?.kind === 'needs-perm' ? ' needs-perm' : ''}${attn?.kind === 'running' ? ' running' : ''}`);
     row.title = p.path;
-    row.innerHTML = `<span data-icon="folder"></span><span class="label"></span><span class="actions">
+    const dot = attn
+      ? `<span class="dot${attn.kind === 'unread' ? ' unread' : ''}" title="${attn.title}"></span>`
+      : '';
+    row.innerHTML = `<span data-icon="folder"></span><span class="label"></span>${dot}<span class="actions">
       <button class="icon-btn new" type="button" title="Nova conversa neste projeto" aria-label="Nova conversa neste projeto">${icon('plus')}</button>
       <button class="icon-btn del" type="button" title="Remover projeto da lista" aria-label="Remover projeto da lista">${icon('x')}</button></span>`;
     row.querySelector('.label').textContent = p.name;
@@ -320,14 +353,13 @@ function renderSidebar() {
     row.querySelector('.new').onclick = e => { e.stopPropagation(); newConversation(p.id); };
     row.querySelector('.del').onclick = async e => {
       e.stopPropagation();
-      if (!await ask({ title: `Remover "${p.name}" do hub?`, text: 'As conversas desse projeto no hub serão apagadas. Os arquivos da pasta não são tocados.', ok: 'Remover', danger: true })) return;
+      if (!await ask({ title: `Remover "${p.name}" do Aquino Code?`, text: 'As conversas desse projeto no Aquino Code serão apagadas. Os arquivos da pasta não são tocados.', ok: 'Remover', danger: true })) return;
       for (const run of state.runs.values()) if (run.projectId === p.id) run.abort.abort();
       await api(`/api/projects/${p.id}`, { method: 'DELETE' });
       if (state.current?.project_id === p.id || state.newProjectId === p.id) newConversation(null);
       await loadSidebar();
     };
     const list = el('ul');
-    const convs = state.conversations.filter(c => c.project_id === p.id);
     convs.forEach(c => list.append(convItem(c)));
     if (!convs.length) list.append(el('li', 'empty-note', 'Nenhuma conversa ainda'));
     li.append(row, list);
@@ -692,8 +724,14 @@ function renderModelPick() {
   fill($('#effort'), [{ id: '', name: 'Raciocínio padrão' }, ...state.efforts], 'effort', '');
   const mode = $('#mode');
   mode.replaceChildren(...state.modes.map(m => { const o = el('option', null, m.name); o.value = m.id; return o; }));
-  mode.value = store.get('mode', 'default');
-  mode.onchange = () => store.set('mode', mode.value);
+  mode.value = store.get('mode', state.settings?.general?.defaultMode || 'default');
+  if (!mode.value) mode.selectedIndex = 0;
+  mode.onchange = () => {
+    store.set('mode', mode.value);
+    syncModeUi();
+    if (mode.value === 'turbo') toast('Modo Turbo ativo — todas as ações rodam sem pedir aprovação', 'warn');
+  };
+  syncModeUi();
 }
 
 // ---------- conversa ----------
@@ -867,7 +905,7 @@ async function runImportStream(fetchPromise, label) {
         await loadSidebar();
         toast(`${finalResult.imported} conversa(s) importada(s) com sucesso`);
       } else if (finalResult.duplicates > 0) {
-        toast('Nenhuma conversa nova: todas já estavam no Hub');
+        toast('Nenhuma conversa nova: todas já estavam no Aquino Code');
       }
     }
   } catch (err) {
@@ -1425,7 +1463,7 @@ $('#notify-test').onclick = async () => {
   }
   const { notified, sounded } = notifier.notify({
     event: 'reply',
-    title: "Aquino's Hub",
+    title: 'Aquino Code',
     body: 'Tudo certo! Você será avisado quando a IA responder ou pedir aprovação.',
     force: true,
   });
@@ -2232,6 +2270,20 @@ composer.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('
 composer.addEventListener('dragleave', e => { if (!composer.contains(e.relatedTarget)) composer.classList.remove('dragging'); });
 composer.addEventListener('drop', e => { e.preventDefault(); composer.classList.remove('dragging'); attach([...e.dataTransfer.files]); });
 
+// Luz especular sutil seguindo o ponteiro no composer e nos cartões (respeita reduced-motion)
+if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  const bindSpotlight = el => {
+    if (!el) return;
+    el.addEventListener('pointermove', e => {
+      const r = el.getBoundingClientRect();
+      el.style.setProperty('--mx', `${Math.round(e.clientX - r.left)}px`);
+      el.style.setProperty('--my', `${Math.round(e.clientY - r.top)}px`);
+    }, { passive: true });
+  };
+  bindSpotlight(composer);
+  document.querySelectorAll('.import-card').forEach(bindSpotlight);
+}
+
 // Copiar blocos de código
 $('#messages').addEventListener('click', async e => {
   const btn = e.target.closest('.copy');
@@ -2242,13 +2294,15 @@ $('#messages').addEventListener('click', async e => {
 });
 
 // ---------- início ----------
+const emptyEl = $('#empty');
 function greet() {
+  const greetingEl = emptyEl?.querySelector('#greeting') || $('#greeting');
+  if (!greetingEl) return;
   const h = new Date().getHours();
   const who = state.settings?.general?.userName || 'João';
-  $('#greeting').textContent = `${h < 5 || h >= 18 ? 'Boa noite' : h < 12 ? 'Bom dia' : 'Boa tarde'}, ${who}`;
+  greetingEl.textContent = `${h < 5 || h >= 18 ? 'Boa noite' : h < 12 ? 'Bom dia' : 'Boa tarde'}, ${who}`;
 }
 
-const emptyEl = $('#empty');
 paintIcons();
 setTheme(document.documentElement.dataset.theme);
 greet();

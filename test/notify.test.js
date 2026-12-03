@@ -6,6 +6,7 @@ import {
   shouldNotify,
   previewText,
   formatTabTitle,
+  projectAttention,
   createNotifier,
 } from '../public/notify.js';
 
@@ -36,9 +37,46 @@ test('previewText limpa markdown e trunca respostas longas', () => {
 });
 
 test('formatTabTitle prioriza aprovação pendente, depois não lidas', () => {
-  assert.equal(formatTabTitle({ baseTitle: "Aquino's Hub", pendingPerms: 0, unreadCount: 0 }), "Aquino's Hub");
-  assert.equal(formatTabTitle({ baseTitle: "Aquino's Hub", pendingPerms: 0, unreadCount: 2 }), "(2) Aquino's Hub");
-  assert.equal(formatTabTitle({ baseTitle: "Aquino's Hub", pendingPerms: 1, unreadCount: 3 }), "⚠ (1) Aquino's Hub");
+  assert.equal(formatTabTitle({ baseTitle: 'Aquino Code', pendingPerms: 0, unreadCount: 0 }), 'Aquino Code');
+  assert.equal(formatTabTitle({ baseTitle: 'Aquino Code', pendingPerms: 0, unreadCount: 2 }), '(2) Aquino Code');
+  assert.equal(formatTabTitle({ baseTitle: 'Aquino Code', pendingPerms: 1, unreadCount: 3 }), '⚠ (1) Aquino Code');
+});
+
+test('projectAttention agrega status das conversas com prioridade needs-perm > running > unread', () => {
+  assert.equal(projectAttention({ projectId: 1, convIds: [10, 11] }), null);
+
+  assert.deepEqual(
+    projectAttention({ projectId: 1, convIds: [10, 11], unread: new Set([10]) }),
+    { kind: 'unread', pendingPerms: 0, runningCount: 0, unreadCount: 1, title: 'Nova resposta' },
+  );
+
+  assert.deepEqual(
+    projectAttention({ projectId: 1, convIds: [10, 11], unread: new Set([10, 11]) }),
+    { kind: 'unread', pendingPerms: 0, runningCount: 0, unreadCount: 2, title: '2 novas respostas' },
+  );
+
+  const runs = new Map([
+    [10, { convId: 10, projectId: 1, pendingPerms: 0 }],
+  ]);
+  assert.deepEqual(
+    projectAttention({ projectId: 1, convIds: [10, 11], runs, unread: new Set([10, 11]) }),
+    { kind: 'running', pendingPerms: 0, runningCount: 1, unreadCount: 1, title: 'Respondendo…' },
+  );
+
+  runs.set(11, { convId: 11, projectId: 1, pendingPerms: 1 });
+  assert.deepEqual(
+    projectAttention({ projectId: 1, convIds: [10, 11], runs, unread: new Set([11]) }),
+    { kind: 'needs-perm', pendingPerms: 1, runningCount: 2, unreadCount: 0, title: 'Aguardando aprovação' },
+  );
+
+  // Execução pendente (ainda sem convId) conta pela pasta de destino
+  const pendingRuns = new Map([
+    ['pending:1', { convId: null, projectId: 2, pendingPerms: 2 }],
+  ]);
+  assert.deepEqual(
+    projectAttention({ projectId: 2, convIds: [], runs: pendingRuns }),
+    { kind: 'needs-perm', pendingPerms: 2, runningCount: 1, unreadCount: 0, title: '2 aprovações pendentes' },
+  );
 });
 
 test('createNotifier dispara notificação nativa, abre conversa no clique e fecha no dismiss', () => {

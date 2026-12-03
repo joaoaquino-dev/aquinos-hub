@@ -3,17 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Aquino's Hub</title>
+  <title>Aquino Code</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" href="/icon-256.png" type="image/png" sizes="256x256">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="manifest" href="/manifest.json">
-  <meta name="theme-color" content="#0f1115">
+  <meta name="theme-color" content="#07090e">
   <script>document.documentElement.dataset.theme = localStorage.theme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');</script>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+  <div class="ambient-stage" aria-hidden="true">
+    <div class="aurora aurora-a"></div>
+    <div class="aurora aurora-b"></div>
+    <div class="ambient-grid"></div>
+  </div>
   <aside id="sidebar">
     <div class="side-top">
-      <div class="brand"><img src="/icon.svg" alt=""> Aquino's Hub</div>
+      <div class="brand"><img src="/icon.svg" alt=""> <span class="brand-name">Aquino <em>Code</em></span></div>
       <button id="new-chat" class="side-btn primary" type="button"><span data-icon="plus"></span> Nova conversa</button>
       <button id="open-search" class="side-btn" type="button"><span data-icon="search"></span> Buscar <kbd>Ctrl K</kbd></button>
     </div>
@@ -51,6 +58,7 @@
 
     <section id="messages" aria-live="polite">
       <div id="empty">
+        <div class="hero-badge"><span class="hero-dot" aria-hidden="true"></span> Aquino Code · Studio Local</div>
         <div class="ai-marks" aria-hidden="true"><img src="/ai-claude.svg" alt=""><img src="/ai-gemini.svg" alt=""></div>
         <h1 id="greeting">Olá, João</h1>
         <p>Converse com o Claude ou o Antigravity. Escolha uma pasta de projeto para eles lerem, editarem arquivos e rodarem comandos, sempre com a sua aprovação.</p>
@@ -95,7 +103,7 @@
         <button id="send" type="submit" aria-label="Enviar"><span data-icon="up"></span></button>
       </div>
     </form>
-    <p class="hint">O hub roda só neste PC. Os agentes podem errar: confira antes de aprovar.</p>
+    <p class="hint">Aquino Code roda só neste PC. Os agentes podem errar: confira antes de aprovar.</p>
   </main>
 
   <aside id="browser-panel" class="browser-panel" hidden aria-label="Navegador da IA ao vivo">
@@ -169,7 +177,7 @@
       </div>
       <div class="settings-body">
         <div class="settings-panel" data-panel="general">
-          <p class="settings-intro">Personalize a aparência, atalhos, padrões do agente e confira o estado local do Hub.</p>
+          <p class="settings-intro">Personalize a aparência, atalhos, padrões do agente e confira o estado local do Aquino Code.</p>
           <div class="cfg-grid">
             <label class="cfg-field"><span>Seu nome (saudação)</span><input id="cfg-userName" type="text" maxlength="60"></label>
             <label class="cfg-field"><span>Tema</span>
@@ -188,7 +196,7 @@
               <select id="cfg-defaultAi"><option value="claude">Claude</option><option value="gemini">Antigravity</option></select>
             </label>
             <label class="cfg-field"><span>Modo de aprovação padrão</span>
-              <select id="cfg-defaultMode"><option value="default">Pedir aprovação</option><option value="acceptEdits">Aceitar edições</option><option value="plan">Só planejar</option></select>
+              <select id="cfg-defaultMode"><option value="default">Pedir aprovação</option><option value="acceptEdits">Aceitar edições</option><option value="turbo">Turbo (permitir tudo)</option><option value="plan">Só planejar</option></select>
             </label>
             <label class="cfg-field"><span>Raciocínio padrão</span>
               <select id="cfg-defaultEffort"><option value="low">Baixo</option><option value="medium">Médio</option><option value="high">Alto</option><option value="xhigh">Máximo</option></select>
@@ -271,7 +279,7 @@
             <label class="notify-row">
               <span>
                 <strong>Notificações nativas do sistema</strong>
-                <small>Mostra o aviso do Windows; clicar traz o Hub para frente e abre a conversa.</small>
+                <small>Mostra o aviso do Windows; clicar traz o Aquino Code para frente e abre a conversa.</small>
               </span>
               <input id="pref-enabled" class="switch" type="checkbox">
             </label>
@@ -384,7 +392,7 @@
         </div>
 
         <div class="settings-panel" data-panel="import" hidden>
-        <p class="settings-intro">Traga suas conversas antigas para o SQLite local do Hub. Reimportar a mesma fonte nunca duplica conversas já salvas.</p>
+        <p class="settings-intro">Traga suas conversas antigas para o SQLite local do Aquino Code. Reimportar a mesma fonte nunca duplica conversas já salvas.</p>
         <div class="import-grid">
           <section class="import-card" data-source="claude-code">
             <div class="import-card-head">
