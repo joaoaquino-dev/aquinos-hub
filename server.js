@@ -68,7 +68,7 @@ async function streamTurn({
   const runId = randomUUID();
   const abort = new AbortController();
   const mine = new Set();
-  const runEntry = { convId: id, model, inject: null };
+  const runEntry = { convId: id, model, inject: null, abort };
   activeRuns.set(runId, runEntry);
   res.on('close', () => {
     activeRuns.delete(runId);
@@ -420,8 +420,10 @@ export function createServer() {
     try {
       if (method === 'POST' && pathname === '/api/restart') {
         if (!process.send) return json(res, 409, { error: 'servidor sem supervisor' });
+        const body = await readJson(req);
+        if (activeRuns.size && !body.force) return json(res, 409, { busy: activeRuns.size });
         json(res, 200, { ok: true });
-        return setTimeout(() => browser.stop().finally(() => process.exit(RESTART_CODE)), 100);
+        return exitClean(RESTART_CODE);
       }
       if (method === 'GET' && pathname === '/api/models') return json(res, 200, { models: MODELS, efforts: EFFORTS, modes: MODES.map(({ id, name }) => ({ id, name })) });
       if (method === 'GET' && pathname === '/api/usage') return json(res, 200, await getUsage({ force: searchParams.has('force') }));
@@ -595,6 +597,12 @@ export function createServer() {
 }
 
 const RESTART_CODE = 75;
+
+// Mata os CLIs em execução (taskkill da árvore é assíncrono, daí a espera) antes de sair, para não deixar órfãos.
+function exitClean(code) {
+  for (const r of activeRuns.values()) r.abort.abort();
+  setTimeout(() => browser.stop().finally(() => process.exit(code)), activeRuns.size ? 800 : 100);
+}
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 // Supervisor: o processo principal só mantém um filho com o servidor e o recria quando ele pede restart.
@@ -605,10 +613,10 @@ if (isMain && !process.send) {
   start();
   process.on('SIGINT', () => {}); // o filho recebe o Ctrl+C e encerra sozinho
 } else if (isMain) {
-  process.on('disconnect', () => process.exit(0));
+  process.on('disconnect', () => exitClean(0));
   const server = createServer();
   server.listen(PORT, HOST, () => console.log(`aquino code → http://${HOST}:${PORT}`));
-  const shutdown = () => { browser.stop().finally(() => process.exit(0)); };
+  const shutdown = () => exitClean(0);
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }
