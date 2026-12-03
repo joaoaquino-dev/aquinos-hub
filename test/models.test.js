@@ -82,3 +82,16 @@ test('modelo real, tokens e uso do plano', () => {
   assert.equal(isMismatch('opus', 'claude-sonnet-5-5'), true);
   assert.equal(isMismatch(null, 'claude-sonnet-5-5'), false);
 });
+
+test('caminhos: relativos ao projeto, e os de fora marcados', async () => {
+  const { scopeTitle } = await import('../src/models.js');
+  const { join } = await import('node:path');
+  const cwd = join('C:', 'dev', 'proj');
+  assert.deepEqual(scopeTitle(join(cwd, 'src', 'a.js'), cwd), { title: 'src/a.js', outside: false });
+  assert.deepEqual(scopeTitle('./README.md', cwd), { title: 'README.md', outside: false });
+  const r = scopeTitle('../../README.md', cwd);
+  assert.equal(r.outside, true);
+  assert.equal(r.title, join('C:', 'README.md'));
+  assert.deepEqual(scopeTitle('rm -rf ../x', cwd, { command: 'rm -rf ../x' }), { title: 'rm -rf ../x', outside: false });
+  assert.deepEqual(scopeTitle('https://x.com/a', cwd), { title: 'https://x.com/a', outside: false });
+});

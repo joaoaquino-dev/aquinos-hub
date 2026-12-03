@@ -1,7 +1,7 @@
 import { spawn, execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve, relative, isAbsolute } from 'node:path';
 
 // Os instaladores nativos nem sempre põem os binários no PATH.
 const find = (env, path, fallback) => process.env[env] || (existsSync(path) ? path : fallback);
@@ -59,6 +59,20 @@ export function missedTurns(history, model) {
 export function toolTitle(input = {}) {
   const v = input.command || input.file_path || input.notebook_path || input.url || input.pattern || input.query || input.path || input.description || '';
   return String(v).split('\n')[0].slice(0, 200);
+}
+
+// Mostra caminhos relativos à pasta do projeto e marca os que saem dela (ex.: ../../README.md).
+// Comandos ficam como vieram: lá um "/" não é necessariamente caminho.
+export function scopeTitle(title = '', cwd, input = {}) {
+  if (!cwd || input.command) return { title, outside: false };
+  let outside = false;
+  const out = title.split(' ').map(tok => {
+    if (!/[\\/]/.test(tok) || /^[a-z]+:\/\//i.test(tok)) return tok;
+    const rel = relative(cwd, resolve(cwd, tok));
+    if (rel.startsWith('..') || isAbsolute(rel)) { outside = true; return resolve(cwd, tok); }
+    return rel.replaceAll('\\', '/') || '.';
+  }).join(' ');
+  return { title: out, outside };
 }
 
 /**
