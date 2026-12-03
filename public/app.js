@@ -52,8 +52,12 @@ const state = {
   newProjectId: store.get('newProjectId', null), // pasta escolhida para a próxima conversa nova
   closed: new Set(store.get('closedProjects', [])),
   attachments: [],         // [{name, path?, loading}]
-  abort: null,
+  runs: new Map(),         // key (convId ou 'pending:N') → execução ativa em background
+  viewKey: null,           // key temporária quando a conversa nova recém-enviada ainda está visível antes do 'start'
+  openSeq: 0,              // evita corrida ao clicar rápido entre conversas
 };
+let pendingSeq = 0;
+const currentRun = () => (state.current ? state.runs.get(state.current.id) : state.viewKey ? state.runs.get(state.viewKey) : null) || null;
 
 async function api(path, opts = {}) {
   const res = await fetch(path, opts);
@@ -86,10 +90,16 @@ function ask({ title, text = '', value, ok = 'Confirmar', danger = false }) {
 }
 
 // ---------- aprovação automática, por conversa: "permitir tudo" ou "sempre permitir" uma ação ----------
-const allowKey = () => `allow:${state.current?.id ?? 'new'}`;
-const getAllow = () => store.get(allowKey(), { all: false, tools: [] });
-function setAllow(a) { store.set(allowKey(), a); renderAllow(); }
-const autoAllowed = p => { const a = getAllow(); return !p.outside && (a.all || a.tools.includes(toolName(p.name))); };
+const allowKey = (id = state.current?.id) => `allow:${id ?? 'new'}`;
+const getAllow = (id = state.current?.id) => store.get(allowKey(id), { all: false, tools: [] });
+function setAllow(a, id = state.current?.id) {
+  store.set(allowKey(id), a);
+  if ((id ?? null) === (state.current?.id ?? null)) renderAllow();
+}
+const autoAllowed = (p, id = state.current?.id) => {
+  const a = getAllow(id);
+  return !p.outside && (a.all || a.tools.includes(toolName(p.name)));
+};
 function renderAllow() {
   const a = getAllow(), bar = $('#allow');
   const all = el('button', `chip toggle${a.all ? ' on' : ''}`, a.all ? 'Permitindo tudo' : 'Aprovação manual');
@@ -122,9 +132,10 @@ $('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 
 
 // ---------- sidebar ----------
 function convItem(c) {
-  const li = el('li', `item${state.current?.id === c.id ? ' active' : ''}`);
+  const run = state.runs.get(c.id);
+  const li = el('li', `item${state.current?.id === c.id ? ' active' : ''}${run ? ' running' : ''}${run?.pendingPerms ? ' needs-perm' : ''}`);
   li.tabIndex = 0;
-  li.innerHTML = `<span class="label"></span><span class="tag"></span><span class="actions"><button class="icon-btn" type="button" title="Apagar conversa" aria-label="Apagar conversa">${icon('x')}</button></span>`;
+  li.innerHTML = `${run ? `<span class="dot" title="${run.pendingPerms ? 'Aguardando aprovação' : 'Respondendo…'}"></span>` : ''}<span class="label"></span><span class="tag"></span><span class="actions"><button class="icon-btn" type="button" title="Apagar conversa" aria-label="Apagar conversa">${icon('x')}</button></span>`;
   li.querySelector('.label').textContent = c.title;
   li.querySelector('.tag').innerHTML = `<img src="${aiIcon(c.model)}" alt="">`;
   li.onclick = () => openConversation(c.id);
@@ -132,6 +143,7 @@ function convItem(c) {
   li.querySelector('button').onclick = async e => {
     e.stopPropagation();
     if (!await ask({ title: 'Apagar conversa?', text: `"${c.title}" some do hub.`, ok: 'Apagar', danger: true })) return;
+    state.runs.get(c.id)?.abort.abort();
     await api(`/api/conversations/${c.id}`, { method: 'DELETE' });
     if (state.current?.id === c.id) newConversation(state.current.project_id);
     await loadSidebar();
@@ -159,6 +171,7 @@ function renderSidebar() {
     row.querySelector('.del').onclick = async e => {
       e.stopPropagation();
       if (!await ask({ title: `Remover "${p.name}" do hub?`, text: 'As conversas desse projeto no hub serão apagadas. Os arquivos da pasta não são tocados.', ok: 'Remover', danger: true })) return;
+      for (const run of state.runs.values()) if (run.projectId === p.id) run.abort.abort();
       await api(`/api/projects/${p.id}`, { method: 'DELETE' });
       if (state.current?.project_id === p.id || state.newProjectId === p.id) newConversation(null);
       await loadSidebar();
@@ -745,13 +758,15 @@ $('#title').onclick = async () => {
 };
 
 function newConversation(projectId = null) {
-  if (state.abort) return;
+  state.openSeq++;
+  state.viewKey = null;
   state.current = null;
   localStorage.removeItem('allow:new');
   state.newProjectId = projectId;
   store.set('newProjectId', projectId);
   renderTotals();
   $('#messages').replaceChildren(emptyEl);
+  setBusy(false);
   renderHeader();
   renderSidebar();
   document.body.classList.remove('side-open');
@@ -760,8 +775,14 @@ function newConversation(projectId = null) {
 
 
 async function openConversation(id) {
-  if (state.abort) return; // não troca no meio de uma resposta
+  if (state.current?.id === id) {
+    document.body.classList.remove('side-open');
+    return;
+  }
+  const seq = ++state.openSeq;
   const c = await api(`/api/conversations/${id}`);
+  if (seq !== state.openSeq) return;
+  state.viewKey = null;
   state.current = c;
   // Cada conversa lembra a IA e o modelo dela; escolher em outra conversa não vaza para esta.
   const pick = store.get(`conv:${c.id}`, null) || { ai: c.model };
@@ -783,6 +804,9 @@ async function openConversation(id) {
       a.setMeta(m.meta);
     }
   }
+  const run = state.runs.get(c.id);
+  if (run) box.append(run.assistant.wrap);
+  setBusy(!!run);
   renderTotals(c.messages);
   renderHeader();
   renderSidebar();
@@ -851,7 +875,7 @@ function assistantMsg(model) {
       row.querySelector('.status').textContent = STATUS[status];
     },
     finishTools() { for (const [id, row] of rows) if (row.classList.contains('running')) this.setTool(id, 'stopped'); },
-    askPermission(p, modelName) {
+    askPermission(p, modelName, { getConvId = () => state.current?.id, isViewing = () => true, onAnswered } = {}) {
       const card = el('div', `permission${p.outside ? ' outside' : ''}`);
       card.append(el('div', 'q', `${modelName} quer: ${toolName(p.name)}`));
       if (p.outside) card.append(el('div', 'warn', '⚠ Fora da pasta do projeto. "Permitir tudo" não vale aqui.'));
@@ -873,9 +897,14 @@ function assistantMsg(model) {
       buttons.append(allow, ...(p.outside ? [] : [always, all]), deny);
       card.append(det, buttons);
       tools.append(card);
-      scrollDown(true);
-      allow.focus();
+      if (isViewing()) {
+        scrollDown(true);
+        allow.focus();
+      }
+      let settled = false;
       const answer = async ok => {
+        if (settled) return;
+        settled = true;
         buttons.querySelectorAll('button').forEach(b => { b.disabled = true; });
         try {
           await postJson('/api/permission', { id: p.id, allow: ok });
@@ -884,10 +913,11 @@ function assistantMsg(model) {
           buttons.replaceWith(el('div', 'answer', err.message));
         }
         card.classList.add('answered');
+        onAnswered?.();
       };
       allow.onclick = () => answer(true);
-      always.onclick = () => { const a = getAllow(); setAllow({ ...a, tools: [...new Set([...a.tools, toolName(p.name)])] }); toast(`"${toolName(p.name)}" será permitido sem perguntar nesta conversa`); answer(true); };
-      all.onclick = () => { setAllow({ ...getAllow(), all: true }); toast('Permitindo tudo nesta conversa. Desligue no topo quando quiser.'); answer(true); };
+      always.onclick = () => { const cid = getConvId(); const a = getAllow(cid); setAllow({ ...a, tools: [...new Set([...a.tools, toolName(p.name)])] }, cid); toast(`"${toolName(p.name)}" será permitido sem perguntar nesta conversa`); answer(true); };
+      all.onclick = () => { const cid = getConvId(); setAllow({ ...getAllow(cid), all: true }, cid); toast('Permitindo tudo nesta conversa. Desligue no topo quando quiser.'); answer(true); };
       deny.onclick = () => answer(false);
     },
   };
@@ -927,12 +957,15 @@ function setBusy(busy) {
 async function send() {
   const input = $('#input');
   const message = input.value.trim();
-  if (!message || state.abort) return;
+  if (!message || currentRun()) return;
   if (state.attachments.some(a => a.loading)) return toast('Espere os anexos terminarem de subir.');
   const model = $('#ai').value, variant = $('#model').value, effort = $('#effort').value || undefined;
   const mode = $('#mode').value;
   const attachments = state.attachments.map(a => a.path);
   const names = state.attachments.map(a => a.name);
+  const isNew = !state.current;
+  const startConvId = state.current?.id ?? null;
+  const startProjectId = isNew ? state.newProjectId : state.current.project_id;
   input.value = '';
   autosize();
   state.attachments = [];
@@ -947,22 +980,45 @@ async function send() {
   a.wrap.querySelector('.body').classList.add('cursor');
   scrollDown(true);
 
-  state.abort = new AbortController();
+  const initialKey = isNew ? `pending:${++pendingSeq}` : startConvId;
+  const abort = new AbortController();
+  const run = {
+    key: initialKey,
+    convId: startConvId,
+    projectId: startProjectId,
+    title: isNew ? message.split('\n')[0].slice(0, 60) : state.current.title,
+    abort,
+    assistant: a,
+    meta,
+    pendingPerms: 0,
+  };
+  const isViewing = () => (run.convId != null ? state.current?.id === run.convId : state.viewKey === run.key);
+  state.runs.set(initialKey, run);
+  if (isNew) state.viewKey = initialKey;
   setBusy(true);
+  renderSidebar();
   try {
     const res = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversationId: state.current?.id, projectId: state.newProjectId, model, variant, effort, mode, message, attachments }),
-      signal: state.abort.signal,
+      body: JSON.stringify({ conversationId: startConvId, projectId: startProjectId, model, variant, effort, mode, message, attachments }),
+      signal: abort.signal,
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `erro ${res.status}`);
     for await (const { event, data } of sse(res)) {
-      if (event === 'start' && !state.current) {
+      if (event === 'start' && run.convId == null) {
+        state.runs.delete(run.key);
+        run.key = data.conversationId;
+        run.convId = data.conversationId;
+        run.projectId = data.projectId;
+        state.runs.set(run.convId, run);
         const pending = store.get('allow:new', null);
         if (pending) { store.set(`allow:${data.conversationId}`, pending); localStorage.removeItem('allow:new'); }
-        state.current = { id: data.conversationId, title: message.split('\n')[0].slice(0, 60), project_id: data.projectId };
-        renderHeader();
+        if (state.viewKey === initialKey) {
+          state.viewKey = null;
+          state.current = { id: data.conversationId, title: run.title, project_id: data.projectId, messages: [] };
+          renderHeader();
+        }
         loadSidebar();
       }
       if (event === 'start') store.set(`conv:${data.conversationId}`, { ai: model, variant });
@@ -973,34 +1029,49 @@ async function send() {
       if (event === 'tool') a.addTool(data);
       if (event === 'tool_done') a.setTool(data.id, data.denied ? 'denied' : data.error ? 'error' : 'done');
       if (event === 'permission') {
-        if (autoAllowed(data)) postJson('/api/permission', { id: data.id, allow: true }).catch(err => toast(err.message, 'error'));
-        else a.askPermission(data, modelName);
+        if (autoAllowed(data, run.convId)) postJson('/api/permission', { id: data.id, allow: true }).catch(err => toast(err.message, 'error'));
+        else {
+          run.pendingPerms++;
+          renderSidebar();
+          a.askPermission(data, modelName, {
+            getConvId: () => run.convId,
+            isViewing,
+            onAnswered: () => { run.pendingPerms = Math.max(0, run.pendingPerms - 1); renderSidebar(); },
+          });
+          if (!isViewing()) toast(`"${run.title}" aguarda aprovação`);
+        }
       }
       if (event === 'error') throw new Error(data.message);
-      scrollDown();
+      if (isViewing()) scrollDown();
     }
     if (!a.text && !a.wrap.querySelector('.tool')) a.setText('(sem resposta)');
   } catch (err) {
     if (err.name !== 'AbortError') {
       a.wrap.classList.add('error');
       a.setText(`${a.text}\n\n**Erro:** ${err.message}`);
+      if (!isViewing()) toast(`Erro em "${run.title}": ${err.message}`, 'error');
     }
   } finally {
     a.wrap.querySelector('.body').classList.remove('cursor');
     a.finishTools();
     a.wrap.querySelectorAll('.permission:not(.answered) .buttons').forEach(b => b.replaceWith(el('div', 'answer', 'Cancelado')));
-    state.abort = null;
-    setBusy(false);
-    if (state.current) (state.current.messages ||= []).push({ role: 'assistant', meta });
-    if (state.current) renderTotals(state.current.messages);
+    const viewing = isViewing();
+    state.runs.delete(run.key);
+    if (state.viewKey === initialKey) state.viewKey = null;
+    if (viewing) {
+      setBusy(false);
+      if (state.current) (state.current.messages ||= []).push({ role: 'assistant', meta });
+      if (state.current) renderTotals(state.current.messages);
+      input.focus();
+    }
     loadSidebar();
-    input.focus();
   }
 }
 
 $('#composer').onsubmit = e => {
   e.preventDefault();
-  if (state.abort) state.abort.abort(); else send();
+  const run = currentRun();
+  if (run) run.abort.abort(); else send();
 };
 
 // ---------- input ----------
