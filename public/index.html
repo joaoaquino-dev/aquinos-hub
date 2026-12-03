@@ -40,6 +40,12 @@
       <span id="where" class="chip"></span>
       <span id="totals" class="chip"></span>
       <span id="allow" class="allow-bar"></span>
+      <span class="grow"></span>
+      <button id="browser-toggle" class="chip toggle" type="button" title="Visualizar navegador da IA ao vivo" aria-pressed="false">
+        <span data-icon="globe"></span>
+        <span>Navegador</span>
+        <span id="browser-dot" class="bp-dot" hidden></span>
+      </button>
     </header>
 
     <section id="messages" aria-live="polite">
@@ -91,6 +97,43 @@
     <p class="hint">O hub roda só neste PC. Os agentes podem errar: confira antes de aprovar.</p>
   </main>
 
+  <aside id="browser-panel" class="browser-panel" hidden aria-label="Navegador da IA ao vivo">
+    <header class="bp-head">
+      <div class="bp-status-wrap">
+        <span id="bp-live-dot" class="bp-dot"></span>
+        <strong id="bp-status-text">Navegador parado</strong>
+      </div>
+      <div class="bp-head-actions">
+        <button id="bp-power" class="btn ghost queue-now" type="button">Iniciar</button>
+        <button id="bp-close" class="icon-btn" type="button" title="Fechar painel" aria-label="Fechar painel"><span data-icon="x"></span></button>
+      </div>
+    </header>
+    <div class="bp-toolbar">
+      <button id="bp-back" class="icon-btn" type="button" title="Voltar" aria-label="Voltar"><span data-icon="arrowLeft"></span></button>
+      <button id="bp-fwd" class="icon-btn" type="button" title="Avançar" aria-label="Avançar"><span data-icon="arrowRight"></span></button>
+      <button id="bp-reload" class="icon-btn" type="button" title="Recarregar" aria-label="Recarregar"><span data-icon="refresh"></span></button>
+      <form id="bp-url-form" class="bp-url-form">
+        <input id="bp-url" type="text" class="mono" placeholder="Digite uma URL e aperte Enter" autocomplete="off" spellcheck="false">
+      </form>
+    </div>
+    <div id="bp-stage" class="bp-stage" tabindex="0">
+      <div id="bp-empty" class="bp-empty">
+        <span data-icon="globe"></span>
+        <p>Acompanhe aqui o que a IA faz no navegador em tempo real.</p>
+        <button id="bp-start-empty" class="btn allow" type="button">Iniciar navegador</button>
+      </div>
+      <img id="bp-frame" class="bp-frame" alt="Tela ao vivo do navegador da IA" hidden>
+      <span id="bp-cursor" class="bp-cursor" hidden></span>
+    </div>
+    <footer class="bp-foot">
+      <div id="bp-action" class="bp-action">Aguardando atividade…</div>
+      <details id="bp-log-wrap" class="bp-log-wrap">
+        <summary>Histórico de ações</summary>
+        <ul id="bp-log" class="bp-log"></ul>
+      </details>
+    </footer>
+  </aside>
+
   <dialog id="modal">
     <form method="dialog">
       <h2></h2>
@@ -113,12 +156,93 @@
         <button id="settings-close" class="icon-btn" type="button" aria-label="Fechar"><span data-icon="x"></span></button>
       </header>
       <div class="settings-tabs" role="tablist">
-        <button class="settings-tab active" type="button" role="tab" data-tab="notifications" aria-selected="true">Notificações</button>
+        <button class="settings-tab active" type="button" role="tab" data-tab="general" aria-selected="true">Geral</button>
+        <button class="settings-tab" type="button" role="tab" data-tab="browser" aria-selected="false">Navegador</button>
+        <button class="settings-tab" type="button" role="tab" data-tab="notifications" aria-selected="false">Notificações</button>
         <button class="settings-tab" type="button" role="tab" data-tab="extensions" aria-selected="false">Extensões</button>
         <button class="settings-tab" type="button" role="tab" data-tab="import" aria-selected="false">Importar histórico</button>
       </div>
       <div class="settings-body">
-        <div class="settings-panel" data-panel="notifications">
+        <div class="settings-panel" data-panel="general">
+          <p class="settings-intro">Personalize a aparência, atalhos, padrões do agente e confira o estado local do Hub.</p>
+          <div class="cfg-grid">
+            <label class="cfg-field"><span>Seu nome (saudação)</span><input id="cfg-userName" type="text" maxlength="60"></label>
+            <label class="cfg-field"><span>Tema</span>
+              <select id="cfg-theme"><option value="system">Seguir o Windows</option><option value="dark">Escuro</option><option value="light">Claro</option></select>
+            </label>
+            <label class="cfg-field"><span>Densidade</span>
+              <select id="cfg-density"><option value="normal">Normal</option><option value="compact">Compacta</option></select>
+            </label>
+            <label class="cfg-field"><span>Tamanho da fonte</span>
+              <select id="cfg-fontSize"><option value="small">Pequena</option><option value="medium">Média</option><option value="large">Grande</option></select>
+            </label>
+            <label class="cfg-field"><span>Atalho para enviar</span>
+              <select id="cfg-sendKey"><option value="enter">Enter envia (Shift+Enter quebra linha)</option><option value="ctrl-enter">Ctrl+Enter envia (Enter quebra linha)</option></select>
+            </label>
+            <label class="cfg-field"><span>IA padrão</span>
+              <select id="cfg-defaultAi"><option value="claude">Claude</option><option value="gemini">Antigravity</option></select>
+            </label>
+            <label class="cfg-field"><span>Modo de aprovação padrão</span>
+              <select id="cfg-defaultMode"><option value="default">Pedir aprovação</option><option value="acceptEdits">Aceitar edições</option><option value="plan">Só planejar</option></select>
+            </label>
+            <label class="cfg-field"><span>Raciocínio padrão</span>
+              <select id="cfg-defaultEffort"><option value="low">Baixo</option><option value="medium">Médio</option><option value="high">Alto</option><option value="xhigh">Máximo</option></select>
+            </label>
+          </div>
+          <label class="cfg-field">
+            <span>Instruções globais do agente (enviadas ao iniciar novas conversas)</span>
+            <textarea id="cfg-systemPrompt" rows="3" placeholder="Ex.: Responda sempre em português direto, prefira soluções simples..."></textarea>
+          </label>
+          <label class="notify-row">
+            <span><strong>Mostrar contagem de tokens</strong><small>Exibe o total de tokens no topo e abaixo das respostas.</small></span>
+            <input id="cfg-showTokens" class="switch" type="checkbox">
+          </label>
+          <section class="cfg-sys" id="cfg-sys-info"></section>
+          <div class="cfg-foot">
+            <button id="cfg-clear-uploads" class="btn ghost" type="button">Limpar anexos temporários</button>
+            <span class="grow"></span>
+            <button id="cfg-save-general" class="btn allow" type="button">Salvar alterações</button>
+          </div>
+        </div>
+
+        <div class="settings-panel" data-panel="browser" hidden>
+          <p class="settings-intro">Configure o navegador ao vivo controlado pela IA via MCP. Tudo roda localmente no seu Chrome, Edge ou Brave.</p>
+          <div class="notify-list">
+            <label class="notify-row">
+              <span><strong>Ativar navegador da IA (MCP)</strong><small>Expõe as ferramentas do navegador automaticamente para Claude e Antigravity.</small></span>
+              <input id="cfg-b-enabled" class="switch" type="checkbox">
+            </label>
+            <label class="notify-row">
+              <span><strong>Abrir painel ao vivo automaticamente</strong><small>Mostra o painel lateral assim que a IA abrir ou interagir com uma página.</small></span>
+              <input id="cfg-b-autoOpenPanel" class="switch" type="checkbox">
+            </label>
+            <label class="notify-row">
+              <span><strong>Manter sessão e logins salvos</strong><small>Reutiliza o perfil em <code class="mono">data/browser-profile</code> entre sessões.</small></span>
+              <input id="cfg-b-persistProfile" class="switch" type="checkbox">
+            </label>
+          </div>
+          <div class="cfg-grid">
+            <label class="cfg-field"><span>Modo de execução</span>
+              <select id="cfg-b-mode"><option value="embedded">Embutido ao vivo (headless)</option><option value="window">Janela visível do navegador</option></select>
+            </label>
+            <label class="cfg-field"><span>Navegador</span>
+              <select id="cfg-b-executable"><option value="auto">Automático</option><option value="chrome">Google Chrome</option><option value="edge">Microsoft Edge</option><option value="brave">Brave</option></select>
+            </label>
+            <label class="cfg-field"><span>Tamanho da tela</span>
+              <select id="cfg-b-viewport"><option value="desktop">Desktop (1280×800)</option><option value="compact">Compacto (1024×720)</option><option value="mobile">Celular (390×844)</option></select>
+            </label>
+            <label class="cfg-field"><span>Qualidade do vídeo ao vivo</span>
+              <select id="cfg-b-quality"><option value="low">Econômica</option><option value="balanced">Equilibrada</option><option value="high">Alta</option></select>
+            </label>
+          </div>
+          <div class="cfg-foot">
+            <button id="cfg-b-clear-profile" class="btn ghost" type="button">Limpar perfil do navegador</button>
+            <span class="grow"></span>
+            <button id="cfg-save-browser" class="btn allow" type="button">Salvar navegador</button>
+          </div>
+        </div>
+
+        <div class="settings-panel" data-panel="notifications" hidden>
           <p class="settings-intro">Receba avisos nativos do Windows e som discreto quando a IA terminar de responder, pedir aprovação de uma ação ou encontrar um erro.</p>
           <section class="notify-banner" id="notify-banner">
             <div class="notify-banner-info">

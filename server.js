@@ -16,6 +16,8 @@ import {
   listSkills, readSkill, saveSkill, deleteSkill,
   listPlugins, togglePlugin, installPlugin, uninstallPlugin,
 } from './src/extensions.js';
+import { browser } from './src/browser.js';
+import { VIEWPORTS, STREAM_QUALITIES, getSettings, updateSettings, getSystemInfo, clearUploads } from './src/settings.js';
 
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.PORT) || 3777;
@@ -26,6 +28,8 @@ mkdirSync(SCRATCH, { recursive: true });
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json' };
 const pendingPermissions = new Map(); // id → resolve(boolean)
 const activeRuns = new Map();         // runId → { convId, model, inject?: (text) => boolean }
+const BROWSER_TOKEN = randomUUID();
+const BROWSER_MCP_SCRIPT = join(import.meta.dirname, 'src', 'browser-mcp.js');
 
 function json(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -45,7 +49,7 @@ async function readBody(req, limit) {
 const readJson = async req => JSON.parse((await readBody(req, 1_000_000)).toString('utf8') || '{}');
 const isDir = async p => (await stat(p).catch(() => null))?.isDirectory() ?? false;
 
-async function chat(req, res) {
+async function chat(req, res, boundPort = PORT) {
   let input;
   try { input = await readJson(req); } catch { return json(res, 400, { error: 'JSON inválido' }); }
   const { model, message, variant, effort, mode = 'default', attachments = [] } = input;
@@ -91,9 +95,19 @@ async function chat(req, res) {
   const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   send('start', { conversationId: id, model, projectId, title: initialTitle, runId, supportsSteer: model === 'claude' });
   try {
-    const mcp = getMcpForModel(model);
+    const cfg = await getSettings();
+    const extraServers = cfg.browser.enabled ? [{
+      name: 'hub-browser',
+      transport: 'stdio',
+      command: process.execPath,
+      args: [BROWSER_MCP_SCRIPT],
+      env: { HUB_URL: `http://${HOST}:${boundPort}`, HUB_BROWSER_TOKEN: BROWSER_TOKEN },
+    }] : [];
+    const mcp = getMcpForModel(model, { extraServers });
+    const sysPrompt = cfg.agent.systemPrompt?.trim();
+    const finalMessage = isNew && sysPrompt ? `[Instruções do usuário]\n${sysPrompt}\n\n${text}` : text;
     const result = await run({
-      model, variant, effort, mode, history, message: text, cwd,
+      model, variant, effort, mode, history, message: finalMessage, cwd,
       session: conv?.[`${model}_session`],
       addDirs: files.length ? [UPLOADS] : [],
       mcpConfigPath: mcp.configPath,
@@ -224,6 +238,66 @@ async function handleImportFile(req, res) {
   res.end();
 }
 
+async function handleBrowserMcp(req, res) {
+  if (req.headers['x-hub-browser-token'] !== BROWSER_TOKEN) return json(res, 401, { error: 'token inválido' });
+  let body;
+  try { body = await readJson(req); } catch { return json(res, 400, { error: 'JSON inválido' }); }
+  const { action, args = {} } = body;
+  try {
+    const map = {
+      browser_navigate: () => browser.navigate(args.url, { byAi: true }),
+      browser_snapshot: () => browser.snapshot({ byAi: true }),
+      browser_click: () => browser.click(args, { byAi: true }),
+      browser_type: () => browser.type(args, { byAi: true }),
+      browser_press_key: () => browser.pressKey(args.key, { byAi: true }),
+      browser_scroll: () => browser.scroll(args, { byAi: true }),
+      browser_back: () => browser.back({ byAi: true }),
+      browser_wait: () => browser.wait(args, { byAi: true }),
+      browser_screenshot: () => browser.screenshot({ byAi: true }),
+      browser_eval: () => browser.evaluate(args.expression, { byAi: true }),
+    };
+    const fn = map[action];
+    if (!fn) return json(res, 400, { error: `ação desconhecida: ${action}` });
+    return json(res, 200, await fn());
+  } catch (err) {
+    return json(res, 400, { error: err.message });
+  }
+}
+
+async function handleBrowserAction(req, res) {
+  let body;
+  try { body = await readJson(req); } catch { return json(res, 400, { error: 'JSON inválido' }); }
+  const { action, ...args } = body;
+  try {
+    const map = {
+      click: () => browser.click(args, { byAi: false }),
+      type: () => browser.type(args, { byAi: false }),
+      key: () => browser.pressKey(args.key, { byAi: false }),
+      scroll: () => browser.scroll(args, { byAi: false }),
+      back: () => browser.back({ byAi: false }),
+      forward: () => browser.forward({ byAi: false }),
+      reload: () => browser.reload({ byAi: false }),
+      snapshot: () => browser.snapshot({ byAi: false }),
+      screenshot: () => browser.screenshot({ byAi: false }),
+    };
+    const fn = map[action];
+    if (!fn) return json(res, 400, { error: 'ação inválida' });
+    return json(res, 200, await fn());
+  } catch (err) {
+    return json(res, 400, { error: err.message });
+  }
+}
+
+function handleBrowserStream(req, res) {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+  const send = (event, data) => { if (!res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
+  send('state', browser.getStatus());
+  if (browser.lastFrame) send('frame', browser.lastFrame);
+  const unsub = browser.subscribe(send);
+  const keepalive = setInterval(() => { if (!res.writableEnded) res.write(': ping\n\n'); }, 25000);
+  res.on('close', () => { clearInterval(keepalive); unsub(); });
+}
+
 async function serveStatic(pathname, res) {
   const file = normalize(join(PUBLIC, decodeURIComponent(pathname === '/' ? '/index.html' : pathname)));
   if (!file.startsWith(PUBLIC + sep)) return json(res, 403, { error: 'proibido' });
@@ -256,6 +330,24 @@ export function createServer() {
     try {
       if (method === 'GET' && pathname === '/api/models') return json(res, 200, { models: MODELS, efforts: EFFORTS, modes: MODES.map(({ id, name }) => ({ id, name })) });
       if (method === 'GET' && pathname === '/api/usage') return json(res, 200, await getUsage({ force: searchParams.has('force') }));
+      if (method === 'GET' && pathname === '/api/settings') return json(res, 200, { settings: await getSettings(), viewports: VIEWPORTS, qualities: STREAM_QUALITIES });
+      if (method === 'PATCH' && pathname === '/api/settings') return json(res, 200, await updateSettings(await readJson(req)));
+      if (method === 'GET' && pathname === '/api/system/info') return json(res, 200, await getSystemInfo(browser.getStatus()));
+      if (method === 'POST' && pathname === '/api/system/clear-uploads') return json(res, 200, await clearUploads());
+      if (method === 'GET' && pathname === '/api/browser/status') return json(res, 200, browser.getStatus());
+      if (method === 'GET' && pathname === '/api/browser/stream') return handleBrowserStream(req, res);
+      if (method === 'POST' && pathname === '/api/browser/start') {
+        try { return json(res, 200, await browser.ensureStarted(await readJson(req))); }
+        catch (e) { return json(res, 400, { error: e.message }); }
+      }
+      if (method === 'POST' && pathname === '/api/browser/stop') return json(res, 200, await browser.stop());
+      if (method === 'POST' && pathname === '/api/browser/clear-profile') return json(res, 200, await browser.clearProfile());
+      if (method === 'POST' && pathname === '/api/browser/navigate') {
+        try { const { url } = await readJson(req); return json(res, 200, await browser.navigate(url, { byAi: false })); }
+        catch (e) { return json(res, 400, { error: e.message }); }
+      }
+      if (method === 'POST' && pathname === '/api/browser/action') return await handleBrowserAction(req, res);
+      if (method === 'POST' && pathname === '/api/browser/mcp') return await handleBrowserMcp(req, res);
       if (method === 'GET' && pathname === '/api/extensions/connectors') return json(res, 200, listConnectors());
       if (method === 'POST' && pathname === '/api/extensions/connectors') {
         try { return json(res, 200, upsertConnector(await readJson(req))); }
@@ -363,7 +455,7 @@ export function createServer() {
         resolveFn(allow === true);
         return json(res, 200, { ok: true });
       }
-      if (method === 'POST' && pathname === '/api/chat') return await chat(req, res);
+      if (method === 'POST' && pathname === '/api/chat') return await chat(req, res, boundPort);
       if (method === 'POST' && pathname === '/api/chat/steer') return await steerChat(req, res);
       if (method === 'GET' && !pathname.startsWith('/api/')) return await serveStatic(pathname, res);
       json(res, 404, { error: 'não encontrado' });
@@ -379,4 +471,7 @@ export function createServer() {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const server = createServer();
   server.listen(PORT, HOST, () => console.log(`aquino's hub → http://${HOST}:${PORT}`));
+  const shutdown = () => { browser.stop().finally(() => process.exit(0)); };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 }
