@@ -78,9 +78,37 @@ export function scopeTitle(title = '', cwd, input = {}) {
   return { title: out, outside };
 }
 
+// Extrai texto legível da saída de uma ferramenta (string, array de blocos ou objeto), limitado para não inflar o SSE/SQLite.
+export function toolOutput(raw, limit = 4000) {
+  if (raw == null) return '';
+  let text = '';
+  if (typeof raw === 'string') text = raw;
+  else if (Array.isArray(raw)) {
+    text = raw.map(b => (typeof b === 'string' ? b : b?.text ?? b?.content ?? (b?.type ? `[${b.type}]` : ''))).filter(Boolean).join('\n');
+  } else if (typeof raw === 'object') {
+    const pick = raw.output ?? raw.stdout ?? raw.text ?? raw.content ?? raw.result;
+    text = pick != null ? toolOutput(pick, limit) : JSON.stringify(raw, null, 2);
+  } else text = String(raw);
+  text = text.trim();
+  if (!text) return '';
+  return text.length > limit ? `${text.slice(0, limit)}\n… (saída truncada)` : text;
+}
+
+// Versão compacta do input de uma ferramenta para salvar no histórico sem estourar o banco.
+function compactInput(input) {
+  if (!input || typeof input !== 'object') return null;
+  const out = {};
+  for (const [k, v] of Object.entries(input)) {
+    if (typeof v === 'string') out[k] = v.length > 1500 ? `${v.slice(0, 1500)}…` : v;
+    else if (typeof v === 'number' || typeof v === 'boolean') out[k] = v;
+    else if (Array.isArray(v)) out[k] = v.slice(0, 20);
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 /**
  * Um evento do stream-json do Claude Code → lista de eventos do hub:
- * {type:'session',id} {type:'text',text} {type:'tool',id,name,title,input} {type:'tool_done',id,error}
+ * {type:'session',id} {type:'text',text} {type:'tool',id,name,title,input} {type:'tool_done',id,error,output?}
  * {type:'permission',requestId,id,name,title,input} {type:'error',message}
  */
 export function claudeEvents(ev) {
@@ -101,7 +129,10 @@ export function claudeEvents(ev) {
   if (ev.type === 'stream_event' && ev.event?.delta?.type === 'text_delta') out.push({ type: 'text', text: ev.event.delta.text });
   for (const c of (ev.type === 'assistant' || ev.type === 'user') && Array.isArray(ev.message?.content) ? ev.message.content : []) {
     if (c.type === 'tool_use') out.push({ type: 'tool', id: c.id, name: c.name, title: toolTitle(c.input), input: c.input });
-    if (c.type === 'tool_result') out.push({ type: 'tool_done', id: c.tool_use_id, error: !!c.is_error });
+    if (c.type === 'tool_result') {
+      const output = toolOutput(c.content);
+      out.push(output ? { type: 'tool_done', id: c.tool_use_id, error: !!c.is_error, output } : { type: 'tool_done', id: c.tool_use_id, error: !!c.is_error });
+    }
   }
   if (ev.type === 'control_request' && ev.request?.subtype === 'can_use_tool') {
     const r = ev.request;
@@ -125,7 +156,10 @@ export function agyEvents(msg) {
       const input = u.rawInput || u.args || {};
       out.push({ type: 'tool', id: u.toolCallId, name: u.name || u.kind || 'tool', title: u.title || toolTitle(input), input });
     }
-    if (u.sessionUpdate === 'tool_call_update' && ['completed', 'failed'].includes(u.status)) out.push({ type: 'tool_done', id: u.toolCallId, error: u.status === 'failed' });
+    if (u.sessionUpdate === 'tool_call_update' && ['completed', 'failed'].includes(u.status)) {
+      const output = toolOutput(u.rawOutput ?? u.output ?? u.content);
+      out.push(output ? { type: 'tool_done', id: u.toolCallId, error: u.status === 'failed', output } : { type: 'tool_done', id: u.toolCallId, error: u.status === 'failed' });
+    }
   }
   if (msg.method === 'session/request_permission') {
     const t = msg.params?.toolCall || {};
@@ -272,8 +306,12 @@ export async function run({ model, variant, effort, mode = 'default', history, m
     if (e.type === 'usage') usage = { input: (usage?.input || 0) + e.input, output: (usage?.output || 0) + e.output };
     if (e.type === 'text') text += e.text;
     if (e.type === 'tool' && tools.has(e.id)) return; // o mesmo tool_use chega de novo em mensagens repetidas
-    if (e.type === 'tool') tools.set(e.id, { name: e.name, title: e.title, status: 'running' });
-    if (e.type === 'tool_done' && tools.has(e.id) && tools.get(e.id).status === 'running') tools.get(e.id).status = e.error ? 'error' : 'done';
+    if (e.type === 'tool') tools.set(e.id, { name: e.name, title: e.title, status: 'running', input: compactInput(e.input) });
+    if (e.type === 'tool_done' && tools.has(e.id)) {
+      const t = tools.get(e.id);
+      if (t.status === 'running') t.status = e.error ? 'error' : 'done';
+      if (e.output) t.output = e.output;
+    }
     onEvent(e);
   };
   const ask = async e => {

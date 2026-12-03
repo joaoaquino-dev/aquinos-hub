@@ -102,3 +102,18 @@ test('caminhos: o absoluto do input vence o título relativo do agy', async () =
   const cwd = join('C:', 'dev', 'proj');
   assert.deepEqual(scopeTitle('File ../../server.js', cwd, { path: join(cwd, 'server.js') }), { title: 'server.js', outside: false });
 });
+
+test('saída de ferramenta: extrai texto de tool_result (Claude) e tool_call_update (agy)', async () => {
+  const { toolOutput } = await import('../src/models.js');
+  assert.equal(toolOutput('linha 1\nlinha 2'), 'linha 1\nlinha 2');
+  assert.equal(toolOutput([{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }]), 'a\nb');
+  assert.ok(toolOutput('x'.repeat(50), 20).includes('truncada'));
+  assert.deepEqual(
+    claudeEvents({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok!', is_error: false }] } }),
+    [{ type: 'tool_done', id: 't1', error: false, output: 'ok!' }],
+  );
+  assert.deepEqual(
+    agyEvents({ method: 'session/update', params: { update: { sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed', rawOutput: { stdout: 'dir ok' } } } }),
+    [{ type: 'tool_done', id: 'c1', error: false, output: 'dir ok' }],
+  );
+});
