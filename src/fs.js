@@ -124,3 +124,41 @@ export async function listFolders(rawPath, { includeRoots = false } = {}) {
 
   return { ok: true, status: 200, data };
 }
+
+const FILE_SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', '.next', 'target', 'coverage', '.cache', '__pycache__', 'venv', '.venv', 'data']);
+
+export async function listProjectFiles(rootDir, query = '', limit = 30) {
+  const root = sanitizePath(rootDir);
+  if (!root || !(await isDir(root))) return [];
+  const q = String(query || '').trim().toLowerCase().replace(/\\/g, '/');
+  const found = [];
+  const queue = [{ dir: root, rel: '', depth: 0 }];
+  let scanned = 0;
+
+  while (queue.length && scanned < 800) {
+    const { dir, rel, depth } = queue.shift();
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      if (scanned >= 800) break;
+      const name = e.name;
+      if (e.isDirectory()) {
+        if (depth < 4 && !FILE_SKIP_DIRS.has(name.toLowerCase()) && !SYSTEM_SKIP.has(name.toLowerCase())) {
+          queue.push({ dir: join(dir, name), rel: rel ? `${rel}/${name}` : name, depth: depth + 1 });
+        }
+        continue;
+      }
+      if (!e.isFile()) continue;
+      scanned++;
+      const relPath = rel ? `${rel}/${name}` : name;
+      const low = relPath.toLowerCase();
+      if (!q || low.includes(q)) {
+        const baseLow = name.toLowerCase();
+        const score = !q ? 0 : baseLow.startsWith(q) ? 3 : baseLow.includes(q) ? 2 : 1;
+        found.push({ path: relPath, name, score });
+      }
+    }
+  }
+  found.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path, 'pt-BR', { sensitivity: 'base' }));
+  return found.slice(0, limit).map(({ path, name }) => ({ path, name }));
+}

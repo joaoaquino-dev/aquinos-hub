@@ -153,12 +153,16 @@ export function playTone(kind = 'reply', win = typeof window !== 'undefined' ? w
 export function createNotifier({
   getPrefs = () => DEFAULT_PREFS,
   onOpenConversation = () => {},
+  onFocusWindow = null,
+  nativeNotify = null,
+  nativeDismiss = null,
+  isNativeAvailable = () => false,
   win = typeof window !== 'undefined' ? window : null,
   doc = typeof document !== 'undefined' ? document : null,
   NotificationCtor = typeof Notification !== 'undefined' ? Notification : null,
   playSound = playTone,
 } = {}) {
-  const active = new Map(); // tag → { n, convId }
+  const active = new Map(); // tag → { n, native, convId }
 
   const isFocused = () => {
     if (!doc) return true;
@@ -168,11 +172,13 @@ export function createNotifier({
   };
 
   const permissionState = () => {
+    if (isNativeAvailable()) return 'granted';
     if (!NotificationCtor) return 'unsupported';
     return NotificationCtor.permission || 'default';
   };
 
   async function requestPermission() {
+    if (isNativeAvailable()) return 'granted';
     if (!NotificationCtor) return 'unsupported';
     if (NotificationCtor.permission === 'granted') return 'granted';
     try {
@@ -186,13 +192,41 @@ export function createNotifier({
     const entry = active.get(tag);
     if (!entry) return;
     active.delete(tag);
-    try { entry.n.close(); } catch {}
+    if (entry.n) {
+      try { entry.n.close(); } catch {}
+    } else if (entry.native && nativeDismiss) {
+      try { nativeDismiss(tag); } catch {}
+    }
   }
 
   function dismissConversation(convId) {
     if (convId == null) return;
     for (const [tag, entry] of active) {
       if (entry.convId === convId) dismiss(tag);
+    }
+  }
+
+  function showWebNotification({ event, title, body, icon, nTag, convId, prefs }) {
+    if (!NotificationCtor || NotificationCtor.permission !== 'granted') return false;
+    try {
+      const n = new NotificationCtor(title, {
+        body,
+        icon,
+        tag: nTag,
+        silent: prefs.sound, // evita som duplo do Windows quando o Hub já toca o tom próprio
+        requireInteraction: event === 'permission',
+      });
+      active.set(nTag, { n, native: false, convId });
+      n.onclose = () => { if (active.get(nTag)?.n === n) active.delete(nTag); };
+      n.onclick = () => {
+        try { onFocusWindow?.(); } catch {}
+        try { win?.focus(); } catch {}
+        if (convId != null) onOpenConversation(convId);
+        dismiss(nTag);
+      };
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -208,27 +242,32 @@ export function createNotifier({
     }
 
     let notified = false;
-    if ((prefs.enabled || force) && NotificationCtor && NotificationCtor.permission === 'granted') {
-      try {
-        const nTag = tag || `${event}:${convId ?? Date.now()}`;
-        dismiss(nTag);
-        const n = new NotificationCtor(title, {
-          body,
-          icon,
-          tag: nTag,
-          silent: prefs.sound, // evita som duplo do Windows quando o Hub já toca o tom próprio
-          requireInteraction: event === 'permission',
-        });
-        active.set(nTag, { n, convId });
-        n.onclose = () => { if (active.get(nTag)?.n === n) active.delete(nTag); };
-        n.onclick = () => {
-          try { win?.focus(); } catch {}
-          if (convId != null) onOpenConversation(convId);
-          dismiss(nTag);
-        };
-        notified = true;
-      } catch {
-        notified = false;
+    if (prefs.enabled || force) {
+      const nTag = tag || `${event}:${convId ?? Date.now()}`;
+      dismiss(nTag);
+      if (nativeNotify && isNativeAvailable()) {
+        try {
+          const res = nativeNotify({ id: nTag, event, title, body, convId });
+          if (res && typeof res.then === 'function') {
+            active.set(nTag, { n: null, native: true, convId });
+            res.then(ok => {
+              if (!ok) {
+                if (active.get(nTag)?.native) active.delete(nTag);
+                showWebNotification({ event, title, body, icon, nTag, convId, prefs });
+              }
+            }).catch(() => {
+              if (active.get(nTag)?.native) active.delete(nTag);
+              showWebNotification({ event, title, body, icon, nTag, convId, prefs });
+            });
+            notified = true;
+          } else if (res) {
+            active.set(nTag, { n: null, native: true, convId });
+            notified = true;
+          }
+        } catch {}
+      }
+      if (!notified) {
+        notified = showWebNotification({ event, title, body, icon, nTag, convId, prefs });
       }
     }
 

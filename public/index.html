@@ -23,24 +23,36 @@
       <div class="brand"><img src="/icon.svg" alt=""> <span class="brand-name">Aquino <em>Code</em></span></div>
       <button id="new-chat" class="side-btn primary" type="button"><span data-icon="plus"></span> Nova conversa</button>
       <button id="open-search" class="side-btn" type="button"><span data-icon="search"></span> Buscar <kbd>Ctrl K</kbd></button>
+      <button id="open-artifacts" class="side-btn" type="button"><span data-icon="layers"></span> Artefatos</button>
     </div>
     <nav class="side-scroll">
       <div id="projects-section" class="side-section archived-section">
-        <div class="side-label"><button id="projects-toggle" class="archived-toggle" type="button" aria-expanded="true" aria-controls="projects"><span class="archived-title">Projetos</span> <span class="archived-chev" data-icon="chevron"></span></button><button id="add-project" class="icon-btn" type="button" title="Adicionar pasta" aria-label="Adicionar pasta"><span data-icon="plus"></span></button></div>
+        <div class="side-label">
+          <button id="projects-toggle" class="archived-toggle" type="button" aria-expanded="true" aria-controls="projects">
+            <span class="archived-chev" data-icon="chevron"></span>
+            <span class="archived-title">Projetos</span>
+          </button>
+          <button id="add-project" class="icon-btn" type="button" title="Adicionar pasta" aria-label="Adicionar pasta"><span data-icon="plus"></span></button>
+        </div>
         <ul id="projects"></ul>
       </div>
       <div id="chats-section" class="side-section archived-section">
-        <button id="chats-toggle" class="side-label archived-toggle" type="button" aria-expanded="true" aria-controls="chats">
-          <span class="archived-title">Conversas</span>
-          <span class="archived-chev" data-icon="chevron"></span>
-        </button>
+        <div class="side-label">
+          <button id="chats-toggle" class="archived-toggle" type="button" aria-expanded="true" aria-controls="chats">
+            <span class="archived-chev" data-icon="chevron"></span>
+            <span class="archived-title">Conversas</span>
+          </button>
+          <button id="add-chat" class="icon-btn" type="button" title="Nova conversa solta" aria-label="Nova conversa solta"><span data-icon="plus"></span></button>
+        </div>
         <ul id="chats"></ul>
       </div>
       <div id="archived-section" class="side-section archived-section" hidden>
-        <button id="archived-toggle" class="side-label archived-toggle" type="button" aria-expanded="false" aria-controls="archived-chats">
-          <span class="archived-title"><span data-icon="archive"></span> Arquivadas <span id="archived-count" class="archived-count">0</span></span>
-          <span class="archived-chev" data-icon="chevron"></span>
-        </button>
+        <div class="side-label">
+          <button id="archived-toggle" class="archived-toggle" type="button" aria-expanded="false" aria-controls="archived-chats">
+            <span class="archived-chev" data-icon="chevron"></span>
+            <span class="archived-title"><span data-icon="archive"></span> Arquivadas <span id="archived-count" class="archived-count">0</span></span>
+          </button>
+        </div>
         <ul id="archived-chats" hidden></ul>
       </div>
     </nav>
@@ -50,10 +62,11 @@
       <button id="theme" class="side-btn" type="button"><span data-icon="theme"></span> <span id="theme-label">Tema</span></button>
     </div>
   </aside>
+  <div id="side-backdrop" class="side-backdrop" hidden></div>
 
   <main id="main">
     <header id="topbar">
-      <button id="menu" class="icon-btn" type="button" aria-label="Mostrar conversas"><span data-icon="menu"></span></button>
+      <button id="menu" class="icon-btn" type="button" title="Alternar barra lateral (Ctrl+B)" aria-label="Alternar barra lateral" aria-expanded="true" aria-controls="sidebar"><span data-icon="sidebar"></span></button>
       <button id="title" type="button" title="Renomear">Nova conversa</button>
       <span id="where" class="chip"></span>
       <span id="totals" class="chip"></span>
@@ -62,6 +75,11 @@
       <button id="export-md" class="chip toggle" type="button" title="Exportar conversa em Markdown" hidden>
         <span data-icon="download"></span>
         <span>Exportar .md</span>
+      </button>
+      <button id="artifacts-toggle" class="chip toggle" type="button" title="Abrir painel de artefatos" aria-pressed="false">
+        <span data-icon="layers"></span>
+        <span>Artefatos</span>
+        <span id="artifacts-count" class="art-count"></span>
       </button>
       <button id="browser-toggle" class="chip toggle" type="button" title="Visualizar navegador da IA ao vivo" aria-pressed="false">
         <span data-icon="globe"></span>
@@ -72,12 +90,22 @@
 
     <section id="messages" aria-live="polite">
       <div id="empty">
-        <div class="hero-badge"><span class="hero-dot" aria-hidden="true"></span> Aquino Code · Studio Local</div>
+        <div class="hero-badge"><span class="hero-dot" aria-hidden="true"></span><span class="hero-brand">Aquino Code</span><span class="hero-sep" aria-hidden="true"></span><span class="hero-sub">Workspace local</span></div>
         <div class="ai-marks" aria-hidden="true"><img src="/ai-claude.svg" alt=""><img src="/ai-gemini.svg" alt=""></div>
         <h1 id="greeting">Olá, João</h1>
         <p>Converse com o Claude ou o Antigravity. Escolha uma pasta de projeto para eles lerem, editarem arquivos e rodarem comandos, sempre com a sua aprovação.</p>
+        <div id="quick-prompts" class="quick-prompts" aria-label="Sugestões rápidas">
+          <button class="quick-prompt" type="button" data-prompt="Crie uma página HTML interativa e moderna de ">Criar página HTML</button>
+          <button class="quick-prompt" type="button" data-prompt="Revise este código e aponte bugs, melhorias de clareza e performance:\n\n">Revisar código</button>
+          <button class="quick-prompt" type="button" data-prompt="Me explique de forma direta e prática como funciona ">Explicar conceito</button>
+          <button class="quick-prompt" type="button" data-prompt="Monte um plano objetivo passo a passo para ">Montar plano</button>
+        </div>
       </div>
     </section>
+
+    <button id="scroll-bottom" class="scroll-bottom" type="button" hidden title="Ir para o final" aria-label="Ir para o final">
+      <span data-icon="arrowDown"></span>
+    </button>
 
     <section id="activity-drawer" class="activity-drawer" hidden aria-label="Atividade do agente">
       <div class="activity-bar">
@@ -101,6 +129,7 @@
     </section>
 
     <form id="composer">
+      <div id="composer-popup" class="composer-popup" role="listbox" hidden></div>
       <div id="drop-hint">Solte os arquivos para anexar</div>
       <ul id="attachments"></ul>
       <textarea id="input" rows="1" placeholder="Pergunte qualquer coisa..." autocomplete="off"></textarea>
@@ -108,6 +137,7 @@
         <label class="icon-btn" title="Anexar arquivos" aria-label="Anexar arquivos"><span data-icon="clip"></span><input id="file" type="file" multiple hidden></label>
         <button id="mic" class="icon-btn" type="button" title="Ditar por voz" aria-label="Ditar por voz" aria-pressed="false"><span data-icon="mic"></span></button>
         <select id="project-pick" title="Pasta de trabalho"></select>
+        <span id="composer-stats" class="composer-stats" hidden></span>
         <span class="grow"></span>
         <select id="mode" title="Aprovação de ações"></select>
         <select id="ai" title="IA"></select>
@@ -121,7 +151,8 @@
     <p class="hint">Aquino Code roda só neste PC. Os agentes podem errar: confira antes de aprovar.</p>
   </main>
 
-  <aside id="browser-panel" class="browser-panel" hidden aria-label="Navegador da IA ao vivo">
+  <aside id="browser-panel" class="browser-panel side-panel" hidden aria-label="Navegador da IA ao vivo">
+    <div class="panel-resizer" data-resize="browser" title="Arraste para redimensionar (duplo clique restaura)" aria-hidden="true"></div>
     <header class="bp-head">
       <div class="bp-status-wrap">
         <span id="bp-live-dot" class="bp-dot"></span>
@@ -129,6 +160,7 @@
       </div>
       <div class="bp-head-actions">
         <button id="bp-power" class="btn ghost queue-now" type="button">Iniciar</button>
+        <button id="bp-expand" class="icon-btn" type="button" title="Expandir painel" aria-label="Expandir painel" aria-pressed="false"><span data-icon="maximize"></span></button>
         <button id="bp-close" class="icon-btn" type="button" title="Fechar painel" aria-label="Fechar painel"><span data-icon="x"></span></button>
       </div>
     </header>
@@ -158,6 +190,45 @@
     </footer>
   </aside>
 
+  <aside id="artifact-panel" class="artifact-panel side-panel" hidden aria-label="Artefato">
+    <div class="panel-resizer" data-resize="artifact" title="Arraste para redimensionar (duplo clique restaura)" aria-hidden="true"></div>
+    <header class="bp-head art-head">
+      <div class="art-title-wrap">
+        <span data-icon="layers" class="art-ico"></span>
+        <strong id="art-title">Artefato</strong>
+        <span id="art-lang" class="art-lang"></span>
+      </div>
+      <div class="bp-head-actions">
+        <div id="art-tabs" class="art-tabs" role="tablist" aria-label="Modo de visualização">
+          <button id="art-tab-preview" class="art-tab" type="button" role="tab" aria-selected="true">Preview</button>
+          <button id="art-tab-code" class="art-tab" type="button" role="tab" aria-selected="false">Código</button>
+        </div>
+        <button id="art-reload" class="icon-btn" type="button" title="Recarregar preview" aria-label="Recarregar preview" hidden><span data-icon="refresh"></span></button>
+        <button id="art-wrap" class="art-wrap-btn" type="button" title="Quebrar linhas no código" aria-pressed="false" hidden>Wrap</button>
+        <button id="art-copy" class="icon-btn" type="button" title="Copiar conteúdo" aria-label="Copiar conteúdo"><span data-icon="copy"></span></button>
+        <button id="art-download" class="icon-btn" type="button" title="Baixar arquivo" aria-label="Baixar arquivo"><span data-icon="download"></span></button>
+        <button id="art-expand" class="icon-btn" type="button" title="Expandir painel" aria-label="Expandir painel" aria-pressed="false"><span data-icon="maximize"></span></button>
+        <button id="art-close" class="icon-btn" type="button" title="Fechar painel" aria-label="Fechar painel"><span data-icon="x"></span></button>
+      </div>
+    </header>
+    <div id="art-bar" class="art-bar" hidden>
+      <select id="art-select" aria-label="Escolher artefato da conversa"></select>
+      <span id="art-meta" class="art-meta"></span>
+    </div>
+    <div class="art-stage">
+      <div id="art-empty" class="bp-empty">
+        <span data-icon="layers"></span>
+        <p>Clique em <strong>Preview</strong> ou <strong>Artefato</strong> em qualquer bloco de código da conversa.</p>
+      </div>
+      <iframe id="art-frame" class="art-frame" sandbox="allow-scripts" title="Preview do artefato" hidden></iframe>
+      <pre id="art-code-wrap" class="art-code-wrap" hidden><code id="art-code"></code></pre>
+    </div>
+  </aside>
+
+  <dialog id="img-lightbox" class="img-lightbox" aria-label="Visualizar imagem">
+    <button id="img-lightbox-close" class="icon-btn img-lightbox-close" type="button" aria-label="Fechar"><span data-icon="x"></span></button>
+    <img id="img-lightbox-src" alt="">
+  </dialog>
   <dialog id="modal">
     <form method="dialog">
       <h2></h2>
@@ -175,9 +246,14 @@
       </header>
       <ul class="shortcuts-list">
         <li><span>Nova conversa</span><kbd>Ctrl + Shift + O</kbd></li>
+        <li><span>Alternar barra lateral</span><kbd>Ctrl + B</kbd></li>
+        <li><span>Biblioteca de artefatos</span><kbd>Ctrl + Shift + A</kbd></li>
+        <li><span>Alternar IA (Claude / Antigravity)</span><kbd>Ctrl + Shift + M</kbd></li>
         <li><span>Buscar nas conversas</span><kbd>Ctrl + K</kbd></li>
+        <li><span>Focar campo de mensagem</span><kbd>/</kbd></li>
+        <li><span>Histórico de prompts no campo vazio</span><kbd>↑ / ↓</kbd></li>
         <li><span>Reiniciar servidor e recarregar</span><kbd>Ctrl + R</kbd></li>
-        <li><span>Parar resposta da IA</span><kbd>Esc</kbd></li>
+        <li><span>Parar resposta ou fechar painel</span><kbd>Esc</kbd></li>
         <li><span>Enviar mensagem</span><kbd>Enter</kbd></li>
         <li><span>Quebrar linha no texto</span><kbd>Shift + Enter</kbd></li>
         <li><span>Enviar agora durante execução</span><kbd>Ctrl + Enter</kbd></li>
@@ -189,6 +265,22 @@
   <dialog id="search" aria-label="Buscar conversas">
     <input id="search-input" type="search" placeholder="Buscar nas conversas…" autocomplete="off" aria-controls="search-results">
     <ul id="search-results" role="listbox"></ul>
+  </dialog>
+  <dialog id="artifacts-lib" aria-labelledby="artifacts-lib-title">
+    <div class="art-lib-shell">
+      <header class="usage-head">
+        <h2 id="artifacts-lib-title"><span data-icon="layers"></span> Artefatos</h2>
+        <button id="art-lib-close" class="icon-btn" type="button" aria-label="Fechar"><span data-icon="x"></span></button>
+      </header>
+      <div class="art-lib-controls">
+        <input id="art-lib-search" type="search" placeholder="Filtrar por título, linguagem ou conversa…" autocomplete="off">
+        <div class="art-tabs" role="tablist" aria-label="Filtro de artefatos">
+          <button id="art-lib-all" class="art-tab" type="button" role="tab" aria-selected="true">Todos</button>
+          <button id="art-lib-prev" class="art-tab" type="button" role="tab" aria-selected="false">Visualizáveis</button>
+        </div>
+      </div>
+      <div id="art-lib-grid" class="art-lib-grid"></div>
+    </div>
   </dialog>
   <dialog id="usage">
     <form method="dialog">
@@ -252,6 +344,7 @@
           <section class="cfg-sys" id="cfg-sys-info"></section>
           <div class="cfg-foot">
             <button id="cfg-clear-uploads" class="btn ghost" type="button">Limpar anexos temporários</button>
+            <button id="cfg-clear-cache" class="btn ghost" type="button" title="Remove apenas cache pesado do Chromium mantendo logins salvos">Limpar cache dos navegadores</button>
             <span class="grow"></span>
             <button id="cfg-save-general" class="btn allow" type="button">Salvar alterações</button>
           </div>

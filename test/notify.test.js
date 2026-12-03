@@ -9,6 +9,9 @@ import {
   projectAttention,
   createNotifier,
 } from '../public/notify.js';
+import { createWinNotifier } from '../src/win-notify.js';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 
 test('normalizePrefs aplica padrões e ignora valores inválidos', () => {
   assert.deepEqual(normalizePrefs(null), DEFAULT_PREFS);
@@ -131,4 +134,104 @@ test('createNotifier dispara notificação nativa, abre conversa no clique e fec
   assert.equal(created[1].closed, false);
   notifier.dismissConversation(7);
   assert.equal(created[1].closed, true);
+});
+
+test('createNotifier prioriza notificação nativa do Windows quando disponível e evita duplicação no navegador', async () => {
+  const webCreated = [];
+  class FakeNotification {
+    static permission = 'granted';
+    constructor(title, opts) { webCreated.push({ title, opts }); }
+    close() {}
+  }
+
+  const nativeCalls = [];
+  const dismissed = [];
+  const notifier = createNotifier({
+    getPrefs: () => ({ ...DEFAULT_PREFS, onlyBackground: true }),
+    isNativeAvailable: () => true,
+    nativeNotify: payload => { nativeCalls.push(payload); return Promise.resolve(true); },
+    nativeDismiss: id => { dismissed.push(id); },
+    doc: { visibilityState: 'hidden', hasFocus: () => false },
+    NotificationCtor: FakeNotification,
+    playSound: () => true,
+  });
+
+  assert.equal(notifier.permissionState(), 'granted');
+  const res = notifier.notify({ event: 'reply', title: 'Claude respondeu', body: 'Tudo pronto', tag: 'reply:9', convId: 9 });
+  assert.deepEqual(res, { notified: true, sounded: true });
+  assert.equal(nativeCalls.length, 1);
+  assert.equal(nativeCalls[0].convId, 9);
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(webCreated.length, 0);
+
+  notifier.dismissConversation(9);
+  assert.deepEqual(dismissed, ['reply:9']);
+});
+
+test('createNotifier faz fallback para Web Notification e chama onFocusWindow no clique', async () => {
+  const created = [];
+  class FakeNotification {
+    static permission = 'granted';
+    constructor(title, opts) { this.title = title; this.opts = opts; created.push(this); }
+    close() {}
+  }
+
+  let focusedViaBackend = false;
+  let openedConv = null;
+  const notifier = createNotifier({
+    getPrefs: () => ({ ...DEFAULT_PREFS, onlyBackground: true }),
+    isNativeAvailable: () => true,
+    nativeNotify: () => Promise.resolve(false),
+    onFocusWindow: () => { focusedViaBackend = true; },
+    onOpenConversation: id => { openedConv = id; },
+    win: { focus() {} },
+    doc: { visibilityState: 'hidden', hasFocus: () => false },
+    NotificationCtor: FakeNotification,
+    playSound: () => true,
+  });
+
+  notifier.notify({ event: 'reply', title: 'Teste', body: 'Corpo', tag: 'reply:5', convId: 5 });
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(created.length, 1);
+  created[0].onclick();
+  assert.equal(focusedViaBackend, true);
+  assert.equal(openedConv, 5);
+});
+
+test('createWinNotifier envia JSON ao helper e dispara onClick quando o usuário clica na notificação', () => {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const written = [];
+  stdin.on('data', chunk => written.push(chunk.toString('utf8')));
+
+  const fakeProc = Object.assign(new EventEmitter(), {
+    stdin,
+    stdout,
+    killed: false,
+    exitCode: null,
+    kill() { this.killed = true; this.exitCode = 0; },
+  });
+
+  const clicks = [];
+  const winNotifier = createWinNotifier({
+    platform: 'win32',
+    dataDir: 'C:\\dev\\aquinos-hub\\data',
+    publicDir: 'C:\\dev\\aquinos-hub\\public',
+    onClick: ev => clicks.push(ev),
+    spawnFn: () => fakeProc,
+  });
+
+  assert.equal(winNotifier.isSupported(), true);
+  assert.equal(winNotifier.notify({ id: 'reply:3', title: 'Aquino Code', body: 'Resposta pronta', convId: 3 }), true);
+  assert.equal(winNotifier.focus(), true);
+
+  const lines = written.join('').trim().split('\n').map(l => JSON.parse(l));
+  assert.equal(lines[0].type, 'notify');
+  assert.equal(lines[0].convId, 3);
+  assert.equal(lines[1].type, 'focus');
+
+  stdout.write('{"type":"click","id":"reply:3","convId":3}\n');
+  assert.deepEqual(clicks, [{ id: 'reply:3', convId: 3 }]);
+
+  winNotifier.close();
 });

@@ -15,7 +15,8 @@ export function inline(src) {
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[i])}</code>`);
 }
 
-const FENCE = /^\s*(```|~~~)\s*([\w+#.-]*)/;
+const FENCE = /^\s*(```|~~~)\s*([\w+#.-]*)(?:\s+(.*))?$/;
+const PREVIEW_LANGS = new Set(['html', 'htm', 'svg', 'md', 'markdown']);
 const LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 const isBlockStart = (line, next = '') => FENCE.test(line) || /^#{1,6}\s/.test(line) || /^>/.test(line) || LIST.test(line)
@@ -32,7 +33,17 @@ export function render(src) {
       const body = [];
       for (i++; i < lines.length && !lines[i].trim().startsWith(fence[1]); i++) body.push(lines[i]);
       i++; // fecha a cerca (ou passa do fim, se a resposta ainda está chegando)
-      out.push(`<pre><div class="code-head"><span>${esc(fence[2] || 'código')}</span><button class="copy" type="button">Copiar</button></div><code>${esc(body.join('\n'))}</code></pre>`);
+      const rawLang = fence[2] || '';
+      const rest = (fence[3] || '').trim();
+      const titleMatch = rest.match(/(?:title|name|file)\s*=\s*(?:"([^"]+)"|'([^']+)'|(\S+))/i);
+      const title = titleMatch ? (titleMatch[1] || titleMatch[2] || titleMatch[3] || '').trim() : rest.replace(/^["']|["']$/g, '').trim();
+      const canPreview = PREVIEW_LANGS.has(rawLang.toLowerCase());
+      const openLabel = canPreview ? 'Preview' : 'Artefato';
+      const titleAttr = title ? ` data-title="${esc(title)}"` : '';
+      const labelHtml = title
+        ? `<span class="code-label"><span>${esc(rawLang || 'código')}</span><em class="code-title">${esc(title)}</em></span>`
+        : `<span>${esc(rawLang || 'código')}</span>`;
+      out.push(`<pre data-lang="${esc(rawLang)}"${titleAttr}><div class="code-head">${labelHtml}<div class="code-actions"><button class="open-artifact${canPreview ? ' previewable' : ''}" type="button" title="Abrir no painel de artefatos">${openLabel}</button><button class="copy" type="button">Copiar</button></div></div><code>${esc(body.join('\n'))}</code></pre>`);
     } else if (!line.trim()) {
       i++;
     } else if (/^#{1,6}\s/.test(line)) {
