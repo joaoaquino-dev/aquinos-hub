@@ -22,4 +22,4 @@ App desktop pessoal de IA que roda só em 127.0.0.1 e usa as assinaturas do Clau
 
 ## Fluxo
 - Depois de mudar a interface, subir com `npm start` e conferir em http://127.0.0.1:3777 (skill `hub-ui-check`). Antes de mexer em `public/`, siga a skill `hub-visual`.
-- Roadmap: 1 chat ✅ · 2 pasta de trabalho + aprovação de ações ✅ · 3 navegador (Playwright MCP) · 4 controle de tela + celular via Tailscale.
+- Roadmap: 1 chat ✅ · 2 pasta de trabalho + aprovação de ações ✅ · 3 navegador (CDP + MCP próprio) ✅ · 4 artefatos + diff visual ✅ · 5 acesso remoto via Tailscale · 6 suporte macOS/Linux.
