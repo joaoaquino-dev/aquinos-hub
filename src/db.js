@@ -60,7 +60,12 @@ const s = {
   bySource: db.prepare('SELECT id FROM conversations WHERE source = ? AND source_id = ?'),
   byClaudeSession: db.prepare('SELECT id FROM conversations WHERE claude_session = ?'),
   byGeminiSession: db.prepare('SELECT id FROM conversations WHERE gemini_session = ?'),
-  messages: db.prepare('SELECT role, content, model, tools, meta, created_at FROM messages WHERE conversation_id = ? ORDER BY id'),
+  messages: db.prepare('SELECT id, role, content, model, tools, meta, created_at FROM messages WHERE conversation_id = ? ORDER BY id'),
+  getMessage: db.prepare('SELECT id, conversation_id, role, content, model, tools, meta, created_at FROM messages WHERE id = ? AND conversation_id = ?'),
+  lastUserMessage: db.prepare("SELECT id, conversation_id, role, content, model, tools, meta, created_at FROM messages WHERE conversation_id = ? AND role = 'user' ORDER BY id DESC LIMIT 1"),
+  updateMessageContent: db.prepare('UPDATE messages SET content = ? WHERE id = ? AND conversation_id = ?'),
+  deleteMessagesAfter: db.prepare('DELETE FROM messages WHERE conversation_id = ? AND id > ?'),
+  clearSessions: db.prepare('UPDATE conversations SET claude_session = NULL, gemini_session = NULL WHERE id = ?'),
   create: db.prepare('INSERT INTO conversations (title, model, project_id) VALUES (?, ?, ?)'),
   createImported: db.prepare(`INSERT INTO conversations
     (title, model, project_id, claude_session, gemini_session, source, source_id, created_at, updated_at)
@@ -119,10 +124,47 @@ export const touchConversation = (id, model) => s.touch.run(model, id);
 export const renameConversation = (id, title) => s.rename.run(title, id).changes > 0;
 export const pinConversation = (id, pinned) => s.pin.run(pinned ? 1 : 0, id).changes > 0;
 export const moveConversation = (id, projectId = null) => s.move.run(projectId, id).changes > 0;
+export const getMessage = (conversationId, messageId) => s.getMessage.get(messageId, conversationId);
 export const setSession = (id, model, session) => s.setSession[model].run(session, id);
+export const clearSessions = id => s.clearSessions.run(id).changes > 0;
 export const addMessage = (id, role, content, model = null, tools = null, meta = null) =>
-  s.addMessage.run(id, role, content, model, tools?.length ? JSON.stringify(tools) : null, meta ? JSON.stringify(meta) : null);
+  Number(s.addMessage.run(id, role, content, model, tools?.length ? JSON.stringify(tools) : null, meta ? JSON.stringify(meta) : null).lastInsertRowid);
 export const deleteConversation = id => s.remove.run(id).changes > 0;
+
+// Rebobina a conversa para editar uma mensagem do usuário: atualiza o texto, apaga tudo depois e zera as sessões dos CLIs.
+export function rewindForEdit(conversationId, messageId, content) {
+  db.exec('BEGIN');
+  try {
+    const msg = s.getMessage.get(messageId, conversationId);
+    if (!msg || msg.role !== 'user') { db.exec('ROLLBACK'); return null; }
+    s.updateMessageContent.run(content, messageId, conversationId);
+    s.deleteMessagesAfter.run(conversationId, messageId);
+    s.clearSessions.run(conversationId);
+    const history = getMessages(conversationId).filter(m => m.id < messageId);
+    db.exec('COMMIT');
+    return { message: { ...msg, content }, history };
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+// Rebobina a conversa para regenerar a última resposta: apaga o que veio após a última fala do usuário e zera as sessões dos CLIs.
+export function rewindForRegenerate(conversationId) {
+  db.exec('BEGIN');
+  try {
+    const msg = s.lastUserMessage.get(conversationId);
+    if (!msg) { db.exec('ROLLBACK'); return null; }
+    s.deleteMessagesAfter.run(conversationId, msg.id);
+    s.clearSessions.run(conversationId);
+    const history = getMessages(conversationId).filter(m => m.id < msg.id);
+    db.exec('COMMIT');
+    return { message: msg, history };
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
 
 export const hasImportedConversation = (source, sourceId) => Boolean(source && sourceId && s.bySource.get(source, sourceId));
 export const hasSession = (model, sessionId) => {

@@ -91,3 +91,86 @@ test('PATCH pinned fixa a conversa no topo da lista', async () => {
   await patch(`/api/conversations/${old}`, { pinned: false });
   assert.equal(db.getConversation(old).pinned, 0);
 });
+
+test('rewindForEdit atualiza mensagem do usuário, corta o resto e zera sessões dos CLIs', async () => {
+  const convId = db.createConversation('Editar turno', 'claude', null);
+  const m1 = db.addMessage(convId, 'user', 'Primeira pergunta');
+  const m2 = db.addMessage(convId, 'assistant', 'Primeira resposta', 'claude');
+  const m3 = db.addMessage(convId, 'user', 'Segunda pergunta');
+  db.addMessage(convId, 'assistant', 'Segunda resposta', 'claude');
+  db.addMessage(convId, 'user', 'Terceira pergunta');
+  db.setSession(convId, 'claude', '11111111-1111-1111-1111-111111111111');
+  db.setSession(convId, 'gemini', '22222222-2222-2222-2222-222222222222');
+
+  // Mensagem do assistente não pode ser editada
+  assert.equal(db.rewindForEdit(convId, m2, 'Tentativa'), null);
+  assert.equal(db.getMessages(convId).length, 5);
+
+  const res = db.rewindForEdit(convId, m3, 'Segunda pergunta corrigida');
+  assert.ok(res);
+  assert.equal(res.message.id, m3);
+  assert.equal(res.message.content, 'Segunda pergunta corrigida');
+  assert.deepEqual(res.history.map(m => m.id), [m1, m2]);
+
+  const saved = db.getMessages(convId);
+  assert.deepEqual(saved.map(m => ({ id: m.id, role: m.role, content: m.content })), [
+    { id: m1, role: 'user', content: 'Primeira pergunta' },
+    { id: m2, role: 'assistant', content: 'Primeira resposta' },
+    { id: m3, role: 'user', content: 'Segunda pergunta corrigida' },
+  ]);
+  const conv = db.getConversation(convId);
+  assert.equal(conv.claude_session, null);
+  assert.equal(conv.gemini_session, null);
+});
+
+test('rewindForRegenerate remove última resposta, mantém última fala do usuário e zera sessões', async () => {
+  const convId = db.createConversation('Regenerar turno', 'claude', null);
+  const m1 = db.addMessage(convId, 'user', 'Oi');
+  const m2 = db.addMessage(convId, 'assistant', 'Olá', 'claude');
+  const m3 = db.addMessage(convId, 'user', 'Explique SQLite');
+  db.addMessage(convId, 'assistant', 'Resposta antiga', 'claude');
+  db.setSession(convId, 'claude', '33333333-3333-3333-3333-333333333333');
+  db.setSession(convId, 'gemini', '44444444-4444-4444-4444-444444444444');
+
+  const res = db.rewindForRegenerate(convId);
+  assert.ok(res);
+  assert.equal(res.message.id, m3);
+  assert.equal(res.message.content, 'Explique SQLite');
+  assert.deepEqual(res.history.map(m => m.id), [m1, m2]);
+  assert.deepEqual(db.getMessages(convId).map(m => m.id), [m1, m2, m3]);
+  assert.equal(db.getConversation(convId).claude_session, null);
+  assert.equal(db.getConversation(convId).gemini_session, null);
+
+  // Funciona também quando a última resposta falhou e não foi salva
+  const again = db.rewindForRegenerate(convId);
+  assert.equal(again.message.id, m3);
+  assert.deepEqual(again.history.map(m => m.id), [m1, m2]);
+
+  // Conversa vazia retorna null
+  const emptyId = db.createConversation('Vazia', 'claude', null);
+  assert.equal(db.rewindForRegenerate(emptyId), null);
+});
+
+test('POST /api/chat/edit e /api/chat/regenerate validam entrada e GET expõe id nas mensagens', async () => {
+  const convId = db.createConversation('Validação', 'claude', null);
+  const uId = db.addMessage(convId, 'user', 'Pergunta');
+  const aId = db.addMessage(convId, 'assistant', 'Resposta', 'claude');
+
+  const got = await (await fetch(`${base}/api/conversations/${convId}`)).json();
+  assert.deepEqual(got.messages.map(m => m.id), [uId, aId]);
+
+  const post = async (path, body) => {
+    const r = await fetch(`${base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: r.status, data: await r.json() };
+  };
+
+  assert.equal((await post('/api/chat/edit', { conversationId: convId, messageId: uId, message: '   ', model: 'claude' })).status, 400);
+  assert.equal((await post('/api/chat/edit', { conversationId: convId, messageId: aId, message: 'Novo', model: 'claude' })).status, 404);
+  assert.equal((await post('/api/chat/edit', { conversationId: 999999, messageId: uId, message: 'Novo', model: 'claude' })).status, 404);
+  assert.equal((await post('/api/chat/edit', { conversationId: convId, messageId: uId, message: 'Novo', model: 'invalido' })).status, 400);
+
+  const emptyId = db.createConversation('Sem falas', 'claude', null);
+  assert.equal((await post('/api/chat/regenerate', { conversationId: emptyId, model: 'claude' })).status, 400);
+  assert.equal((await post('/api/chat/regenerate', { conversationId: 999999, model: 'claude' })).status, 404);
+  assert.equal((await post('/api/chat/regenerate', { conversationId: convId, model: 'invalido' })).status, 400);
+});

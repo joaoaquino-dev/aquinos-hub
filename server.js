@@ -49,14 +49,97 @@ async function readBody(req, limit) {
 const readJson = async req => JSON.parse((await readBody(req, 1_000_000)).toString('utf8') || '{}');
 const isDir = async p => (await stat(p).catch(() => null))?.isDirectory() ?? false;
 
+const ATTACH_BLOCK_RE = /\n\nArquivos anexados:\n((?:- .*\n?)+)$/;
+const hasActiveRun = convId => [...activeRuns.values()].some(r => r.convId === convId);
+
+function validateRunParams({ model, variant, effort, mode = 'default' }) {
+  if (!isModel(model)) return 'modelo inválido';
+  if (variant && !isVariant(model, variant)) return 'versão de modelo inválida';
+  if (effort && !isEffort(effort)) return 'nível de raciocínio inválido';
+  if (!isMode(mode)) return 'modo inválido';
+  return null;
+}
+
+async function streamTurn({
+  res, boundPort, id, projectId, initialTitle, isNew,
+  model, variant, effort, mode, cwd, history, text, rawMessage, userMessageId, session, hasUploadFiles,
+}) {
+  // Janela fechada / fetch abortado → mata o CLI e nega o que estiver esperando aprovação.
+  const runId = randomUUID();
+  const abort = new AbortController();
+  const mine = new Set();
+  const runEntry = { convId: id, model, inject: null };
+  activeRuns.set(runId, runEntry);
+  res.on('close', () => {
+    activeRuns.delete(runId);
+    if (!res.writableFinished) abort.abort();
+    for (const pid of mine) { pendingPermissions.get(pid)?.(false); pendingPermissions.delete(pid); }
+  });
+
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+  const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  send('start', { conversationId: id, model, projectId, title: initialTitle, runId, supportsSteer: model === 'claude', userMessageId });
+  try {
+    const cfg = await getSettings();
+    const browserRunning = Boolean(browser.getStatus()?.running);
+    const extraServers = cfg.browser.enabled ? [{
+      name: 'hub-browser',
+      transport: 'stdio',
+      onDemand: !browserRunning,
+      command: process.execPath,
+      args: [BROWSER_MCP_SCRIPT],
+      env: { HUB_URL: `http://${HOST}:${boundPort}`, HUB_BROWSER_TOKEN: BROWSER_TOKEN },
+    }] : [];
+    const mcp = getMcpForModel(model, { extraServers, message: rawMessage, history });
+    const sysPrompt = cfg.agent.systemPrompt?.trim();
+    const finalMessage = !session && sysPrompt ? `[Instruções do usuário]\n${sysPrompt}\n\n${text}` : text;
+    const result = await run({
+      model, variant, effort, mode, history, message: finalMessage, cwd,
+      session,
+      addDirs: hasUploadFiles ? [UPLOADS] : [],
+      mcpConfigPath: mcp.configPath,
+      mcpServers: mcp.servers,
+      claudeAiConnectors: cfg.agent.claudeAiConnectors,
+      onInjectReady: fn => { runEntry.inject = fn; },
+      onEvent: e => {
+        if (e.type === 'limits') invalidateUsage(); // o plano mudou: a próxima consulta busca de novo
+        if (e.type === 'tool') Object.assign(e, scopeTitle(e.title, cwd, e.input));
+        send(e.type, e);
+      },
+      askPermission: e => new Promise(ok => {
+        const pid = randomUUID();
+        mine.add(pid);
+        pendingPermissions.set(pid, allow => { mine.delete(pid); ok(allow); });
+        send('permission', { id: pid, toolId: e.id, name: e.name, input: e.input, ...scopeTitle(e.title, cwd, e.input) });
+      }),
+      signal: abort.signal,
+    });
+    if (result.sessionId) db.setSession(id, model, result.sessionId);
+    const assistantMessageId = db.addMessage(id, 'assistant', result.text, model, result.tools, result.meta);
+    db.touchConversation(id, model);
+    if (isNew && !abort.signal.aborted) {
+      const smartTitle = await generateTitle({ userMessage: rawMessage, assistantReply: result.text, cwd }).catch(() => null);
+      const latest = db.getConversation(id);
+      if (smartTitle && latest && latest.title === initialTitle) {
+        db.renameConversation(id, smartTitle);
+        if (!res.writableEnded) send('title', { conversationId: id, title: smartTitle });
+      }
+    }
+    send('end', { conversationId: id, assistantMessageId });
+  } catch (err) {
+    if (!abort.signal.aborted) send('error', { message: err.message });
+  } finally {
+    activeRuns.delete(runId);
+  }
+  res.end();
+}
+
 async function chat(req, res, boundPort = PORT) {
   let input;
   try { input = await readJson(req); } catch { return json(res, 400, { error: 'JSON inválido' }); }
   const { model, message, variant, effort, mode = 'default', attachments = [] } = input;
-  if (!isModel(model)) return json(res, 400, { error: 'modelo inválido' });
-  if (variant && !isVariant(model, variant)) return json(res, 400, { error: 'versão de modelo inválida' });
-  if (effort && !isEffort(effort)) return json(res, 400, { error: 'nível de raciocínio inválido' });
-  if (!isMode(mode)) return json(res, 400, { error: 'modo inválido' });
+  const paramErr = validateRunParams({ model, variant, effort, mode });
+  if (paramErr) return json(res, 400, { error: paramErr });
   if (typeof message !== 'string' || !message.trim()) return json(res, 400, { error: 'mensagem vazia' });
   // Anexo só vale se for um arquivo que o próprio hub salvou em data/uploads.
   const files = Array.isArray(attachments) ? attachments.map(a => resolve(String(a))) : [];
@@ -76,77 +159,76 @@ async function chat(req, res, boundPort = PORT) {
   const text = files.length ? `${message}\n\nArquivos anexados:\n${files.map(f => `- ${f}`).join('\n')}` : message;
   const initialTitle = isNew ? fallbackTitle(message) : conv.title;
   if (!id) id = db.createConversation(initialTitle, model, projectId);
-  db.addMessage(id, 'user', text);
+  const userMessageId = db.addMessage(id, 'user', text);
   db.touchConversation(id, model);
 
-  // Janela fechada / fetch abortado → mata o CLI e nega o que estiver esperando aprovação.
-  const runId = randomUUID();
-  const abort = new AbortController();
-  const mine = new Set();
-  const runEntry = { convId: id, model, inject: null };
-  activeRuns.set(runId, runEntry);
-  res.on('close', () => {
-    activeRuns.delete(runId);
-    if (!res.writableFinished) abort.abort();
-    for (const pid of mine) { pendingPermissions.get(pid)?.(false); pendingPermissions.delete(pid); }
+  return streamTurn({
+    res, boundPort, id, projectId, initialTitle, isNew,
+    model, variant, effort, mode, cwd, history, text, rawMessage: message,
+    userMessageId, session: conv?.[`${model}_session`], hasUploadFiles: files.length > 0,
   });
+}
 
-  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
-  const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-  send('start', { conversationId: id, model, projectId, title: initialTitle, runId, supportsSteer: model === 'claude' });
-  try {
-    const cfg = await getSettings();
-    const browserRunning = Boolean(browser.getStatus()?.running);
-    const extraServers = cfg.browser.enabled ? [{
-      name: 'hub-browser',
-      transport: 'stdio',
-      onDemand: !browserRunning,
-      command: process.execPath,
-      args: [BROWSER_MCP_SCRIPT],
-      env: { HUB_URL: `http://${HOST}:${boundPort}`, HUB_BROWSER_TOKEN: BROWSER_TOKEN },
-    }] : [];
-    const mcp = getMcpForModel(model, { extraServers, message, history });
-    const sysPrompt = cfg.agent.systemPrompt?.trim();
-    const finalMessage = isNew && sysPrompt ? `[Instruções do usuário]\n${sysPrompt}\n\n${text}` : text;
-    const result = await run({
-      model, variant, effort, mode, history, message: finalMessage, cwd,
-      session: conv?.[`${model}_session`],
-      addDirs: files.length ? [UPLOADS] : [],
-      mcpConfigPath: mcp.configPath,
-      mcpServers: mcp.servers,
-      claudeAiConnectors: cfg.agent.claudeAiConnectors,
-      onInjectReady: fn => { runEntry.inject = fn; },
-      onEvent: e => {
-        if (e.type === 'limits') invalidateUsage(); // o plano mudou: a próxima consulta busca de novo
-        if (e.type === 'tool') Object.assign(e, scopeTitle(e.title, cwd, e.input));
-        send(e.type, e);
-      },
-      askPermission: e => new Promise(ok => {
-        const pid = randomUUID();
-        mine.add(pid);
-        pendingPermissions.set(pid, allow => { mine.delete(pid); ok(allow); });
-        send('permission', { id: pid, toolId: e.id, name: e.name, input: e.input, ...scopeTitle(e.title, cwd, e.input) });
-      }),
-      signal: abort.signal,
-    });
-    if (result.sessionId) db.setSession(id, model, result.sessionId);
-    db.addMessage(id, 'assistant', result.text, model, result.tools, result.meta);
-    db.touchConversation(id, model);
-    if (isNew && !abort.signal.aborted) {
-      const smartTitle = await generateTitle({ userMessage: message, assistantReply: result.text, cwd }).catch(() => null);
-      const latest = db.getConversation(id);
-      if (smartTitle && latest && latest.title === initialTitle) {
-        db.renameConversation(id, smartTitle);
-        if (!res.writableEnded) send('title', { conversationId: id, title: smartTitle });
-      }
-    }
-    send('end', { conversationId: id });
-  } catch (err) {
-    if (!abort.signal.aborted) send('error', { message: err.message });
-  } finally {
-    activeRuns.delete(runId);
-  }
-  res.end();
+async function editChat(req, res, boundPort = PORT) {
+  let input;
+  try { input = await readJson(req); } catch { return json(res, 400, { error: 'JSON inválido' }); }
+  const { conversationId, messageId, message, model, variant, effort, mode = 'default' } = input;
+  const paramErr = validateRunParams({ model, variant, effort, mode });
+  if (paramErr) return json(res, 400, { error: paramErr });
+  const id = Number(conversationId), msgId = Number(messageId);
+  if (!Number.isInteger(id) || id <= 0) return json(res, 400, { error: 'conversa inválida' });
+  if (!Number.isInteger(msgId) || msgId <= 0) return json(res, 400, { error: 'mensagem inválida' });
+  if (typeof message !== 'string' || !message.trim()) return json(res, 400, { error: 'mensagem vazia' });
+  const conv = db.getConversation(id);
+  if (!conv) return json(res, 404, { error: 'conversa não encontrada' });
+  if (hasActiveRun(id)) return json(res, 409, { error: 'conversa já está respondendo' });
+  const project = conv.project_id ? db.getProject(conv.project_id) : null;
+  if (conv.project_id && !project) return json(res, 404, { error: 'projeto não encontrado' });
+  const cwd = project ? project.path : SCRATCH;
+  if (!(await isDir(cwd))) return json(res, 400, { error: `pasta não existe mais: ${cwd}` });
+
+  const existing = db.getMessage(id, msgId);
+  if (!existing || existing.role !== 'user') return json(res, 404, { error: 'mensagem não encontrada' });
+  const attachMatch = existing.content.match(ATTACH_BLOCK_RE);
+  const cleanNew = message.trim();
+  const text = attachMatch ? `${cleanNew}${attachMatch[0]}` : cleanNew;
+  const rewound = db.rewindForEdit(id, msgId, text);
+  if (!rewound) return json(res, 404, { error: 'mensagem não encontrada' });
+  db.touchConversation(id, model);
+
+  return streamTurn({
+    res, boundPort, id, projectId: conv.project_id, initialTitle: conv.title, isNew: false,
+    model, variant, effort, mode, cwd, history: rewound.history, text, rawMessage: cleanNew,
+    userMessageId: msgId, session: null, hasUploadFiles: text.includes(UPLOADS),
+  });
+}
+
+async function regenerateChat(req, res, boundPort = PORT) {
+  let input;
+  try { input = await readJson(req); } catch { return json(res, 400, { error: 'JSON inválido' }); }
+  const { conversationId, model, variant, effort, mode = 'default' } = input;
+  const paramErr = validateRunParams({ model, variant, effort, mode });
+  if (paramErr) return json(res, 400, { error: paramErr });
+  const id = Number(conversationId);
+  if (!Number.isInteger(id) || id <= 0) return json(res, 400, { error: 'conversa inválida' });
+  const conv = db.getConversation(id);
+  if (!conv) return json(res, 404, { error: 'conversa não encontrada' });
+  if (hasActiveRun(id)) return json(res, 409, { error: 'conversa já está respondendo' });
+  const project = conv.project_id ? db.getProject(conv.project_id) : null;
+  if (conv.project_id && !project) return json(res, 404, { error: 'projeto não encontrado' });
+  const cwd = project ? project.path : SCRATCH;
+  if (!(await isDir(cwd))) return json(res, 400, { error: `pasta não existe mais: ${cwd}` });
+
+  const rewound = db.rewindForRegenerate(id);
+  if (!rewound) return json(res, 400, { error: 'nenhuma mensagem do usuário para regenerar' });
+  db.touchConversation(id, model);
+
+  return streamTurn({
+    res, boundPort, id, projectId: conv.project_id, initialTitle: conv.title, isNew: false,
+    model, variant, effort, mode, cwd, history: rewound.history, text: rewound.message.content,
+    rawMessage: rewound.message.content, userMessageId: rewound.message.id,
+    session: null, hasUploadFiles: rewound.message.content.includes(UPLOADS),
+  });
 }
 
 async function steerChat(req, res) {
@@ -467,6 +549,8 @@ export function createServer() {
         return json(res, 200, { ok: true });
       }
       if (method === 'POST' && pathname === '/api/chat') return await chat(req, res, boundPort);
+      if (method === 'POST' && pathname === '/api/chat/edit') return await editChat(req, res, boundPort);
+      if (method === 'POST' && pathname === '/api/chat/regenerate') return await regenerateChat(req, res, boundPort);
       if (method === 'POST' && pathname === '/api/chat/steer') return await steerChat(req, res);
       if (method === 'GET' && !pathname.startsWith('/api/')) return await serveStatic(pathname, res);
       json(res, 404, { error: 'não encontrado' });

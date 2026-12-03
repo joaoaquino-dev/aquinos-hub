@@ -1599,9 +1599,9 @@ async function openConversation(id) {
   // histórico entra com um fade único; só mensagens novas animam uma a uma
   box.classList.remove('history'); void box.offsetWidth; box.classList.add('history');
   for (const m of c.messages) {
-    if (m.role === 'user') box.append(userMsg(m.content));
+    if (m.role === 'user') box.append(userMsg(m.content, m.id));
     else {
-      const a = assistantMsg(m.model);
+      const a = assistantMsg(m.model, m.id);
       for (const t of m.tools) a.addTool({ id: Math.random(), name: t.name, title: t.title, input: t.input, output: t.output }, t.status);
       a.setText(m.content || (m.tools.length ? '' : '(sem resposta)'));
       a.setMeta(m.meta);
@@ -1612,6 +1612,7 @@ async function openConversation(id) {
   syncActivityFromCurrent();
   renderQueue();
   setBusy(!!run);
+  refreshMessageActions();
   renderTotals(c.messages);
   renderHeader();
   renderSidebar();
@@ -1619,24 +1620,172 @@ async function openConversation(id) {
   box.scrollTop = box.scrollHeight;
 }
 
-function userMsg(text) {
+const ATTACH_BLOCK_RE = /\n\nArquivos anexados:\n((?:- .*\n?)+)$/;
+function splitUserAttachments(raw) {
+  const str = String(raw || '');
+  const m = str.match(ATTACH_BLOCK_RE);
+  if (!m) return { body: str, suffix: '' };
+  const names = m[1].trim().split('\n').map(l => l.split(/[\\/]/).pop()).join(', ');
+  return { body: str.slice(0, m.index), suffix: `\n\n📎 ${names}` };
+}
+
+function refreshMessageActions() {
+  const busy = !!currentRun();
+  const hasConv = Boolean(state.current?.id);
+  document.querySelectorAll('#messages .msg.user .edit-msg').forEach(btn => {
+    const wrap = btn.closest('.msg.user');
+    btn.hidden = !hasConv || busy || !wrap?.dataset.msgId;
+  });
+  document.querySelectorAll('#messages .msg.assistant .regen-msg').forEach(btn => {
+    btn.hidden = true;
+  });
+  if (hasConv && !busy) {
+    const last = $('#messages')?.lastElementChild;
+    if (last?.classList.contains('assistant')) {
+      const btn = last.querySelector('.regen-msg');
+      if (btn) btn.hidden = false;
+    }
+  }
+}
+
+function cancelOpenEdit() {
+  const open = $('#messages .msg.user.editing');
+  if (!open) return;
+  open.querySelector('.edit-box')?.remove();
+  open.classList.remove('editing');
+}
+
+function startEditMessage(wrap) {
+  if (currentRun() || !state.current?.id || !wrap?.dataset.msgId) return;
+  cancelOpenEdit();
+  wrap.classList.add('editing');
+  const box = el('div', 'edit-box');
+  const ta = el('textarea', 'edit-input');
+  ta.rows = 1;
+  ta.value = wrap.dataset.rawText || '';
+  ta.setAttribute('aria-label', 'Editar mensagem');
+  const actions = el('div', 'edit-actions');
+  const cancelBtn = el('button', 'btn ghost', 'Cancelar');
+  const saveBtn = el('button', 'btn allow', 'Salvar e reenviar');
+  cancelBtn.type = saveBtn.type = 'button';
+  actions.append(cancelBtn, saveBtn);
+  box.append(ta, actions);
+  wrap.append(box);
+
+  const resize = () => {
+    ta.style.height = 'auto';
+    ta.style.height = `${ta.scrollHeight}px`;
+    saveBtn.disabled = !ta.value.trim();
+  };
+  const close = () => { box.remove(); wrap.classList.remove('editing'); };
+  const submit = () => {
+    const newText = ta.value.trim();
+    if (!newText || currentRun() || !state.current?.id) return;
+    const messageId = Number(wrap.dataset.msgId);
+    close();
+    wrap.dataset.rawText = newText;
+    wrap.querySelector('.bubble').textContent = newText + (wrap.dataset.attachSuffix || '');
+    while (wrap.nextElementSibling) wrap.nextElementSibling.remove();
+    if (state.current?.messages) {
+      const idx = state.current.messages.findIndex(m => m.id === messageId);
+      if (idx >= 0) {
+        state.current.messages = state.current.messages.slice(0, idx + 1);
+        state.current.messages[idx] = { ...state.current.messages[idx], content: newText };
+      }
+      renderTotals(state.current.messages);
+    }
+    send({
+      action: 'edit',
+      messageId,
+      message: newText,
+      model: $('#ai').value,
+      variant: $('#model').value,
+      effort: $('#effort').value || undefined,
+      mode: $('#mode').value,
+    });
+  };
+
+  ta.addEventListener('input', resize);
+  ta.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+    const ctrlOnly = state.settings?.general?.sendKey === 'ctrl-enter';
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      if (ctrlOnly && !(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      submit();
+    }
+  });
+  cancelBtn.onclick = close;
+  saveBtn.onclick = submit;
+  resize();
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+}
+
+function regenerateLastResponse() {
+  if (currentRun() || !state.current?.id) return;
+  cancelOpenEdit();
+  const last = $('#messages')?.lastElementChild;
+  if (last?.classList.contains('assistant')) last.remove();
+  if (state.current?.messages) {
+    const lastUserIdx = state.current.messages.findLastIndex(m => m.role === 'user');
+    if (lastUserIdx >= 0) {
+      state.current.messages = state.current.messages.slice(0, lastUserIdx + 1);
+      renderTotals(state.current.messages);
+    }
+  }
+  send({
+    action: 'regenerate',
+    message: '',
+    model: $('#ai').value,
+    variant: $('#model').value,
+    effort: $('#effort').value || undefined,
+    mode: $('#mode').value,
+  });
+}
+
+function userMsg(text, msgId = null, attachNames = null) {
   // O servidor guarda os caminhos dos anexos no fim da mensagem; na tela basta o nome.
-  text = text.replace(/\n\nArquivos anexados:\n((?:- .*\n?)+)$/, (_, list) =>
-    `\n\n📎 ${list.trim().split('\n').map(l => l.split(/[\\/]/).pop()).join(', ')}`);
+  const { body, suffix } = attachNames?.length
+    ? { body: String(text || ''), suffix: `\n\n📎 ${attachNames.join(', ')}` }
+    : splitUserAttachments(text);
   const wrap = el('div', 'msg user');
-  wrap.append(el('div', 'bubble', text));
+  if (msgId != null) wrap.dataset.msgId = String(msgId);
+  wrap.dataset.rawText = body;
+  wrap.dataset.attachSuffix = suffix;
+  wrap.append(el('div', 'bubble', body + suffix));
+  const actions = el('div', 'msg-actions');
+  const editBtn = el('button', 'msg-action edit-msg');
+  editBtn.type = 'button';
+  editBtn.title = 'Editar mensagem';
+  editBtn.innerHTML = `${icon('pencil')}<span>Editar</span>`;
+  editBtn.hidden = !msgId || !state.current?.id || !!currentRun();
+  editBtn.onclick = () => startEditMessage(wrap);
+  actions.append(editBtn);
+  wrap.append(actions);
   return wrap;
 }
 
-function assistantMsg(model) {
+function assistantMsg(model, msgId = null) {
   const wrap = el('div', 'msg assistant');
+  if (msgId != null) wrap.dataset.msgId = String(msgId);
   const who = el('div', 'who');
   who.innerHTML = `<img src="${aiIcon(model)}" alt=""><span></span>`;
   who.lastChild.textContent = state.models.find(m => m.id === model)?.name || model;
   const tools = el('div', 'tools');
   const body = el('div', 'body');
+  const footWrap = el('div', 'msg-foot');
   const foot = el('div', 'meta');
-  wrap.append(who, tools, body, foot);
+  const actions = el('div', 'msg-actions');
+  const regenBtn = el('button', 'msg-action regen-msg');
+  regenBtn.type = 'button';
+  regenBtn.title = 'Regenerar resposta';
+  regenBtn.innerHTML = `${icon('refresh')}<span>Regenerar</span>`;
+  regenBtn.hidden = true;
+  regenBtn.onclick = () => regenerateLastResponse();
+  actions.append(regenBtn);
+  footWrap.append(foot, actions);
+  wrap.append(who, tools, body, footWrap);
   $('#messages').append(wrap);
   const rows = new Map();
   let text = '', frame = 0;
@@ -1890,6 +2039,7 @@ function setBusy(busy) {
   send.title = busy ? 'Parar execução' : 'Enviar';
   send.disabled = false;
   updateComposerActions();
+  refreshMessageActions();
 }
 
 function updateComposerActions() {
@@ -2002,16 +2152,18 @@ async function send(queuedPayload = null, targetConv = null) {
   if (!queuedPayload && currentRun()) return;
   const payload = queuedPayload || takeDraftPayload();
   if (!payload) return;
-  const { message, model, variant, effort, mode, attachments = [], names = [] } = payload;
-  const isNew = targetConv ? false : !state.current;
+  const { action = 'chat', messageId = null, message, model, variant, effort, mode, attachments = [], names = [] } = payload;
+  const isNew = action === 'chat' && (targetConv ? false : !state.current);
   const startConvId = targetConv ? targetConv.id : (state.current?.id ?? null);
   const startProjectId = targetConv ? targetConv.projectId : (isNew ? state.newProjectId : state.current.project_id);
   const viewingAtStart = targetConv ? (state.current?.id === targetConv.id) : true;
 
-  if (viewingAtStart) {
+  let userWrap = null;
+  if (viewingAtStart && action === 'chat') {
     $('#empty')?.remove();
     $('#messages').classList.remove('history');
-    $('#messages').append(userMsg(names.length ? `${message}\n\n📎 ${names.join(', ')}` : message));
+    userWrap = userMsg(message, null, names);
+    $('#messages').append(userWrap);
   }
   const modelName = state.models.find(m => m.id === model)?.name || model;
   const a = assistantMsg(model);
@@ -2047,18 +2199,25 @@ async function send(queuedPayload = null, targetConv = null) {
   }
   renderSidebar();
   maybePromptNotifications();
-  let errored = false;
+  let errored = false, assistantMessageId = null;
   try {
-    const res = await fetch('/api/chat', {
+    const endpoint = action === 'edit' ? '/api/chat/edit' : action === 'regenerate' ? '/api/chat/regenerate' : '/api/chat';
+    const body = action === 'edit'
+      ? { conversationId: startConvId, messageId, message, model, variant, effort, mode }
+      : action === 'regenerate'
+        ? { conversationId: startConvId, model, variant, effort, mode }
+        : { conversationId: startConvId, projectId: startProjectId, model, variant, effort, mode, message, attachments };
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversationId: startConvId, projectId: startProjectId, model, variant, effort, mode, message, attachments }),
+      body: JSON.stringify(body),
       signal: abort.signal,
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `erro ${res.status}`);
     for await (const { event, data } of sse(res)) {
       if (event === 'start' && data.runId) run.runId = data.runId;
       if (event === 'start' && data.title) run.title = data.title;
+      if (event === 'start' && data.userMessageId && userWrap) userWrap.dataset.msgId = String(data.userMessageId);
       if (event === 'start' && run.convId == null) {
         const pendingQueue = state.queues.get(run.key);
         if (pendingQueue) { state.queues.delete(run.key); state.queues.set(data.conversationId, pendingQueue); }
@@ -2077,7 +2236,14 @@ async function send(queuedPayload = null, targetConv = null) {
         }
         loadSidebar();
       }
+      if (event === 'start' && action === 'chat' && data.userMessageId && state.current?.id === data.conversationId) {
+        (state.current.messages ||= []).push({ id: data.userMessageId, role: 'user', content: message });
+      }
       if (event === 'start') store.set(`conv:${data.conversationId}`, { ai: model, variant });
+      if (event === 'end' && data.assistantMessageId) {
+        assistantMessageId = data.assistantMessageId;
+        a.wrap.dataset.msgId = String(data.assistantMessageId);
+      }
       if (event === 'text') a.addText(data.text);
       if (event === 'model') { Object.assign(meta, { modelId: data.id, mismatch: data.mismatch }); a.setMeta(meta); }
       if (event === 'usage') { meta.usage = { input: (meta.usage?.input || 0) + data.input, cached: (meta.usage?.cached || 0) + (data.cached || 0), output: (meta.usage?.output || 0) + data.output }; a.setMeta(meta); }
@@ -2198,7 +2364,7 @@ async function send(queuedPayload = null, targetConv = null) {
     if (viewing) {
       renderActivityDrawer();
       setBusy(false);
-      if (state.current) (state.current.messages ||= []).push({ role: 'assistant', meta });
+      if (state.current && !errored && !abort.signal.aborted) (state.current.messages ||= []).push({ id: assistantMessageId, role: 'assistant', meta });
       if (state.current) renderTotals(state.current.messages);
       $('#input').focus();
     }
