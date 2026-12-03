@@ -1,4 +1,5 @@
 import { render } from './md.js';
+import { DEFAULT_PREFS, normalizePrefs, previewText, formatTabTitle, createNotifier } from './notify.js';
 
 const $ = s => document.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -25,6 +26,7 @@ const ICONS = {
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
 const paintIcons = (root = document) => root.querySelectorAll('[data-icon]:empty').forEach(e => { e.innerHTML = icon(e.dataset.icon); });
@@ -55,9 +57,62 @@ const state = {
   runs: new Map(),         // key (convId ou 'pending:N') → execução ativa em background
   viewKey: null,           // key temporária quando a conversa nova recém-enviada ainda está visível antes do 'start'
   openSeq: 0,              // evita corrida ao clicar rápido entre conversas
+  unread: new Set(),       // conversas que receberam resposta/erro em segundo plano
 };
 let pendingSeq = 0;
 const currentRun = () => (state.current ? state.runs.get(state.current.id) : state.viewKey ? state.runs.get(state.viewKey) : null) || null;
+
+// ---------- notificações nativas, som e título dinâmico ----------
+const getNotifyPrefs = () => normalizePrefs(store.get('notifyPrefs', DEFAULT_PREFS));
+function setNotifyPrefs(patch) {
+  store.set('notifyPrefs', normalizePrefs({ ...getNotifyPrefs(), ...patch }));
+  renderNotifySettings();
+}
+const notifier = createNotifier({
+  getPrefs: getNotifyPrefs,
+  onOpenConversation: id => openConversation(id),
+});
+
+function totalPendingPerms() {
+  let n = 0;
+  for (const run of state.runs.values()) n += run.pendingPerms || 0;
+  return n;
+}
+
+function updateDocumentTitle() {
+  const baseTitle = state.current ? `${state.current.title} · Aquino's Hub` : "Aquino's Hub";
+  document.title = formatTabTitle({ baseTitle, pendingPerms: totalPendingPerms(), unreadCount: state.unread.size });
+}
+
+function clearCurrentAttention() {
+  if (!notifier.isFocused()) return;
+  const id = state.current?.id;
+  if (id != null) {
+    const had = state.unread.delete(id);
+    notifier.dismissConversation(id);
+    if (had) renderSidebar();
+  }
+  updateDocumentTitle();
+}
+window.addEventListener('focus', clearCurrentAttention);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') clearCurrentAttention(); });
+
+function maybePromptNotifications() {
+  if (notifier.permissionState() !== 'default' || store.get('notifyPrompted', false)) return;
+  store.set('notifyPrompted', true);
+  toast('Quer receber notificações quando a IA responder ou pedir aprovação?', '', {
+    duration: 9000,
+    action: {
+      label: 'Ativar',
+      onClick: async () => {
+        const res = await notifier.requestPermission();
+        renderNotifySettings();
+        if (res === 'granted') toast('Notificações ativadas!');
+        else if (res === 'denied') toast('Notificações bloqueadas no navegador. Libere pelo cadeado na barra de endereço.', 'error');
+      },
+    },
+  });
+}
 
 async function api(path, opts = {}) {
   const res = await fetch(path, opts);
@@ -68,10 +123,19 @@ async function api(path, opts = {}) {
 const postJson = (path, body, method = 'POST') => api(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 // ---------- avisos e diálogos (no lugar de alert/confirm/prompt) ----------
-function toast(text, kind = '') {
-  const t = el('div', `toast ${kind}`, text);
+function toast(text, kind = '', opts = {}) {
+  const t = el('div', `toast ${kind}`);
+  t.append(el('span', null, text));
+  const close = () => { t.classList.add('out'); setTimeout(() => t.remove(), 300); };
+  if (opts.action) {
+    const b = el('button', 'toast-action', opts.action.label);
+    b.type = 'button';
+    b.onclick = () => { close(); opts.action.onClick(); };
+    t.append(b);
+  }
   $('#toasts').append(t);
-  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, kind === 'error' ? 6000 : 3500);
+  const ms = opts.duration ?? (kind === 'error' ? 6000 : 3500);
+  setTimeout(close, ms);
 }
 // Resolve com true (confirmação), o texto digitado (quando há value) ou null (cancelou).
 function ask({ title, text = '', value, ok = 'Confirmar', danger = false }) {
@@ -133,9 +197,13 @@ $('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 
 // ---------- sidebar ----------
 function convItem(c) {
   const run = state.runs.get(c.id);
+  const unread = !run && state.unread.has(c.id);
   const li = el('li', `item${state.current?.id === c.id ? ' active' : ''}${run ? ' running' : ''}${run?.pendingPerms ? ' needs-perm' : ''}`);
   li.tabIndex = 0;
-  li.innerHTML = `${run ? `<span class="dot" title="${run.pendingPerms ? 'Aguardando aprovação' : 'Respondendo…'}"></span>` : ''}<span class="label"></span><span class="tag"></span><span class="actions"><button class="icon-btn" type="button" title="Apagar conversa" aria-label="Apagar conversa">${icon('x')}</button></span>`;
+  const dot = run
+    ? `<span class="dot" title="${run.pendingPerms ? 'Aguardando aprovação' : 'Respondendo…'}"></span>`
+    : unread ? '<span class="dot unread" title="Nova resposta"></span>' : '';
+  li.innerHTML = `${dot}<span class="label"></span><span class="tag"></span><span class="actions"><button class="icon-btn" type="button" title="Apagar conversa" aria-label="Apagar conversa">${icon('x')}</button></span>`;
   li.querySelector('.label').textContent = c.title;
   li.querySelector('.tag').innerHTML = `<img src="${aiIcon(c.model)}" alt="">`;
   li.onclick = () => openConversation(c.id);
@@ -692,10 +760,86 @@ async function runImportStream(fetchPromise, label) {
   }
 }
 
+function setSettingsTab(tab) {
+  document.querySelectorAll('#settings .settings-tab').forEach(b => {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on);
+  });
+  document.querySelectorAll('#settings .settings-panel').forEach(p => { p.hidden = p.dataset.panel !== tab; });
+  if (tab === 'import') scanImports();
+  if (tab === 'notifications') renderNotifySettings();
+}
+
+function renderNotifySettings() {
+  const banner = $('#notify-banner');
+  if (!banner) return;
+  const perm = notifier.permissionState();
+  const prefs = getNotifyPrefs();
+  const titleEl = $('#notify-perm-title'), descEl = $('#notify-perm-desc'), enableBtn = $('#notify-enable');
+  banner.classList.remove('ok', 'warn');
+  if (perm === 'granted') {
+    banner.classList.add('ok');
+    titleEl.textContent = 'Notificações do sistema ativadas';
+    descEl.textContent = 'Você receberá avisos nativos do Windows quando a IA responder ou precisar de aprovação.';
+    enableBtn.hidden = true;
+  } else if (perm === 'denied') {
+    banner.classList.add('warn');
+    titleEl.textContent = 'Notificações bloqueadas no navegador';
+    descEl.textContent = 'Libere a permissão para 127.0.0.1 nas configurações do site no navegador. O som discreto continua funcionando.';
+    enableBtn.hidden = true;
+  } else if (perm === 'unsupported') {
+    banner.classList.add('warn');
+    titleEl.textContent = 'Notificações nativas indisponíveis';
+    descEl.textContent = 'Este navegador não suporta Notification API. O som discreto e o aviso no título continuam funcionando.';
+    enableBtn.hidden = true;
+  } else {
+    titleEl.textContent = 'Ative as notificações do sistema';
+    descEl.textContent = 'Permita avisos nativos para saber quando a IA terminar ou aguardar sua aprovação em segundo plano.';
+    enableBtn.hidden = false;
+  }
+  for (const key of Object.keys(DEFAULT_PREFS)) {
+    const input = $(`#pref-${key}`);
+    if (input) input.checked = !!prefs[key];
+  }
+}
+
+document.querySelectorAll('#settings .settings-tab').forEach(b => {
+  b.onclick = () => setSettingsTab(b.dataset.tab);
+});
+for (const key of Object.keys(DEFAULT_PREFS)) {
+  const input = $(`#pref-${key}`);
+  if (input) input.onchange = () => setNotifyPrefs({ [key]: input.checked });
+}
+$('#notify-enable').onclick = async () => {
+  const res = await notifier.requestPermission();
+  store.set('notifyPrompted', true);
+  renderNotifySettings();
+  if (res === 'granted') toast('Notificações do sistema ativadas!');
+  else if (res === 'denied') toast('Permissão negada no navegador.', 'error');
+};
+$('#notify-test').onclick = async () => {
+  let perm = notifier.permissionState();
+  if (perm === 'default') {
+    perm = await notifier.requestPermission();
+    store.set('notifyPrompted', true);
+    renderNotifySettings();
+  }
+  const { notified, sounded } = notifier.notify({
+    event: 'reply',
+    title: "Aquino's Hub",
+    body: 'Tudo certo! Você será avisado quando a IA responder ou pedir aprovação.',
+    force: true,
+  });
+  if (notified) toast('Notificação de teste enviada!');
+  else if (perm === 'denied') toast(sounded ? 'Som reproduzido. Para ver o aviso do Windows, libere notificações no navegador.' : 'Notificações bloqueadas no navegador.', 'warn');
+  else if (sounded) toast('Som de teste reproduzido!');
+};
+
 $('#open-settings').onclick = () => {
   paintIcons($('#settings'));
+  setSettingsTab('notifications');
   $('#settings').showModal();
-  scanImports();
 };
 $('#settings-close').onclick = () => $('#settings').close();
 $('#settings').onclick = e => { if (e.target === $('#settings') && !importing) $('#settings').close(); };
@@ -743,7 +887,7 @@ function renderHeader() {
   const p = projectOf(c ? c.project_id : state.newProjectId);
   $('#where').innerHTML = p ? `<span data-icon="folder"></span><span></span>` : '';
   if (p) { $('#where').lastChild.textContent = p.path; $('#where').title = p.path; paintIcons($('#where')); }
-  document.title = c ? `${c.title} · Aquino's Hub` : "Aquino's Hub";
+  updateDocumentTitle();
 }
 
 $('#title').onclick = async () => {
@@ -784,6 +928,8 @@ async function openConversation(id) {
   if (seq !== state.openSeq) return;
   state.viewKey = null;
   state.current = c;
+  state.unread.delete(c.id);
+  notifier.dismissConversation(c.id);
   // Cada conversa lembra a IA e o modelo dela; escolher em outra conversa não vaza para esta.
   const pick = store.get(`conv:${c.id}`, null) || { ai: c.model };
   if (state.models.some(m => m.id === pick.ai)) {
@@ -991,12 +1137,14 @@ async function send() {
     assistant: a,
     meta,
     pendingPerms: 0,
+    permIds: [],
   };
   const isViewing = () => (run.convId != null ? state.current?.id === run.convId : state.viewKey === run.key);
   state.runs.set(initialKey, run);
   if (isNew) state.viewKey = initialKey;
   setBusy(true);
   renderSidebar();
+  maybePromptNotifications();
   try {
     const res = await fetch('/api/chat', {
       method: 'POST',
@@ -1032,26 +1180,81 @@ async function send() {
         if (autoAllowed(data, run.convId)) postJson('/api/permission', { id: data.id, allow: true }).catch(err => toast(err.message, 'error'));
         else {
           run.pendingPerms++;
+          run.permIds.push(data.id);
           renderSidebar();
+          updateDocumentTitle();
+          const viewing = isViewing();
+          notifier.notify({
+            event: 'permission',
+            title: `${modelName} aguarda aprovação`,
+            body: [toolName(data.name), data.title].filter(Boolean).join(': '),
+            icon: aiIcon(model),
+            tag: `perm:${data.id}`,
+            convId: run.convId,
+            viewing,
+          });
           a.askPermission(data, modelName, {
             getConvId: () => run.convId,
             isViewing,
-            onAnswered: () => { run.pendingPerms = Math.max(0, run.pendingPerms - 1); renderSidebar(); },
+            onAnswered: () => {
+              run.pendingPerms = Math.max(0, run.pendingPerms - 1);
+              notifier.dismiss(`perm:${data.id}`);
+              renderSidebar();
+              updateDocumentTitle();
+            },
           });
-          if (!isViewing()) toast(`"${run.title}" aguarda aprovação`);
+          if (!viewing) {
+            toast(`"${run.title}" aguarda aprovação`, 'warn', run.convId != null ? {
+              duration: 7000,
+              action: { label: 'Abrir', onClick: () => openConversation(run.convId) },
+            } : {});
+          }
         }
       }
       if (event === 'error') throw new Error(data.message);
       if (isViewing()) scrollDown();
     }
     if (!a.text && !a.wrap.querySelector('.tool')) a.setText('(sem resposta)');
+    const viewingEnd = isViewing();
+    if ((!viewingEnd || !notifier.isFocused()) && run.convId != null) state.unread.add(run.convId);
+    notifier.notify({
+      event: 'reply',
+      title: `${modelName} respondeu`,
+      body: previewText(a.text) || run.title,
+      icon: aiIcon(model),
+      tag: `reply:${run.convId ?? run.key}`,
+      convId: run.convId,
+      viewing: viewingEnd,
+    });
+    if (!viewingEnd && notifier.isFocused()) {
+      toast(`${modelName} respondeu em "${run.title}"`, '', run.convId != null ? {
+        duration: 6000,
+        action: { label: 'Abrir', onClick: () => openConversation(run.convId) },
+      } : {});
+    }
   } catch (err) {
     if (err.name !== 'AbortError') {
       a.wrap.classList.add('error');
       a.setText(`${a.text}\n\n**Erro:** ${err.message}`);
-      if (!isViewing()) toast(`Erro em "${run.title}": ${err.message}`, 'error');
+      const viewingErr = isViewing();
+      if ((!viewingErr || !notifier.isFocused()) && run.convId != null) state.unread.add(run.convId);
+      notifier.notify({
+        event: 'error',
+        title: `Erro em "${run.title}"`,
+        body: err.message,
+        icon: aiIcon(model),
+        tag: `err:${run.convId ?? run.key}`,
+        convId: run.convId,
+        viewing: viewingErr,
+      });
+      if (!viewingErr) {
+        toast(`Erro em "${run.title}": ${err.message}`, 'error', run.convId != null ? {
+          action: { label: 'Abrir', onClick: () => openConversation(run.convId) },
+        } : {});
+      }
     }
   } finally {
+    for (const pid of run.permIds) notifier.dismiss(`perm:${pid}`);
     a.wrap.querySelector('.body').classList.remove('cursor');
     a.finishTools();
     a.wrap.querySelectorAll('.permission:not(.answered) .buttons').forEach(b => b.replaceWith(el('div', 'answer', 'Cancelado')));
@@ -1064,6 +1267,7 @@ async function send() {
       if (state.current) renderTotals(state.current.messages);
       input.focus();
     }
+    updateDocumentTitle();
     loadSidebar();
   }
 }
