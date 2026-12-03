@@ -194,6 +194,28 @@ function renderModelPick() {
 // ---------- conversa ----------
 const projectOf = id => state.projects.find(p => p.id === id);
 
+const fmt = n => n >= 1000 ? `${(n / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mil` : String(n);
+
+// Soma de tokens da conversa (o que os CLIs informaram; respostas antigas não têm).
+function renderTotals(messages = []) {
+  const t = { input: 0, output: 0 };
+  for (const m of messages) if (m.meta?.usage) { t.input += m.meta.usage.input; t.output += m.meta.usage.output; }
+  $('#totals').textContent = t.input || t.output ? `${fmt(t.input + t.output)} tokens` : '';
+  $('#totals').title = `Nesta conversa: ${fmt(t.input)} de entrada, ${fmt(t.output)} de saída`;
+}
+
+// Uso do plano do Claude informado pelo CLI na última resposta. O agy não informa o dele.
+const WINDOWS = { five_hour: '5h', seven_day: 'semana', seven_day_opus: 'semana Opus' };
+function renderLimits(l) {
+  const box = $('#limits');
+  if (!l?.windows) { box.textContent = 'Plano Claude: aparece após a 1ª resposta'; return; }
+  box.textContent = 'Plano Claude · ' + Object.entries(l.windows)
+    .map(([k, w]) => `${WINDOWS[k] || k} ${Math.round(w.used * 100)}%`).join(' · ');
+  box.title = Object.entries(l.windows).map(([k, w]) =>
+    `${WINDOWS[k] || k}: ${Math.round(w.used * 100)}% usado, renova ${new Date(w.resetsAt * 1000).toLocaleString('pt-BR')}`).join('\n');
+}
+api('/api/limits').then(renderLimits, () => {});
+
 function renderHeader() {
   const c = state.current;
   $('#title').textContent = c ? c.title : 'Nova conversa';
@@ -220,6 +242,7 @@ function newConversation(projectId = null) {
   state.current = null;
   state.newProjectId = projectId;
   store.set('newProjectId', projectId);
+  renderTotals();
   $('#messages').replaceChildren(emptyEl);
   renderHeader();
   renderSidebar();
@@ -242,8 +265,10 @@ async function openConversation(id) {
       const a = assistantMsg(m.model);
       for (const t of m.tools) a.addTool({ id: Math.random(), name: t.name, title: t.title }, t.status);
       a.setText(m.content || (m.tools.length ? '' : '(sem resposta)'));
+      a.setMeta(m.meta);
     }
   }
+  renderTotals(c.messages);
   renderHeader();
   renderSidebar();
   document.body.classList.remove('side-open');
@@ -266,7 +291,8 @@ function assistantMsg(model) {
   who.lastChild.textContent = state.models.find(m => m.id === model)?.name || model;
   const tools = el('div', 'tools');
   const body = el('div', 'body');
-  wrap.append(who, tools, body);
+  const foot = el('div', 'meta');
+  wrap.append(who, tools, body, foot);
   $('#messages').append(wrap);
   const rows = new Map();
   let text = '', frame = 0;
@@ -286,6 +312,14 @@ function assistantMsg(model) {
     setText(t) { text = t; if (!frame) frame = requestAnimationFrame(paint); },
     addText(t) { this.setText(text + t); },
     get text() { return text; },
+    // Modelo que o CLI disse ter respondido e tokens gastos; avisa se não for o escolhido.
+    setMeta(m) {
+      if (!m) return;
+      const parts = [m.modelId || 'modelo não informado'];
+      if (m.usage) parts.push(`${fmt(m.usage.input)} tokens de entrada`, `${fmt(m.usage.output)} de saída`);
+      foot.textContent = (m.mismatch ? `⚠ pediu ${m.requested}, respondeu ` : '') + parts.join(' · ');
+      foot.classList.toggle('warn', !!m.mismatch);
+    },
     addTool(t, status = 'running') {
       if (rows.has(t.id)) return rows.get(t.id);
       const row = el('div', `tool ${status}`);
@@ -389,6 +423,7 @@ async function send() {
   $('#messages').append(userMsg(names.length ? `${message}\n\n📎 ${names.join(', ')}` : message));
   const modelName = state.models.find(m => m.id === model)?.name || model;
   const a = assistantMsg(model);
+  const meta = { requested: variant || null };
   a.wrap.querySelector('.body').classList.add('cursor');
   scrollDown(true);
 
@@ -409,6 +444,9 @@ async function send() {
         loadSidebar();
       }
       if (event === 'text') a.addText(data.text);
+      if (event === 'model') { Object.assign(meta, { modelId: data.id, mismatch: data.mismatch }); a.setMeta(meta); }
+      if (event === 'usage') { meta.usage = { input: (meta.usage?.input || 0) + data.input, output: (meta.usage?.output || 0) + data.output }; a.setMeta(meta); }
+      if (event === 'limits') renderLimits(data);
       if (event === 'tool') a.addTool(data);
       if (event === 'tool_done') a.setTool(data.id, data.denied ? 'denied' : data.error ? 'error' : 'done');
       if (event === 'permission') a.askPermission(data, modelName);
@@ -427,6 +465,8 @@ async function send() {
     a.wrap.querySelectorAll('.permission:not(.answered) .buttons').forEach(b => b.replaceWith(el('div', 'answer', 'Cancelado')));
     state.abort = null;
     setBusy(false);
+    if (state.current) (state.current.messages ||= []).push({ role: 'assistant', meta });
+    if (state.current) renderTotals(state.current.messages);
     loadSidebar();
     input.focus();
   }
