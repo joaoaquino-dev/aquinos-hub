@@ -75,6 +75,12 @@ const s = {
     (conversation_id, role, content, model, tools, meta, created_at)
     VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))`),
   remove: db.prepare('DELETE FROM conversations WHERE id = ?'),
+  // shortcut: LIKE varre tudo; trocar por FTS5 se o histórico ficar lento
+  search: db.prepare(`SELECT c.id, c.title, c.model, c.project_id, c.updated_at,
+      (SELECT m.content FROM messages m WHERE m.conversation_id = c.id AND m.content LIKE :q ESCAPE '\\' ORDER BY m.id DESC LIMIT 1) AS snippet
+    FROM conversations c
+    WHERE c.title LIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.content LIKE :q ESCAPE '\\')
+    ORDER BY c.updated_at DESC, c.id DESC LIMIT 30`),
 };
 
 export const listProjects = () => s.projects.all();
@@ -91,6 +97,17 @@ export function addProject(name, path) {
 export const removeProject = id => s.removeProject.run(id).changes > 0;
 
 export const listConversations = () => s.list.all();
+export function searchConversations(text) {
+  const term = String(text || '').trim();
+  if (!term) return [];
+  const rows = s.search.all({ q: `%${term.replace(/[\\%_]/g, '\\$&')}%` });
+  return rows.map(r => {
+    if (!r.snippet) return r;
+    const i = r.snippet.toLowerCase().indexOf(term.toLowerCase());
+    const start = Math.max(0, i - 40);
+    return { ...r, snippet: (start ? '…' : '') + r.snippet.slice(start, start + 140).replace(/\s+/g, ' ') };
+  });
+}
 export const getConversation = id => s.get.get(id);
 export const getMessages = id => s.messages.all(id).map(m => ({ ...m, tools: m.tools ? JSON.parse(m.tools) : [], meta: m.meta ? JSON.parse(m.meta) : null }));
 export const createConversation = (title, model, projectId = null) => Number(s.create.run(title, model, projectId).lastInsertRowid);

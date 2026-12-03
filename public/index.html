@@ -15,6 +15,7 @@
     <div class="side-top">
       <div class="brand"><img src="/icon.svg" alt=""> Aquino's Hub</div>
       <button id="new-chat" class="side-btn primary" type="button"><span data-icon="plus"></span> Nova conversa</button>
+      <button id="open-search" class="side-btn" type="button"><span data-icon="search"></span> Buscar <kbd>Ctrl K</kbd></button>
     </div>
     <nav class="side-scroll">
       <div class="side-section">
@@ -141,6 +142,10 @@
       <input type="text" autocomplete="off">
       <div class="buttons"><button value="ok" class="btn allow ok">Confirmar</button><button value="" class="btn" formnovalidate>Cancelar</button></div>
     </form>
+  </dialog>
+  <dialog id="search" aria-label="Buscar conversas">
+    <input id="search-input" type="search" placeholder="Buscar nas conversas…" autocomplete="off" aria-controls="search-results">
+    <ul id="search-results" role="listbox"></ul>
   </dialog>
   <dialog id="usage">
     <form method="dialog">

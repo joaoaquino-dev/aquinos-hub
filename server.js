@@ -415,7 +415,8 @@ export function createServer() {
       if (method === 'GET' && pathname === '/api/projects') return json(res, 200, db.listProjects());
       if (method === 'POST' && pathname === '/api/projects') return await addProject(req, res);
       if (proj && method === 'DELETE') return db.removeProject(Number(proj[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'projeto não encontrado' });
-      if (method === 'GET' && pathname === '/api/conversations') return json(res, 200, db.listConversations());
+      if (method === 'GET' && pathname === '/api/search') return json(res, 200, db.searchConversations(searchParams.get('q')));
+    if (method === 'GET' && pathname === '/api/conversations') return json(res, 200, db.listConversations());
       if (conv && method === 'GET') {
         const c = db.getConversation(Number(conv[1]));
         if (!c) return json(res, 404, { error: 'conversa não encontrada' });
