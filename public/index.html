@@ -33,6 +33,13 @@
         <div class="side-label">Conversas</div>
         <ul id="chats"></ul>
       </div>
+      <div id="archived-section" class="side-section archived-section" hidden>
+        <button id="archived-toggle" class="side-label archived-toggle" type="button" aria-expanded="false" aria-controls="archived-chats">
+          <span class="archived-title"><span data-icon="archive"></span> Arquivadas <span id="archived-count" class="archived-count">0</span></span>
+          <span class="archived-chev" data-icon="chevron"></span>
+        </button>
+        <ul id="archived-chats" hidden></ul>
+      </div>
     </nav>
     <div class="side-bottom">
       <button id="limits" class="limits" type="button" title="Ver uso dos planos">Uso dos planos</button>
@@ -49,6 +56,10 @@
       <span id="totals" class="chip"></span>
       <span id="allow" class="allow-bar"></span>
       <span class="grow"></span>
+      <button id="export-md" class="chip toggle" type="button" title="Exportar conversa em Markdown" hidden>
+        <span data-icon="download"></span>
+        <span>Exportar .md</span>
+      </button>
       <button id="browser-toggle" class="chip toggle" type="button" title="Visualizar navegador da IA ao vivo" aria-pressed="false">
         <span data-icon="globe"></span>
         <span>Navegador</span>
@@ -92,6 +103,7 @@
       <textarea id="input" rows="1" placeholder="Pergunte qualquer coisa..." autocomplete="off"></textarea>
       <div class="composer-bar">
         <label class="icon-btn" title="Anexar arquivos" aria-label="Anexar arquivos"><span data-icon="clip"></span><input id="file" type="file" multiple hidden></label>
+        <button id="mic" class="icon-btn" type="button" title="Ditar por voz" aria-label="Ditar por voz" aria-pressed="false"><span data-icon="mic"></span></button>
         <select id="project-pick" title="Pasta de trabalho"></select>
         <span class="grow"></span>
         <select id="mode" title="Aprovação de ações"></select>
@@ -148,8 +160,27 @@
       <h2></h2>
       <p></p>
       <input type="text" autocomplete="off">
+      <textarea rows="6" hidden></textarea>
       <div class="buttons"><button value="ok" class="btn allow ok">Confirmar</button><button value="" class="btn" formnovalidate>Cancelar</button></div>
     </form>
+  </dialog>
+  <dialog id="shortcuts" aria-labelledby="shortcuts-title">
+    <div class="shortcuts-shell">
+      <header class="usage-head">
+        <h2 id="shortcuts-title">Atalhos de teclado</h2>
+        <button id="shortcuts-close" class="icon-btn" type="button" aria-label="Fechar"><span data-icon="x"></span></button>
+      </header>
+      <ul class="shortcuts-list">
+        <li><span>Nova conversa</span><kbd>Ctrl + Shift + O</kbd></li>
+        <li><span>Buscar nas conversas</span><kbd>Ctrl + K</kbd></li>
+        <li><span>Parar resposta da IA</span><kbd>Esc</kbd></li>
+        <li><span>Enviar mensagem</span><kbd>Enter</kbd></li>
+        <li><span>Quebrar linha no texto</span><kbd>Shift + Enter</kbd></li>
+        <li><span>Enviar agora durante execução</span><kbd>Ctrl + Enter</kbd></li>
+        <li><span>Renomear conversa selecionada</span><kbd>F2</kbd></li>
+        <li><span>Mostrar esta lista de atalhos</span><kbd>?</kbd></li>
+      </ul>
+    </div>
   </dialog>
   <dialog id="search" aria-label="Buscar conversas">
     <input id="search-input" type="search" placeholder="Buscar nas conversas…" autocomplete="off" aria-controls="search-results">

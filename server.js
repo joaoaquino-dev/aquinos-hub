@@ -61,7 +61,7 @@ function validateRunParams({ model, variant, effort, mode = 'default' }) {
 }
 
 async function streamTurn({
-  res, boundPort, id, projectId, initialTitle, isNew,
+  res, boundPort, id, projectId, projectInstructions = '', initialTitle, isNew,
   model, variant, effort, mode, cwd, history, text, rawMessage, userMessageId, session, hasUploadFiles,
 }) {
   // Janela fechada / fetch abortado → mata o CLI e nega o que estiver esperando aprovação.
@@ -92,7 +92,11 @@ async function streamTurn({
     }] : [];
     const mcp = getMcpForModel(model, { extraServers, message: rawMessage, history });
     const sysPrompt = cfg.agent.systemPrompt?.trim();
-    const finalMessage = !session && sysPrompt ? `[Instruções do usuário]\n${sysPrompt}\n\n${text}` : text;
+    const projPrompt = projectInstructions?.trim();
+    const prefixParts = [];
+    if (!session && sysPrompt) prefixParts.push(`[Instruções do usuário]\n${sysPrompt}`);
+    if (!session && projPrompt) prefixParts.push(`[Instruções do projeto]\n${projPrompt}`);
+    const finalMessage = prefixParts.length ? `${prefixParts.join('\n\n')}\n\n${text}` : text;
     const result = await run({
       model, variant, effort, mode, history, message: finalMessage, cwd,
       session,
@@ -163,7 +167,7 @@ async function chat(req, res, boundPort = PORT) {
   db.touchConversation(id, model);
 
   return streamTurn({
-    res, boundPort, id, projectId, initialTitle, isNew,
+    res, boundPort, id, projectId, projectInstructions: project?.instructions || '', initialTitle, isNew,
     model, variant, effort, mode, cwd, history, text, rawMessage: message,
     userMessageId, session: conv?.[`${model}_session`], hasUploadFiles: files.length > 0,
   });
@@ -197,7 +201,7 @@ async function editChat(req, res, boundPort = PORT) {
   db.touchConversation(id, model);
 
   return streamTurn({
-    res, boundPort, id, projectId: conv.project_id, initialTitle: conv.title, isNew: false,
+    res, boundPort, id, projectId: conv.project_id, projectInstructions: project?.instructions || '', initialTitle: conv.title, isNew: false,
     model, variant, effort, mode, cwd, history: rewound.history, text, rawMessage: cleanNew,
     userMessageId: msgId, session: null, hasUploadFiles: text.includes(UPLOADS),
   });
@@ -224,7 +228,7 @@ async function regenerateChat(req, res, boundPort = PORT) {
   db.touchConversation(id, model);
 
   return streamTurn({
-    res, boundPort, id, projectId: conv.project_id, initialTitle: conv.title, isNew: false,
+    res, boundPort, id, projectId: conv.project_id, projectInstructions: project?.instructions || '', initialTitle: conv.title, isNew: false,
     model, variant, effort, mode, cwd, history: rewound.history, text: rewound.message.content,
     rawMessage: rewound.message.content, userMessageId: rewound.message.id,
     session: null, hasUploadFiles: rewound.message.content.includes(UPLOADS),
@@ -409,6 +413,7 @@ export function createServer() {
       return json(res, 415, { error: 'use application/json' });
     }
     const conv = pathname.match(/^\/api\/conversations\/(\d+)$/);
+    const convFork = pathname.match(/^\/api\/conversations\/(\d+)\/fork$/);
     const proj = pathname.match(/^\/api\/projects\/(\d+)$/);
     const connMatch = pathname.match(/^\/api\/extensions\/connectors\/([^/]+)$/);
     const skillMatch = pathname.match(/^\/api\/extensions\/skills\/([^/]+)$/);
@@ -499,9 +504,20 @@ export function createServer() {
       if (method === 'GET' && pathname === '/api/projects') return json(res, 200, db.listProjects());
       if (method === 'POST' && pathname === '/api/projects') return await addProject(req, res);
       if (proj && method === 'PATCH') {
-        const { name } = await readJson(req);
-        if (typeof name !== 'string' || !name.trim()) return json(res, 400, { error: 'nome vazio' });
-        return db.renameProject(Number(proj[1]), name.trim().slice(0, 80)) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'projeto não encontrado' });
+        const body = await readJson(req);
+        const projId = Number(proj[1]);
+        const hasName = Object.hasOwn(body, 'name');
+        const hasInst = Object.hasOwn(body, 'instructions');
+        if (!hasName && !hasInst) return json(res, 400, { error: 'nada para atualizar' });
+        if (hasName) {
+          if (typeof body.name !== 'string' || !body.name.trim()) return json(res, 400, { error: 'nome vazio' });
+          if (!db.renameProject(projId, body.name.trim().slice(0, 80))) return json(res, 404, { error: 'projeto não encontrado' });
+        }
+        if (hasInst) {
+          if (typeof body.instructions !== 'string') return json(res, 400, { error: 'instruções inválidas' });
+          if (!db.updateProjectInstructions(projId, body.instructions.trim().slice(0, 20_000))) return json(res, 404, { error: 'projeto não encontrado' });
+        }
+        return json(res, 200, db.getProject(projId));
       }
       if (proj && method === 'DELETE') return db.removeProject(Number(proj[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'projeto não encontrado' });
       if (method === 'GET' && pathname === '/api/search') return json(res, 200, db.searchConversations(searchParams.get('q')));
@@ -512,18 +528,28 @@ export function createServer() {
         const { claude_session, gemini_session, ...pub } = c;
         return json(res, 200, { ...pub, messages: db.getMessages(c.id) });
       }
+      if (convFork && method === 'POST') {
+        const body = await readJson(req);
+        const convId = Number(convFork[1]);
+        const msgId = Number(body.messageId);
+        if (!Number.isInteger(msgId) || msgId <= 0) return json(res, 400, { error: 'mensagem inválida' });
+        const forked = db.forkConversation(convId, msgId);
+        return forked ? json(res, 200, forked) : json(res, 404, { error: 'conversa ou mensagem não encontrada' });
+      }
       if (conv && method === 'PATCH') {
         const body = await readJson(req);
         const convId = Number(conv[1]);
         const hasTitle = Object.hasOwn(body, 'title');
         const hasProject = Object.hasOwn(body, 'projectId');
         const hasPinned = typeof body.pinned === 'boolean';
-        if (!hasTitle && !hasProject && !hasPinned) return json(res, 400, { error: 'nada para atualizar' });
+        const hasArchived = typeof body.archived === 'boolean';
+        if (!hasTitle && !hasProject && !hasPinned && !hasArchived) return json(res, 400, { error: 'nada para atualizar' });
         if (hasTitle) {
           if (typeof body.title !== 'string' || !body.title.trim()) return json(res, 400, { error: 'título vazio' });
           if (!db.renameConversation(convId, body.title.trim().slice(0, 120))) return json(res, 404, { error: 'conversa não encontrada' });
         }
         if (hasPinned && !db.pinConversation(convId, body.pinned)) return json(res, 404, { error: 'conversa não encontrada' });
+        if (hasArchived && !db.archiveConversation(convId, body.archived)) return json(res, 404, { error: 'conversa não encontrada' });
         if (hasProject) {
           const targetProjectId = body.projectId === null ? null : Number(body.projectId);
           if (targetProjectId !== null && (!Number.isInteger(targetProjectId) || targetProjectId <= 0 || !db.getProject(targetProjectId))) {

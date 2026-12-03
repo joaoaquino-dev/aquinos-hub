@@ -9,6 +9,7 @@ process.env.HUB_DATA = dataDir;
 
 const db = await import('../src/db.js');
 const { createServer } = await import('../server.js');
+const { exportFilename, formatConversationMarkdown } = await import('../public/export.js');
 
 const server = createServer();
 await new Promise(ok => server.listen(0, '127.0.0.1', ok));
@@ -173,4 +174,108 @@ test('POST /api/chat/edit e /api/chat/regenerate validam entrada e GET expõe id
   assert.equal((await post('/api/chat/regenerate', { conversationId: emptyId, model: 'claude' })).status, 400);
   assert.equal((await post('/api/chat/regenerate', { conversationId: 999999, model: 'claude' })).status, 404);
   assert.equal((await post('/api/chat/regenerate', { conversationId: convId, model: 'invalido' })).status, 400);
+});
+
+test('PATCH /api/projects/:id salva e limpa instruções por projeto', async () => {
+  const p = db.addProject('proj-inst', join(dataDir, 'inst'));
+  assert.equal(db.getProject(p.id).instructions, '');
+
+  let r = await patch(`/api/projects/${p.id}`, { instructions: '  Sempre responda em PT-BR.  ' });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.instructions, 'Sempre responda em PT-BR.');
+  assert.equal(db.getProject(p.id).instructions, 'Sempre responda em PT-BR.');
+
+  // Limpar instruções com string vazia funciona
+  r = await patch(`/api/projects/${p.id}`, { instructions: '   ' });
+  assert.equal(r.status, 200);
+  assert.equal(db.getProject(p.id).instructions, '');
+
+  // Validações
+  assert.equal((await patch(`/api/projects/${p.id}`, {})).status, 400);
+  assert.equal((await patch(`/api/projects/${p.id}`, { instructions: 123 })).status, 400);
+  assert.equal((await patch('/api/projects/999999', { instructions: 'oi' })).status, 404);
+});
+
+test('PATCH /api/conversations/:id arquiva e desarquiva conversa', async () => {
+  const convId = db.createConversation('Para arquivar', 'claude', null);
+  assert.equal(db.getConversation(convId).archived, 0);
+
+  let r = await patch(`/api/conversations/${convId}`, { archived: true });
+  assert.equal(r.status, 200);
+  assert.equal(db.getConversation(convId).archived, 1);
+
+  const list = await (await fetch(`${base}/api/conversations`)).json();
+  const item = list.find(c => c.id === convId);
+  assert.equal(item.archived, 1);
+
+  r = await patch(`/api/conversations/${convId}`, { archived: false });
+  assert.equal(r.status, 200);
+  assert.equal(db.getConversation(convId).archived, 0);
+});
+
+test('POST /api/conversations/:id/fork copia histórico até a mensagem escolhida e zera sessões', async () => {
+  const proj = db.addProject('proj-fork', join(dataDir, 'fork'));
+  const convId = db.createConversation('Debate arquitetura', 'claude', proj.id);
+  const m1 = db.addMessage(convId, 'user', 'Pergunta 1');
+  const m2 = db.addMessage(convId, 'assistant', 'Resposta 1', 'claude', [{ name: 'Read', title: 'server.js', status: 'done' }], { modelId: 'claude-sonnet' });
+  db.addMessage(convId, 'user', 'Pergunta 2');
+  db.addMessage(convId, 'assistant', 'Resposta 2', 'claude');
+  db.setSession(convId, 'claude', '55555555-5555-5555-5555-555555555555');
+
+  const post = async (path, body) => {
+    const res = await fetch(`${base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: res.status, data: await res.json() };
+  };
+
+  assert.equal((await post(`/api/conversations/${convId}/fork`, { messageId: 0 })).status, 400);
+  assert.equal((await post(`/api/conversations/${convId}/fork`, { messageId: 999999 })).status, 404);
+  assert.equal((await post('/api/conversations/999999/fork', { messageId: m1 })).status, 404);
+
+  const res = await post(`/api/conversations/${convId}/fork`, { messageId: m2 });
+  assert.equal(res.status, 200);
+  assert.notEqual(res.data.id, convId);
+  assert.equal(res.data.title, 'Debate arquitetura (ramificação)');
+  assert.equal(res.data.project_id, proj.id);
+
+  const forkedConv = db.getConversation(res.data.id);
+  assert.equal(forkedConv.claude_session, null);
+  assert.equal(forkedConv.gemini_session, null);
+
+  const forkedMsgs = db.getMessages(res.data.id);
+  assert.equal(forkedMsgs.length, 2);
+  assert.equal(forkedMsgs[0].content, 'Pergunta 1');
+  assert.equal(forkedMsgs[1].content, 'Resposta 1');
+  assert.deepEqual(forkedMsgs[1].tools, [{ name: 'Read', title: 'server.js', status: 'done' }]);
+  assert.deepEqual(forkedMsgs[1].meta, { modelId: 'claude-sonnet' });
+
+  // Original continua intacta
+  assert.equal(db.getMessages(convId).length, 4);
+});
+
+test('exportação Markdown gera nome seguro e formata mensagens e ferramentas', () => {
+  assert.equal(exportFilename('Revisão: API & Auth (v2)!'), 'revisao-api-auth-v2.md');
+  assert.equal(exportFilename('   '), 'conversa.md');
+
+  const md = formatConversationMarkdown({
+    title: 'Teste Export',
+    updated_at: '2026-12-03 10:00:00',
+    messages: [
+      { role: 'user', content: 'Oi Claude' },
+      {
+        role: 'assistant',
+        model: 'claude',
+        content: 'Olá! Tudo certo.',
+        meta: { modelId: 'claude-sonnet-4' },
+        tools: [{ name: 'Read', title: 'package.json', status: 'done' }],
+      },
+    ],
+  }, { project: { name: 'aquinos-hub', path: 'C:\\dev\\aquinos-hub' } });
+
+  assert.match(md, /^# Teste Export/);
+  assert.match(md, /\*\*Projeto:\*\* aquinos-hub/);
+  assert.match(md, /## Você\n\nOi Claude/);
+  assert.match(md, /## Claude \(claude-sonnet-4\)/);
+  assert.match(md, /<summary>Ações executadas \(1\)<\/summary>/);
+  assert.match(md, /- \*\*Read\*\* — `package\.json` \(done\)/);
+  assert.match(md, /Olá! Tudo certo\./);
 });
