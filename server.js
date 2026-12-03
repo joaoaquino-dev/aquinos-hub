@@ -122,7 +122,9 @@ function pickFolder() {
 $d = New-Object System.Windows.Forms.FolderBrowserDialog
 $d.Description = 'Escolha a pasta do projeto'
 $d.ShowNewFolderButton = $true
-$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }
+# Dono visível e ativado: sem isso o Windows abre o diálogo atrás do app (servidor roda oculto).
+$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; FormBorderStyle = 'None'; Opacity = 0; StartPosition = 'CenterScreen'; Size = '1,1' }
+$owner.Show(); $owner.Activate()
 if ($d.ShowDialog($owner) -eq 'OK') { $d.SelectedPath }`;
   return new Promise(ok => execFile('powershell.exe', ['-NoProfile', '-STA', '-Command', script], { encoding: 'utf8', windowsHide: false },
     (err, out) => ok(err ? null : out.trim() || null)));
