@@ -240,7 +240,11 @@ export function deleteConnector(name, opts = {}) {
  * - Gemini (agy ACP): devolve { servers: [...] } no formato esperado por session/new
  */
 export function getMcpForModel(model, opts = {}) {
-  const active = loadHubConnectors(opts).filter(c => c.enabled !== false && (c.targets || ['claude', 'gemini']).includes(model));
+  const extra = Array.isArray(opts.extraServers) ? opts.extraServers : [];
+  const active = [
+    ...loadHubConnectors(opts).filter(c => c.enabled !== false && (c.targets || ['claude', 'gemini']).includes(model)),
+    ...extra,
+  ];
   if (!active.length) return { configPath: null, servers: [], count: 0 };
 
   if (model === 'claude') {

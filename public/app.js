@@ -28,6 +28,10 @@ const ICONS = {
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+  arrowLeft: '<path d="M19 12H5M12 19l-7-7 7-7"/>',
+  arrowRight: '<path d="M5 12h14M12 5l7 7-7 7"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/>',
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
 const paintIcons = (root = document) => root.querySelectorAll('[data-icon]:empty').forEach(e => { e.innerHTML = icon(e.dataset.icon); });
@@ -40,8 +44,11 @@ const TOOL_NAMES = {
   Glob: 'Buscar arquivos', Grep: 'Buscar no código', list_dir: 'Listar pasta', find_by_name: 'Buscar arquivos', grep_search: 'Buscar no código',
   WebFetch: 'Abrir página', read_url_content: 'Abrir página', WebSearch: 'Pesquisar na web', search_web: 'Pesquisar na web',
   TodoWrite: 'Atualizar tarefas', Task: 'Subagente',
+  browser_navigate: 'Navegar', browser_snapshot: 'Ler página', browser_click: 'Clicar na página',
+  browser_type: 'Digitar na página', browser_press_key: 'Pressionar tecla', browser_scroll: 'Rolar página',
+  browser_back: 'Voltar página', browser_wait: 'Aguardar página', browser_screenshot: 'Capturar página', browser_eval: 'Executar JS na página',
 };
-const toolName = n => TOOL_NAMES[n] || n;
+const toolName = n => TOOL_NAMES[n] || TOOL_NAMES[String(n || '').replace(/^mcp__[^_]+__/, '')] || n;
 const STATUS = { running: 'executando', done: 'feito', error: 'falhou', denied: 'negado', stopped: 'interrompido' };
 
 const store = {
@@ -63,6 +70,8 @@ const state = {
   activityOpen: false,     // painel expansível de execução aberto/fechado
   activityItems: [],       // ferramentas da execução atual ou última execução na conversa aberta
   activityDismissed: false,
+  settings: null,
+  browser: { running: false, aiActive: false, url: 'about:blank', title: '', viewport: { width: 1280, height: 800 }, history: [] },
 };
 let pendingSeq = 0;
 const currentRun = () => (state.current ? state.runs.get(state.current.id) : state.viewKey ? state.runs.get(state.viewKey) : null) || null;
@@ -845,7 +854,232 @@ function setSettingsTab(tab) {
   if (tab === 'import') scanImports();
   if (tab === 'notifications') renderNotifySettings();
   if (tab === 'extensions') loadExtensions(activeExtTab);
+  if (tab === 'general' || tab === 'browser') loadSettingsUi();
 }
+
+// ---------- configurações gerais, navegador e sistema ----------
+const fmtBytes = b => b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : b >= 1024 ? `${Math.round(b / 1024)} KB` : `${b || 0} B`;
+
+function applySettings(s) {
+  if (!s) return;
+  state.settings = s;
+  const g = s.general || {};
+  document.documentElement.dataset.density = g.density || 'normal';
+  document.documentElement.dataset.fontSize = g.fontSize || 'medium';
+  document.body.classList.toggle('hide-tokens', s.agent?.showTokens === false);
+  if (g.theme === 'dark' || g.theme === 'light') setTheme(g.theme);
+  else if (g.theme === 'system') setTheme(matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  greet();
+}
+
+async function loadSettingsUi() {
+  try {
+    const [{ settings }, info] = await Promise.all([api('/api/settings'), api('/api/system/info')]);
+    applySettings(settings);
+    const g = settings.general, b = settings.browser, a = settings.agent;
+    $('#cfg-userName').value = g.userName;
+    $('#cfg-theme').value = g.theme;
+    $('#cfg-density').value = g.density;
+    $('#cfg-fontSize').value = g.fontSize;
+    $('#cfg-sendKey').value = g.sendKey;
+    $('#cfg-defaultAi').value = g.defaultAi;
+    $('#cfg-defaultMode').value = g.defaultMode;
+    $('#cfg-defaultEffort').value = g.defaultEffort;
+    $('#cfg-systemPrompt').value = a.systemPrompt || '';
+    $('#cfg-showTokens').checked = a.showTokens !== false;
+
+    $('#cfg-b-enabled').checked = b.enabled !== false;
+    $('#cfg-b-autoOpenPanel').checked = b.autoOpenPanel !== false;
+    $('#cfg-b-persistProfile').checked = b.persistProfile !== false;
+    $('#cfg-b-mode').value = b.mode;
+    $('#cfg-b-executable').value = b.executable;
+    $('#cfg-b-viewport').value = b.viewport;
+    $('#cfg-b-quality').value = b.quality;
+
+    const sys = $('#cfg-sys-info');
+    if (sys && info) {
+      const browsers = info.browsers?.length ? info.browsers.map(x => x.name).join(', ') : 'Nenhum Chromium detectado';
+      sys.replaceChildren(
+        el('div', 'cfg-sys-title', 'Sistema local'),
+        el('div', 'cfg-sys-row', `Node ${info.node} · Claude CLI: ${info.clis?.claude?.found ? 'OK' : 'ausente'} · Antigravity CLI: ${info.clis?.gemini?.found ? 'OK' : 'ausente'}`),
+        el('div', 'cfg-sys-row', `Navegadores: ${browsers}`),
+        el('div', 'cfg-sys-row', `Armazenamento: banco ${fmtBytes(info.storage?.dbBytes)} · anexos ${fmtBytes(info.storage?.uploadsBytes)} · perfil ${fmtBytes(info.storage?.profileBytes)}`),
+      );
+    }
+  } catch (err) {
+    toast(`Configurações: ${err.message}`, 'error');
+  }
+}
+
+$('#cfg-save-general').onclick = async () => {
+  try {
+    const saved = await postJson('/api/settings', {
+      general: {
+        userName: $('#cfg-userName').value.trim(),
+        theme: $('#cfg-theme').value,
+        density: $('#cfg-density').value,
+        fontSize: $('#cfg-fontSize').value,
+        sendKey: $('#cfg-sendKey').value,
+        defaultAi: $('#cfg-defaultAi').value,
+        defaultMode: $('#cfg-defaultMode').value,
+        defaultEffort: $('#cfg-defaultEffort').value,
+      },
+      agent: {
+        systemPrompt: $('#cfg-systemPrompt').value,
+        showTokens: $('#cfg-showTokens').checked,
+      },
+    }, 'PATCH');
+    applySettings(saved);
+    toast('Configurações salvas!');
+  } catch (err) { toast(err.message, 'error'); }
+};
+
+$('#cfg-save-browser').onclick = async () => {
+  try {
+    const saved = await postJson('/api/settings', {
+      browser: {
+        enabled: $('#cfg-b-enabled').checked,
+        autoOpenPanel: $('#cfg-b-autoOpenPanel').checked,
+        persistProfile: $('#cfg-b-persistProfile').checked,
+        mode: $('#cfg-b-mode').value,
+        executable: $('#cfg-b-executable').value,
+        viewport: $('#cfg-b-viewport').value,
+        quality: $('#cfg-b-quality').value,
+      },
+    }, 'PATCH');
+    applySettings(saved);
+    toast('Configurações do navegador salvas!');
+  } catch (err) { toast(err.message, 'error'); }
+};
+
+$('#cfg-clear-uploads').onclick = async () => {
+  const r = await postJson('/api/system/clear-uploads', {});
+  toast(`${r.removed} anexo(s) temporário(s) removidos`);
+  loadSettingsUi();
+};
+
+$('#cfg-b-clear-profile').onclick = async () => {
+  if (!await ask({ title: 'Limpar perfil do navegador?', text: 'Cookies e logins salvos no navegador da IA serão apagados.', ok: 'Limpar', danger: true })) return;
+  await postJson('/api/browser/clear-profile', {});
+  toast('Perfil do navegador limpo');
+  loadSettingsUi();
+};
+
+// ---------- visualizador ao vivo do navegador da IA ----------
+let browserStreamStarted = false;
+
+function setBrowserPanelOpen(open) {
+  const panel = $('#browser-panel');
+  if (!panel) return;
+  panel.hidden = !open;
+  $('#browser-toggle').classList.toggle('on', open);
+  $('#browser-toggle').setAttribute('aria-pressed', String(open));
+  if (open) { paintIcons(panel); ensureBrowserStream(); }
+}
+
+function renderBrowserState(st) {
+  state.browser = st;
+  const dot = $('#browser-dot'), liveDot = $('#bp-live-dot'), txt = $('#bp-status-text');
+  const power = $('#bp-power'), empty = $('#bp-empty'), frame = $('#bp-frame'), urlIn = $('#bp-url');
+  if (dot) { dot.hidden = !st.running; dot.classList.toggle('ai', !!st.aiActive); }
+  if (liveDot) { liveDot.classList.toggle('on', !!st.running); liveDot.classList.toggle('ai', !!st.aiActive); }
+  if (txt) txt.textContent = st.aiActive ? 'IA controlando…' : st.running ? (st.title || st.browserName || 'Conectado') : 'Navegador parado';
+  if (power) power.textContent = st.running ? 'Parar' : 'Iniciar';
+  if (empty) empty.hidden = !!st.running;
+  if (frame && !st.running) frame.hidden = true;
+  if (urlIn && document.activeElement !== urlIn) urlIn.value = st.url && st.url !== 'about:blank' ? st.url : '';
+  if (st.currentAction) $('#bp-action').textContent = `${st.currentAction.label}${st.currentAction.detail ? `: ${st.currentAction.detail}` : ''}`;
+  else if (!st.running) $('#bp-action').textContent = 'Aguardando atividade…';
+  const log = $('#bp-log');
+  if (log && Array.isArray(st.history)) {
+    log.replaceChildren(...st.history.slice(0, 15).map(h => {
+      const li = el('li');
+      li.textContent = `${h.byAi ? 'IA' : 'Você'} · ${h.label}${h.detail ? ` — ${h.detail}` : ''}`;
+      return li;
+    }));
+  }
+  if (st.aiActive && state.settings?.browser?.autoOpenPanel !== false && $('#browser-panel')?.hidden) {
+    setBrowserPanelOpen(true);
+  }
+}
+
+function showBrowserCursor(x, y) {
+  const cur = $('#bp-cursor'), frame = $('#bp-frame');
+  if (!cur || !frame || frame.hidden || x == null || y == null) return;
+  const vp = state.browser.viewport || { width: 1280, height: 800 };
+  cur.style.left = `${(x / vp.width) * 100}%`;
+  cur.style.top = `${(y / vp.height) * 100}%`;
+  cur.hidden = false;
+  cur.classList.remove('pop'); void cur.offsetWidth; cur.classList.add('pop');
+  setTimeout(() => { cur.hidden = true; }, 900);
+}
+
+function ensureBrowserStream() {
+  if (browserStreamStarted) return;
+  browserStreamStarted = true;
+  const es = new EventSource('/api/browser/stream');
+  es.addEventListener('state', e => { try { renderBrowserState(JSON.parse(e.data)); } catch {} });
+  es.addEventListener('frame', e => {
+    try {
+      const f = JSON.parse(e.data);
+      const img = $('#bp-frame');
+      if (img && f.data) { img.src = `data:image/jpeg;base64,${f.data}`; img.hidden = false; $('#bp-empty').hidden = true; }
+    } catch {}
+  });
+  es.addEventListener('action', e => {
+    try {
+      const a = JSON.parse(e.data);
+      if (a.x != null && a.y != null) showBrowserCursor(a.x, a.y);
+    } catch {}
+  });
+  es.onerror = () => { browserStreamStarted = false; es.close(); setTimeout(ensureBrowserStream, 4000); };
+}
+
+$('#browser-toggle').onclick = () => setBrowserPanelOpen($('#browser-panel').hidden);
+$('#bp-close').onclick = () => setBrowserPanelOpen(false);
+$('#bp-power').onclick = async () => {
+  const btn = $('#bp-power');
+  btn.disabled = true;
+  try {
+    if (state.browser.running) await postJson('/api/browser/stop', {});
+    else await postJson('/api/browser/start', {});
+  } catch (err) { toast(err.message, 'error'); }
+  btn.disabled = false;
+};
+$('#bp-start-empty').onclick = () => $('#bp-power').click();
+$('#bp-back').onclick = () => postJson('/api/browser/action', { action: 'back' }).catch(e => toast(e.message, 'error'));
+$('#bp-fwd').onclick = () => postJson('/api/browser/action', { action: 'forward' }).catch(e => toast(e.message, 'error'));
+$('#bp-reload').onclick = () => postJson('/api/browser/action', { action: 'reload' }).catch(e => toast(e.message, 'error'));
+$('#bp-url-form').onsubmit = async e => {
+  e.preventDefault();
+  const url = $('#bp-url').value.trim();
+  if (!url) return;
+  try { await postJson('/api/browser/navigate', { url }); } catch (err) { toast(err.message, 'error'); }
+};
+$('#bp-frame').onclick = e => {
+  if (!state.browser.running) return;
+  const rect = e.currentTarget.getBoundingClientRect();
+  const vp = state.browser.viewport || { width: 1280, height: 800 };
+  const x = Math.round(((e.clientX - rect.left) / rect.width) * vp.width);
+  const y = Math.round(((e.clientY - rect.top) / rect.height) * vp.height);
+  postJson('/api/browser/action', { action: 'click', x, y }).catch(() => {});
+  $('#bp-stage').focus();
+};
+$('#bp-stage').addEventListener('wheel', e => {
+  if (!state.browser.running) return;
+  e.preventDefault();
+  postJson('/api/browser/action', { action: 'scroll', direction: e.deltaY >= 0 ? 'down' : 'up', amount: Math.min(800, Math.abs(Math.round(e.deltaY)) || 240) }).catch(() => {});
+}, { passive: false });
+$('#bp-stage').addEventListener('keydown', e => {
+  if (!state.browser.running || document.activeElement !== $('#bp-stage')) return;
+  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    postJson('/api/browser/action', { action: 'type', text: e.key }).catch(() => {});
+  } else if (['Enter', 'Backspace', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+    e.preventDefault();
+    postJson('/api/browser/action', { action: 'key', key: e.key }).catch(() => {});
+  }
+});
 
 // ---------- extensões (conectores MCP, skills, plugins) ----------
 let activeExtTab = 'connectors';
@@ -1164,7 +1398,7 @@ $('#notify-test').onclick = async () => {
 
 $('#open-settings').onclick = () => {
   paintIcons($('#settings'));
-  setSettingsTab('notifications');
+  setSettingsTab('general');
   $('#settings').showModal();
 };
 $('#settings-close').onclick = () => $('#settings').close();
@@ -1909,7 +2143,9 @@ function autosize() {
 }
 $('#input').addEventListener('input', () => { autosize(); updateComposerActions(); });
 $('#input').addEventListener('keydown', e => {
+  const ctrlOnly = state.settings?.general?.sendKey === 'ctrl-enter';
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    if (ctrlOnly && !(e.ctrlKey || e.metaKey)) return;
     e.preventDefault();
     if (currentRun() && $('#input').value.trim() && (e.ctrlKey || e.metaKey)) {
       const p = takeDraftPayload();
@@ -1970,7 +2206,8 @@ $('#messages').addEventListener('click', async e => {
 // ---------- início ----------
 function greet() {
   const h = new Date().getHours();
-  $('#greeting').textContent = `${h < 5 || h >= 18 ? 'Boa noite' : h < 12 ? 'Bom dia' : 'Boa tarde'}, João`;
+  const who = state.settings?.general?.userName || 'João';
+  $('#greeting').textContent = `${h < 5 || h >= 18 ? 'Boa noite' : h < 12 ? 'Bom dia' : 'Boa tarde'}, ${who}`;
 }
 
 const emptyEl = $('#empty');
@@ -1982,6 +2219,8 @@ try {
   const { models, modes, efforts } = await api('/api/models');
   Object.assign(state, { models, modes, efforts });
   renderModelPick();
+  api('/api/settings').then(({ settings }) => applySettings(settings)).catch(() => {});
+  ensureBrowserStream();
   await loadSidebar();
   renderHeader();
 } catch (err) {
