@@ -1,8 +1,9 @@
 {
   "name": "aquinos-hub",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "App desktop local de IA: Claude Code e Antigravity com projetos, aprovação de ações e anexos, usando as assinaturas pelos CLIs oficiais",
+  "license": "MIT",
+  "description": "Aquino Code — App desktop local de IA que reúne Claude Code e Antigravity (Gemini) com projetos, aprovação com diff visual, artefatos, navegador controlado pela IA e zero dependências npm",
   "type": "module",
   "engines": { "node": ">=22.13" },
   "scripts": {
