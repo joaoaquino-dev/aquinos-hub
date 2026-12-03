@@ -195,11 +195,72 @@ function setTheme(theme) {
 $('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
 
 // ---------- sidebar ----------
+const CONV_DRAG_TYPE = 'application/x-hub-conversation';
+let draggingConvId = null;
+
+function isConvDrag(e) {
+  return draggingConvId != null || Boolean(e.dataTransfer?.types?.includes(CONV_DRAG_TYPE));
+}
+
+async function moveConversation(convId, targetProjectId) {
+  const conv = state.conversations.find(c => c.id === convId);
+  if (!conv || (conv.project_id ?? null) === (targetProjectId ?? null)) return;
+  try {
+    await postJson(`/api/conversations/${convId}`, { projectId: targetProjectId }, 'PATCH');
+    if (state.current?.id === convId) {
+      state.current.project_id = targetProjectId;
+      renderHeader();
+    }
+    if (targetProjectId != null) {
+      state.closed.delete(targetProjectId);
+      store.set('closedProjects', [...state.closed]);
+    }
+    await loadSidebar();
+    const targetName = targetProjectId != null ? (projectOf(targetProjectId)?.name || 'Projeto') : 'Conversas';
+    toast(`Conversa movida para "${targetName}"`);
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+function bindConvDropZone(zone, targetProjectId) {
+  zone.ondragover = e => {
+    if (!isConvDrag(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    zone.classList.add('drop-target');
+  };
+  zone.ondragleave = e => {
+    if (!zone.contains(e.relatedTarget)) zone.classList.remove('drop-target');
+  };
+  zone.ondrop = e => {
+    if (!isConvDrag(e)) return;
+    e.preventDefault();
+    zone.classList.remove('drop-target');
+    const id = Number(e.dataTransfer.getData(CONV_DRAG_TYPE) || draggingConvId);
+    draggingConvId = null;
+    if (id) moveConversation(id, targetProjectId);
+  };
+}
+
 function convItem(c) {
   const run = state.runs.get(c.id);
   const unread = !run && state.unread.has(c.id);
   const li = el('li', `item${state.current?.id === c.id ? ' active' : ''}${run ? ' running' : ''}${run?.pendingPerms ? ' needs-perm' : ''}`);
   li.tabIndex = 0;
+  li.draggable = true;
+  li.dataset.convId = String(c.id);
+  li.ondragstart = e => {
+    draggingConvId = c.id;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData(CONV_DRAG_TYPE, String(c.id));
+    li.classList.add('dragging');
+  };
+  li.ondragend = () => {
+    draggingConvId = null;
+    li.classList.remove('dragging');
+    document.querySelectorAll('#sidebar .drop-target').forEach(z => z.classList.remove('drop-target'));
+  };
   const dot = run
     ? `<span class="dot" title="${run.pendingPerms ? 'Aguardando aprovação' : 'Respondendo…'}"></span>`
     : unread ? '<span class="dot unread" title="Nova resposta"></span>' : '';
@@ -249,6 +310,7 @@ function renderSidebar() {
     convs.forEach(c => list.append(convItem(c)));
     if (!convs.length) list.append(el('li', 'empty-note', 'Nenhuma conversa ainda'));
     li.append(row, list);
+    bindConvDropZone(li, p.id);
     projects.append(li);
   }
   if (!state.projects.length) projects.append(el('li', 'empty-note', 'Adicione uma pasta para trabalhar nela'));
@@ -256,6 +318,7 @@ function renderSidebar() {
   const chats = $('#chats');
   chats.replaceChildren(...state.conversations.filter(c => !c.project_id).map(convItem));
   if (!chats.children.length) chats.append(el('li', 'empty-note', 'Sem conversas soltas'));
+  bindConvDropZone(chats.closest('.side-section'), null);
   paintIcons($('#sidebar'));
   renderProjectPick();
 }

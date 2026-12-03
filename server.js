@@ -229,9 +229,23 @@ export function createServer() {
         return json(res, 200, { ...pub, messages: db.getMessages(c.id) });
       }
       if (conv && method === 'PATCH') {
-        const { title } = await readJson(req);
-        if (typeof title !== 'string' || !title.trim()) return json(res, 400, { error: 'título vazio' });
-        return db.renameConversation(Number(conv[1]), title.trim().slice(0, 120)) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'conversa não encontrada' });
+        const body = await readJson(req);
+        const convId = Number(conv[1]);
+        const hasTitle = Object.hasOwn(body, 'title');
+        const hasProject = Object.hasOwn(body, 'projectId');
+        if (!hasTitle && !hasProject) return json(res, 400, { error: 'nada para atualizar' });
+        if (hasTitle) {
+          if (typeof body.title !== 'string' || !body.title.trim()) return json(res, 400, { error: 'título vazio' });
+          if (!db.renameConversation(convId, body.title.trim().slice(0, 120))) return json(res, 404, { error: 'conversa não encontrada' });
+        }
+        if (hasProject) {
+          const targetProjectId = body.projectId === null ? null : Number(body.projectId);
+          if (targetProjectId !== null && (!Number.isInteger(targetProjectId) || targetProjectId <= 0 || !db.getProject(targetProjectId))) {
+            return json(res, 404, { error: 'projeto não encontrado' });
+          }
+          if (!db.moveConversation(convId, targetProjectId)) return json(res, 404, { error: 'conversa não encontrada' });
+        }
+        return json(res, 200, { ok: true });
       }
       if (conv && method === 'DELETE') {
         return db.deleteConversation(Number(conv[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'conversa não encontrada' });
