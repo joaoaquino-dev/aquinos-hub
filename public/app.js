@@ -69,6 +69,7 @@ const state = {
   closed: new Set(store.get('closedProjects', [])),
   archivedOpen: store.get('archivedOpen', false),
   chatsOpen: store.get('chatsOpen', true),
+  projectsOpen: store.get('projectsOpen', true),
   attachments: [],         // [{name, path?, loading}]
   runs: new Map(),         // key (convId ou 'pending:N') → execução ativa em background
   queues: new Map(),       // key (convId ou 'pending:N') → createQueue()
@@ -453,9 +454,11 @@ function renderSidebar() {
   const chats = $('#chats');
   chats.replaceChildren(...activeConvs.filter(c => !c.project_id).map(convItem));
   if (!chats.children.length) chats.append(el('li', 'empty-note', 'Sem conversas soltas'));
-  chats.hidden = !state.chatsOpen;
-  $('#chats-section').classList.toggle('open', state.chatsOpen);
-  $('#chats-toggle').setAttribute('aria-expanded', String(state.chatsOpen));
+  for (const [k, list] of [['chats', chats], ['projects', projects]]) {
+    list.hidden = !state[k + 'Open'];
+    $(`#${k}-section`).classList.toggle('open', state[k + 'Open']);
+    $(`#${k}-toggle`).setAttribute('aria-expanded', String(state[k + 'Open']));
+  }
   bindConvDropZone(chats.closest('.side-section'), null);
 
   const archSec = $('#archived-section');
@@ -473,9 +476,9 @@ function renderSidebar() {
   renderProjectPick();
 }
 
-$('#chats-toggle').onclick = () => {
-  state.chatsOpen = !state.chatsOpen;
-  store.set('chatsOpen', state.chatsOpen);
+for (const k of ['chats', 'projects']) $(`#${k}-toggle`).onclick = () => {
+  state[k + 'Open'] = !state[k + 'Open'];
+  store.set(k + 'Open', state[k + 'Open']);
   renderSidebar();
 };
 

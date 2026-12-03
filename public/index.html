@@ -25,8 +25,8 @@
       <button id="open-search" class="side-btn" type="button"><span data-icon="search"></span> Buscar <kbd>Ctrl K</kbd></button>
     </div>
     <nav class="side-scroll">
-      <div class="side-section">
-        <div class="side-label">Projetos <button id="add-project" class="icon-btn" type="button" title="Adicionar pasta" aria-label="Adicionar pasta"><span data-icon="plus"></span></button></div>
+      <div id="projects-section" class="side-section archived-section">
+        <div class="side-label"><button id="projects-toggle" class="archived-toggle" type="button" aria-expanded="true" aria-controls="projects"><span class="archived-title">Projetos</span> <span class="archived-chev" data-icon="chevron"></span></button><button id="add-project" class="icon-btn" type="button" title="Adicionar pasta" aria-label="Adicionar pasta"><span data-icon="plus"></span></button></div>
         <ul id="projects"></ul>
       </div>
       <div id="chats-section" class="side-section archived-section">
