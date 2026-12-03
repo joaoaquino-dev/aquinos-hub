@@ -1,6 +1,7 @@
 import { render } from './md.js';
 import { DEFAULT_PREFS, normalizePrefs, previewText, formatTabTitle, projectAttention, createNotifier } from './notify.js';
 import { createQueue } from './queue.js';
+import { exportFilename, formatConversationMarkdown } from './export.js';
 
 const $ = s => document.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -34,6 +35,9 @@ const ICONS = {
   arrowLeft: '<path d="M19 12H5M12 19l-7-7 7-7"/>',
   arrowRight: '<path d="M5 12h14M12 5l7 7-7 7"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/>',
+  archive: '<rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9M10 13h4"/>',
+  fork: '<circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M6 9v6M18 9a9 9 0 0 1-9 9"/>',
+  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3M8 22h8"/>',
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
 const paintIcons = (root = document) => root.querySelectorAll('[data-icon]:empty').forEach(e => { e.innerHTML = icon(e.dataset.icon); });
@@ -63,6 +67,7 @@ const state = {
   current: null,           // conversa aberta {id, title, project_id, messages}
   newProjectId: store.get('newProjectId', null), // pasta escolhida para a próxima conversa nova
   closed: new Set(store.get('closedProjects', [])),
+  archivedOpen: store.get('archivedOpen', false),
   attachments: [],         // [{name, path?, loading}]
   runs: new Map(),         // key (convId ou 'pending:N') → execução ativa em background
   queues: new Map(),       // key (convId ou 'pending:N') → createQueue()
@@ -163,19 +168,30 @@ function toast(text, kind = '', opts = {}) {
   setTimeout(close, ms);
 }
 // Resolve com true (confirmação), o texto digitado (quando há value) ou null (cancelou).
-function ask({ title, text = '', value, ok = 'Confirmar', danger = false }) {
-  const d = $('#modal'), input = d.querySelector('input'), okBtn = d.querySelector('.ok');
+function ask({ title, text = '', value, ok = 'Confirmar', danger = false, multiline = false, placeholder = '', allowEmpty = false }) {
+  const d = $('#modal'), input = d.querySelector('input'), ta = d.querySelector('textarea'), okBtn = d.querySelector('.ok');
+  const field = multiline ? ta : input;
+  d.classList.toggle('wide', multiline);
   d.querySelector('h2').textContent = title;
   d.querySelector('p').textContent = text;
-  input.hidden = value === undefined;
-  input.value = value ?? '';
+  input.hidden = value === undefined || multiline;
+  ta.hidden = value === undefined || !multiline;
+  field.value = value ?? '';
+  field.placeholder = placeholder;
   okBtn.textContent = ok;
   okBtn.classList.toggle('danger', danger);
   d.returnValue = '';
   d.showModal();
-  if (value === undefined) okBtn.focus(); else input.select();
-  return new Promise(r => d.addEventListener('close', () =>
-    r(d.returnValue !== 'ok' ? null : value === undefined ? true : input.value.trim() || null), { once: true }));
+  if (value === undefined) okBtn.focus();
+  else if (multiline) { field.focus(); field.setSelectionRange(field.value.length, field.value.length); }
+  else field.select();
+  return new Promise(r => d.addEventListener('close', () => {
+    d.classList.remove('wide');
+    if (d.returnValue !== 'ok') return r(null);
+    if (value === undefined) return r(true);
+    const trimmed = field.value.trim();
+    r(allowEmpty ? trimmed : (trimmed || null));
+  }, { once: true }));
 }
 
 // ---------- aprovação automática, por conversa: "permitir tudo" ou "sempre permitir" uma ação ----------
@@ -294,9 +310,10 @@ function bindConvDropZone(zone, targetProjectId) {
 function convItem(c) {
   const run = state.runs.get(c.id);
   const unread = !run && state.unread.has(c.id);
-  const li = el('li', `item${state.current?.id === c.id ? ' active' : ''}${run ? ' running' : ''}${run?.pendingPerms ? ' needs-perm' : ''}`);
+  const archived = !!c.archived;
+  const li = el('li', `item${state.current?.id === c.id ? ' active' : ''}${run ? ' running' : ''}${run?.pendingPerms ? ' needs-perm' : ''}${archived ? ' archived' : ''}`);
   li.tabIndex = 0;
-  li.draggable = true;
+  li.draggable = !archived;
   li.dataset.convId = String(c.id);
   li.ondragstart = e => {
     draggingConvId = c.id;
@@ -312,14 +329,38 @@ function convItem(c) {
   const dot = run
     ? `<span class="dot" title="${run.pendingPerms ? 'Aguardando aprovação' : 'Respondendo…'}"></span>`
     : unread ? '<span class="dot unread" title="Nova resposta"></span>' : '';
-  li.innerHTML = `${dot}<span class="label"></span><span class="tag"></span><span class="actions"><button class="icon-btn pin${c.pinned ? ' on' : ''}" type="button" title="${c.pinned ? 'Desafixar' : 'Fixar no topo'}" aria-label="${c.pinned ? 'Desafixar' : 'Fixar no topo'}">${icon('pin')}</button><button class="icon-btn ren" type="button" title="Renomear conversa" aria-label="Renomear conversa">${icon('pencil')}</button><button class="icon-btn del" type="button" title="Apagar conversa" aria-label="Apagar conversa">${icon('x')}</button></span>`;
+  const pinBtn = archived ? '' : `<button class="icon-btn pin${c.pinned ? ' on' : ''}" type="button" title="${c.pinned ? 'Desafixar' : 'Fixar no topo'}" aria-label="${c.pinned ? 'Desafixar' : 'Fixar no topo'}">${icon('pin')}</button>`;
+  const archTitle = archived ? 'Desarquivar conversa' : 'Arquivar conversa';
+  li.innerHTML = `${dot}<span class="label"></span><span class="tag"></span><span class="actions">${pinBtn}<button class="icon-btn arch" type="button" title="${archTitle}" aria-label="${archTitle}">${icon('archive')}</button><button class="icon-btn ren" type="button" title="Renomear conversa" aria-label="Renomear conversa">${icon('pencil')}</button><button class="icon-btn del" type="button" title="Apagar conversa" aria-label="Apagar conversa">${icon('x')}</button></span>`;
   li.querySelector('.label').textContent = c.title;
   li.querySelector('.tag').innerHTML = `<img src="${aiIcon(c.model)}" alt="">`;
   li.onclick = () => openConversation(c.id);
-  li.querySelector('.pin').onclick = async e => {
+  const pinEl = li.querySelector('.pin');
+  if (pinEl) {
+    pinEl.onclick = async e => {
+      e.stopPropagation();
+      await postJson(`/api/conversations/${c.id}`, { pinned: !c.pinned }, 'PATCH');
+      await loadSidebar();
+    };
+  }
+  li.querySelector('.arch').onclick = async e => {
     e.stopPropagation();
-    await postJson(`/api/conversations/${c.id}`, { pinned: !c.pinned }, 'PATCH');
+    const next = !archived;
+    await postJson(`/api/conversations/${c.id}`, { archived: next }, 'PATCH');
     await loadSidebar();
+    if (next) {
+      toast('Conversa arquivada', '', {
+        action: {
+          label: 'Desfazer',
+          onClick: async () => {
+            await postJson(`/api/conversations/${c.id}`, { archived: false }, 'PATCH');
+            await loadSidebar();
+          },
+        },
+      });
+    } else {
+      toast('Conversa restaurada');
+    }
   };
   li.querySelector('.ren').onclick = e => { e.stopPropagation(); renameConversation(c); };
   li.ondblclick = () => renameConversation(c);
@@ -338,8 +379,10 @@ function convItem(c) {
 function renderSidebar() {
   const projects = $('#projects');
   projects.replaceChildren();
+  const activeConvs = state.conversations.filter(c => !c.archived);
+  const archivedConvs = state.conversations.filter(c => c.archived);
   for (const p of state.projects) {
-    const convs = state.conversations.filter(c => c.project_id === p.id);
+    const convs = activeConvs.filter(c => c.project_id === p.id);
     const attn = projectAttention({
       projectId: p.id,
       convIds: convs.map(c => c.id),
@@ -352,8 +395,10 @@ function renderSidebar() {
     const dot = attn
       ? `<span class="dot${attn.kind === 'unread' ? ' unread' : ''}" title="${attn.title}"></span>`
       : '';
+    const hasInst = Boolean(p.instructions?.trim());
     row.innerHTML = `<span data-icon="folder"></span><span class="label"></span>${dot}<span class="actions">
       <button class="icon-btn new" type="button" title="Nova conversa neste projeto" aria-label="Nova conversa neste projeto">${icon('plus')}</button>
+      <button class="icon-btn inst${hasInst ? ' on' : ''}" type="button" title="${hasInst ? 'Instruções do projeto (ativas)' : 'Instruções do projeto'}" aria-label="Instruções do projeto">${icon('docs')}</button>
       <button class="icon-btn ren" type="button" title="Renomear projeto" aria-label="Renomear projeto">${icon('pencil')}</button>
       <button class="icon-btn del" type="button" title="Remover projeto da lista" aria-label="Remover projeto da lista">${icon('x')}</button></span>`;
     row.querySelector('.label').textContent = p.name;
@@ -363,6 +408,22 @@ function renderSidebar() {
       li.classList.toggle('closed');
     };
     row.querySelector('.new').onclick = e => { e.stopPropagation(); newConversation(p.id); };
+    row.querySelector('.inst').onclick = async e => {
+      e.stopPropagation();
+      const instructions = await ask({
+        title: `Instruções · ${p.name}`,
+        text: 'Prompt de sistema enviado automaticamente ao iniciar conversas neste projeto. Deixe vazio para remover.',
+        value: p.instructions || '',
+        ok: 'Salvar instruções',
+        multiline: true,
+        allowEmpty: true,
+        placeholder: 'Ex.: Use Node 22 puro sem dependências, responda em português direto e rode npm test ao final.',
+      });
+      if (instructions === null) return;
+      await postJson(`/api/projects/${p.id}`, { instructions }, 'PATCH');
+      await loadSidebar();
+      toast(instructions ? 'Instruções do projeto salvas' : 'Instruções do projeto removidas');
+    };
     const renameProject = async () => {
       const name = (await ask({ title: 'Renomear projeto', text: 'Muda só o nome no Aquino Code. A pasta no disco continua igual.', value: p.name, ok: 'Salvar' }))?.trim();
       if (!name || name === p.name) return;
@@ -389,12 +450,30 @@ function renderSidebar() {
   if (!state.projects.length) projects.append(el('li', 'empty-note', 'Adicione uma pasta para trabalhar nela'));
 
   const chats = $('#chats');
-  chats.replaceChildren(...state.conversations.filter(c => !c.project_id).map(convItem));
+  chats.replaceChildren(...activeConvs.filter(c => !c.project_id).map(convItem));
   if (!chats.children.length) chats.append(el('li', 'empty-note', 'Sem conversas soltas'));
   bindConvDropZone(chats.closest('.side-section'), null);
+
+  const archSec = $('#archived-section');
+  if (archSec) {
+    archSec.hidden = archivedConvs.length === 0;
+    archSec.classList.toggle('open', state.archivedOpen);
+    $('#archived-count').textContent = String(archivedConvs.length);
+    $('#archived-toggle').setAttribute('aria-expanded', String(state.archivedOpen));
+    const archList = $('#archived-chats');
+    archList.hidden = !state.archivedOpen;
+    archList.replaceChildren(...archivedConvs.map(convItem));
+  }
+
   paintIcons($('#sidebar'));
   renderProjectPick();
 }
+
+$('#archived-toggle').onclick = () => {
+  state.archivedOpen = !state.archivedOpen;
+  store.set('archivedOpen', state.archivedOpen);
+  renderSidebar();
+};
 
 async function loadSidebar() {
   [state.projects, state.conversations] = await Promise.all([api('/api/projects'), api('/api/conversations')]);
@@ -1543,8 +1622,31 @@ function renderHeader() {
   const p = projectOf(c ? c.project_id : state.newProjectId);
   $('#where').innerHTML = p ? `<span data-icon="folder"></span><span></span>` : '';
   if (p) { $('#where').lastChild.textContent = p.path; $('#where').title = p.path; paintIcons($('#where')); }
+  const expBtn = $('#export-md');
+  if (expBtn) expBtn.hidden = !(c?.id && c.messages?.length);
   updateDocumentTitle();
 }
+
+$('#export-md').onclick = async () => {
+  if (!state.current?.id) return;
+  try {
+    const conv = await api(`/api/conversations/${state.current.id}`);
+    const modelNames = Object.fromEntries(state.models.map(m => [m.id, m.name]));
+    const md = formatConversationMarkdown(conv, { project: projectOf(conv.project_id), modelNames });
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = exportFilename(conv.title);
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast('Conversa exportada em Markdown');
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+};
 
 async function renameConversation(c) {
   const title = (await ask({ title: 'Renomear conversa', value: c.title, ok: 'Salvar' }))?.trim();
@@ -1636,6 +1738,10 @@ function refreshMessageActions() {
     const wrap = btn.closest('.msg.user');
     btn.hidden = !hasConv || busy || !wrap?.dataset.msgId;
   });
+  document.querySelectorAll('#messages .msg .fork-msg').forEach(btn => {
+    const wrap = btn.closest('.msg');
+    btn.hidden = !hasConv || busy || !wrap?.dataset.msgId;
+  });
   document.querySelectorAll('#messages .msg.assistant .regen-msg').forEach(btn => {
     btn.hidden = true;
   });
@@ -1645,6 +1751,18 @@ function refreshMessageActions() {
       const btn = last.querySelector('.regen-msg');
       if (btn) btn.hidden = false;
     }
+  }
+}
+
+async function forkFromMessage(wrap) {
+  if (currentRun() || !state.current?.id || !wrap?.dataset.msgId) return;
+  try {
+    const forked = await postJson(`/api/conversations/${state.current.id}/fork`, { messageId: Number(wrap.dataset.msgId) });
+    await loadSidebar();
+    await openConversation(forked.id);
+    toast('Conversa ramificada a partir desta mensagem');
+  } catch (err) {
+    toast(err.message, 'error');
   }
 }
 
@@ -1761,7 +1879,13 @@ function userMsg(text, msgId = null, attachNames = null) {
   editBtn.innerHTML = `${icon('pencil')}<span>Editar</span>`;
   editBtn.hidden = !msgId || !state.current?.id || !!currentRun();
   editBtn.onclick = () => startEditMessage(wrap);
-  actions.append(editBtn);
+  const forkBtn = el('button', 'msg-action fork-msg');
+  forkBtn.type = 'button';
+  forkBtn.title = 'Ramificar conversa a partir daqui';
+  forkBtn.innerHTML = `${icon('fork')}<span>Ramificar</span>`;
+  forkBtn.hidden = !msgId || !state.current?.id || !!currentRun();
+  forkBtn.onclick = () => forkFromMessage(wrap);
+  actions.append(editBtn, forkBtn);
   wrap.append(actions);
   return wrap;
 }
@@ -1790,13 +1914,19 @@ function assistantMsg(model, msgId = null) {
   const footWrap = el('div', 'msg-foot');
   const foot = el('div', 'meta');
   const actions = el('div', 'msg-actions');
+  const forkBtn = el('button', 'msg-action fork-msg');
+  forkBtn.type = 'button';
+  forkBtn.title = 'Ramificar conversa a partir daqui';
+  forkBtn.innerHTML = `${icon('fork')}<span>Ramificar</span>`;
+  forkBtn.hidden = !msgId || !state.current?.id || !!currentRun();
+  forkBtn.onclick = () => forkFromMessage(wrap);
   const regenBtn = el('button', 'msg-action regen-msg');
   regenBtn.type = 'button';
   regenBtn.title = 'Regenerar resposta';
   regenBtn.innerHTML = `${icon('refresh')}<span>Regenerar</span>`;
   regenBtn.hidden = true;
   regenBtn.onclick = () => regenerateLastResponse();
-  actions.append(regenBtn);
+  actions.append(forkBtn, regenBtn);
   footWrap.append(foot, actions);
   wrap.append(who, tools, body, footWrap);
   $('#messages').append(wrap);
@@ -2417,8 +2547,10 @@ async function send(queuedPayload = null, targetConv = null) {
     if (viewing) {
       renderActivityDrawer();
       setBusy(false);
-      if (state.current && !errored && !abort.signal.aborted) (state.current.messages ||= []).push({ id: assistantMessageId, role: 'assistant', meta });
-      if (state.current) renderTotals(state.current.messages);
+      if (state.current && !errored && !abort.signal.aborted) {
+        (state.current.messages ||= []).push({ id: assistantMessageId, role: 'assistant', model, content: a.text, meta });
+      }
+      if (state.current) { renderTotals(state.current.messages); renderHeader(); }
       $('#input').focus();
     }
     updateDocumentTitle();
@@ -2439,6 +2571,7 @@ async function send(queuedPayload = null, targetConv = null) {
 
 $('#composer').onsubmit = e => {
   e.preventDefault();
+  stopDictation();
   const run = currentRun();
   if (run) {
     if (e.submitter === $('#send')) run.abort.abort();
@@ -2448,6 +2581,109 @@ $('#composer').onsubmit = e => {
     send();
   }
 };
+
+// ---------- ditado por voz (Web Speech API nativa) ----------
+let speechRec = null;
+let dictating = false;
+
+function stopDictation() {
+  if (!dictating && !speechRec) return;
+  dictating = false;
+  try { speechRec?.stop(); } catch {}
+  speechRec = null;
+  const mic = $('#mic');
+  if (mic) {
+    mic.classList.remove('recording');
+    mic.setAttribute('aria-pressed', 'false');
+    mic.title = mic.ariaLabel = 'Ditar por voz';
+  }
+}
+
+{
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const mic = $('#mic');
+  if (mic && !SpeechRec) {
+    mic.hidden = true;
+  } else if (mic) {
+    mic.onclick = () => {
+      if (dictating) { stopDictation(); return; }
+      const input = $('#input');
+      const rec = new SpeechRec();
+      rec.lang = 'pt-BR';
+      rec.continuous = true;
+      rec.interimResults = true;
+      const baseText = input.value;
+      const sep = baseText && !/\s$/.test(baseText) ? ' ' : '';
+      let finalText = '';
+      speechRec = rec;
+      dictating = true;
+      mic.classList.add('recording');
+      mic.setAttribute('aria-pressed', 'true');
+      mic.title = mic.ariaLabel = 'Parar ditado por voz';
+
+      rec.onresult = e => {
+        let interim = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const piece = e.results[i][0]?.transcript || '';
+          if (e.results[i].isFinal) finalText += piece;
+          else interim += piece;
+        }
+        input.value = `${baseText}${sep}${finalText}${interim}`;
+        autosize();
+        updateComposerActions();
+      };
+      rec.onerror = e => {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+          toast('Permissão do microfone bloqueada no navegador.', 'error');
+        } else if (e.error === 'audio-capture') {
+          toast('Nenhum microfone encontrado.', 'error');
+        } else if (e.error !== 'no-speech' && e.error !== 'aborted') {
+          toast(`Ditado por voz: ${e.error}`, 'error');
+        }
+        stopDictation();
+      };
+      rec.onend = () => { if (speechRec === rec) stopDictation(); };
+      try { rec.start(); input.focus(); }
+      catch (err) { stopDictation(); toast(err.message || 'Não foi possível iniciar o microfone.', 'error'); }
+    };
+  }
+}
+
+// ---------- atalhos de teclado globais ----------
+{
+  const shortcutsDialog = $('#shortcuts');
+  $('#shortcuts-close').onclick = () => shortcutsDialog.close();
+  shortcutsDialog.onclick = e => { if (e.target === shortcutsDialog) shortcutsDialog.close(); };
+
+  const isTypingTarget = target => {
+    if (!target) return false;
+    const tag = target.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+  };
+  const anyDialogOpen = () => Boolean(document.querySelector('dialog[open]'));
+
+  document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'o') {
+      e.preventDefault();
+      if (anyDialogOpen()) document.querySelectorAll('dialog[open]').forEach(d => d.close());
+      newConversation(state.current ? state.current.project_id : state.newProjectId);
+      return;
+    }
+    if (e.key === 'Escape' && !anyDialogOpen() && !$('#messages .msg.user.editing')) {
+      const run = currentRun();
+      if (run) {
+        e.preventDefault();
+        run.abort.abort();
+        toast('Resposta interrompida');
+        return;
+      }
+    }
+    if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey && !isTypingTarget(e.target)) {
+      if (shortcutsDialog.open) { e.preventDefault(); shortcutsDialog.close(); return; }
+      if (!anyDialogOpen()) { e.preventDefault(); paintIcons(shortcutsDialog); shortcutsDialog.showModal(); }
+    }
+  });
+}
 
 // ---------- input ----------
 function autosize() {

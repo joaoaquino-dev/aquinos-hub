@@ -35,27 +35,30 @@ db.exec(`
 const addColumn = (table, col, type) => {
   if (!db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
 };
+addColumn('projects', 'instructions', "TEXT NOT NULL DEFAULT ''");
 addColumn('conversations', 'gemini_session', 'TEXT');
 addColumn('conversations', 'project_id', 'INTEGER REFERENCES projects(id) ON DELETE CASCADE');
 addColumn('conversations', 'source', 'TEXT');
 addColumn('conversations', 'source_id', 'TEXT');
 addColumn('conversations', 'pinned', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('conversations', 'archived', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('messages', 'tools', 'TEXT'); // JSON: ações que o agente fez naquela resposta
 addColumn('messages', 'meta', 'TEXT'); // JSON: modelo que respondeu e tokens gastos
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_source ON conversations(source, source_id) WHERE source IS NOT NULL AND source_id IS NOT NULL');
 
 const s = {
-  projects: db.prepare('SELECT id, name, path FROM projects ORDER BY name COLLATE NOCASE'),
-  project: db.prepare('SELECT id, name, path FROM projects WHERE id = ?'),
+  projects: db.prepare('SELECT id, name, path, instructions FROM projects ORDER BY name COLLATE NOCASE'),
+  project: db.prepare('SELECT id, name, path, instructions FROM projects WHERE id = ?'),
   projectByPath: db.prepare(
     process.platform === 'win32'
-      ? 'SELECT id, name, path FROM projects WHERE path = ? COLLATE NOCASE'
-      : 'SELECT id, name, path FROM projects WHERE path = ?',
+      ? 'SELECT id, name, path, instructions FROM projects WHERE path = ? COLLATE NOCASE'
+      : 'SELECT id, name, path, instructions FROM projects WHERE path = ?',
   ),
   addProject: db.prepare('INSERT INTO projects (name, path) VALUES (?, ?)'),
   renameProject: db.prepare('UPDATE projects SET name = ? WHERE id = ?'),
+  updateProjectInstructions: db.prepare('UPDATE projects SET instructions = ? WHERE id = ?'),
   removeProject: db.prepare('DELETE FROM projects WHERE id = ?'),
-  list: db.prepare('SELECT id, title, model, project_id, pinned, updated_at FROM conversations ORDER BY pinned DESC, updated_at DESC, id DESC'),
+  list: db.prepare('SELECT id, title, model, project_id, pinned, archived, updated_at FROM conversations ORDER BY pinned DESC, updated_at DESC, id DESC'),
   get: db.prepare('SELECT * FROM conversations WHERE id = ?'),
   bySource: db.prepare('SELECT id FROM conversations WHERE source = ? AND source_id = ?'),
   byClaudeSession: db.prepare('SELECT id FROM conversations WHERE claude_session = ?'),
@@ -73,6 +76,7 @@ const s = {
   touch: db.prepare('UPDATE conversations SET model = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'),
   rename: db.prepare('UPDATE conversations SET title = ? WHERE id = ?'),
   pin: db.prepare('UPDATE conversations SET pinned = ? WHERE id = ?'),
+  archive: db.prepare('UPDATE conversations SET archived = ? WHERE id = ?'),
   move: db.prepare('UPDATE conversations SET project_id = ? WHERE id = ?'),
   setSession: {
     claude: db.prepare('UPDATE conversations SET claude_session = ? WHERE id = ?'),
@@ -84,7 +88,7 @@ const s = {
     VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))`),
   remove: db.prepare('DELETE FROM conversations WHERE id = ?'),
   // shortcut: LIKE varre tudo; trocar por FTS5 se o histórico ficar lento
-  search: db.prepare(`SELECT c.id, c.title, c.model, c.project_id, c.updated_at,
+  search: db.prepare(`SELECT c.id, c.title, c.model, c.project_id, c.archived, c.updated_at,
       (SELECT m.content FROM messages m WHERE m.conversation_id = c.id AND m.content LIKE :q ESCAPE '\\' ORDER BY m.id DESC LIMIT 1) AS snippet
     FROM conversations c
     WHERE c.title LIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.content LIKE :q ESCAPE '\\')
@@ -103,6 +107,7 @@ export function addProject(name, path) {
   return s.projectByPath.get(normalized) || s.project.get(Number(s.addProject.run(name, normalized).lastInsertRowid));
 }
 export const renameProject = (id, name) => s.renameProject.run(name, id).changes > 0;
+export const updateProjectInstructions = (id, instructions) => s.updateProjectInstructions.run(instructions, id).changes > 0;
 export const removeProject = id => s.removeProject.run(id).changes > 0;
 
 export const listConversations = () => s.list.all();
@@ -123,6 +128,7 @@ export const createConversation = (title, model, projectId = null) => Number(s.c
 export const touchConversation = (id, model) => s.touch.run(model, id);
 export const renameConversation = (id, title) => s.rename.run(title, id).changes > 0;
 export const pinConversation = (id, pinned) => s.pin.run(pinned ? 1 : 0, id).changes > 0;
+export const archiveConversation = (id, archived) => s.archive.run(archived ? 1 : 0, id).changes > 0;
 export const moveConversation = (id, projectId = null) => s.move.run(projectId, id).changes > 0;
 export const getMessage = (conversationId, messageId) => s.getMessage.get(messageId, conversationId);
 export const setSession = (id, model, session) => s.setSession[model].run(session, id);
@@ -160,6 +166,29 @@ export function rewindForRegenerate(conversationId) {
     const history = getMessages(conversationId).filter(m => m.id < msg.id);
     db.exec('COMMIT');
     return { message: msg, history };
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+// Ramifica (fork) uma conversa copiando o histórico até upToMessageId (inclusive), sem sessões de CLI.
+export function forkConversation(conversationId, upToMessageId) {
+  db.exec('BEGIN');
+  try {
+    const conv = s.get.get(conversationId);
+    const target = conv ? s.getMessage.get(upToMessageId, conversationId) : null;
+    if (!conv || !target) { db.exec('ROLLBACK'); return null; }
+    const suffix = ' (ramificação)';
+    const baseTitle = conv.title.endsWith(suffix) ? conv.title.slice(0, -suffix.length) : conv.title;
+    const newTitle = `${baseTitle.slice(0, 120 - suffix.length)}${suffix}`;
+    const newId = Number(s.create.run(newTitle, conv.model, conv.project_id).lastInsertRowid);
+    const msgs = s.messages.all(conversationId).filter(m => m.id <= upToMessageId);
+    for (const m of msgs) {
+      s.addImportedMessage.run(newId, m.role, m.content, m.model, m.tools, m.meta, m.created_at);
+    }
+    db.exec('COMMIT');
+    return { id: newId, title: newTitle, model: conv.model, project_id: conv.project_id };
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
