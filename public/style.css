@@ -192,7 +192,7 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
 .tool.error .status, .tool.denied .status { color: var(--danger); }
 .tool.running .status::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border: 2px solid var(--muted); border-top-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -1px; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.tool-wrap { display: grid; gap: 4px; }
+.tool-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .tool.expandable { cursor: pointer; }
 .tool.expandable:hover { background: var(--hover); }
 .tool.expanded { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
