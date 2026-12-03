@@ -52,12 +52,60 @@ async function api(path, opts = {}) {
 }
 const postJson = (path, body, method = 'POST') => api(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
+// ---------- avisos e diálogos (no lugar de alert/confirm/prompt) ----------
+function toast(text, kind = '') {
+  const t = el('div', `toast ${kind}`, text);
+  $('#toasts').append(t);
+  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, kind === 'error' ? 6000 : 3500);
+}
+// Resolve com true (confirmação), o texto digitado (quando há value) ou null (cancelou).
+function ask({ title, text = '', value, ok = 'Confirmar', danger = false }) {
+  const d = $('#modal'), input = d.querySelector('input'), okBtn = d.querySelector('.ok');
+  d.querySelector('h2').textContent = title;
+  d.querySelector('p').textContent = text;
+  input.hidden = value === undefined;
+  input.value = value ?? '';
+  okBtn.textContent = ok;
+  okBtn.classList.toggle('danger', danger);
+  d.returnValue = '';
+  d.showModal();
+  if (value === undefined) okBtn.focus(); else input.select();
+  return new Promise(r => d.addEventListener('close', () =>
+    r(d.returnValue !== 'ok' ? null : value === undefined ? true : input.value.trim() || null), { once: true }));
+}
+
+// ---------- aprovação automática, por conversa: "permitir tudo" ou "sempre permitir" uma ação ----------
+const allowKey = () => `allow:${state.current?.id ?? 'new'}`;
+const getAllow = () => store.get(allowKey(), { all: false, tools: [] });
+function setAllow(a) { store.set(allowKey(), a); renderAllow(); }
+const autoAllowed = p => { const a = getAllow(); return !p.outside && (a.all || a.tools.includes(toolName(p.name))); };
+function renderAllow() {
+  const a = getAllow(), bar = $('#allow');
+  const all = el('button', `chip toggle${a.all ? ' on' : ''}`, a.all ? 'Permitindo tudo' : 'Aprovação manual');
+  all.type = 'button';
+  all.setAttribute('aria-pressed', a.all);
+  all.title = a.all ? 'Clique para voltar a pedir aprovação' : 'Permitir todas as ações nesta conversa';
+  all.onclick = async () => {
+    if (!a.all && !await ask({ title: 'Permitir tudo nesta conversa?', text: 'As ações dentro da pasta do projeto rodam sem perguntar. Ações fora da pasta continuam pedindo. Dá para desligar a qualquer momento por aqui.', ok: 'Permitir tudo' })) return;
+    setAllow({ ...a, all: !a.all });
+    toast(a.all ? 'Voltei a pedir aprovação' : 'Permitindo tudo nesta conversa');
+  };
+  bar.replaceChildren(all, ...a.tools.map(t => {
+    const b = el('button', 'chip rule', `Sempre: ${t}`);
+    b.type = 'button';
+    b.title = `Parar de permitir "${t}" automaticamente`;
+    b.append(el('span', 'x', '×'));
+    b.onclick = () => { setAllow({ ...a, tools: a.tools.filter(x => x !== t) }); toast(`"${t}" volta a pedir aprovação`); };
+    return b;
+  }));
+}
+
 // ---------- tema ----------
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
   localStorage.theme = theme;
   $('#theme-label').textContent = theme === 'dark' ? 'Tema claro' : 'Tema escuro';
-  document.querySelector('meta[name=theme-color]').content = theme === 'dark' ? '#262624' : '#faf9f5';
+  document.querySelector('meta[name=theme-color]').content = theme === 'dark' ? '#0f1115' : '#f7f8fa';
 }
 $('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
 
@@ -67,12 +115,12 @@ function convItem(c) {
   li.tabIndex = 0;
   li.innerHTML = `<span class="label"></span><span class="tag"></span><span class="actions"><button class="icon-btn" type="button" title="Apagar conversa" aria-label="Apagar conversa">${icon('x')}</button></span>`;
   li.querySelector('.label').textContent = c.title;
-  li.querySelector('.tag').textContent = c.model === 'gemini' ? 'agy' : '';
+  li.querySelector('.tag').innerHTML = `<img src="${aiIcon(c.model)}" alt="">`;
   li.onclick = () => openConversation(c.id);
   li.onkeydown = e => { if (e.key === 'Enter') openConversation(c.id); };
   li.querySelector('button').onclick = async e => {
     e.stopPropagation();
-    if (!confirm(`Apagar a conversa "${c.title}"?`)) return;
+    if (!await ask({ title: 'Apagar conversa?', text: `"${c.title}" some do hub.`, ok: 'Apagar', danger: true })) return;
     await api(`/api/conversations/${c.id}`, { method: 'DELETE' });
     if (state.current?.id === c.id) newConversation(state.current.project_id);
     await loadSidebar();
@@ -99,7 +147,7 @@ function renderSidebar() {
     row.querySelector('.new').onclick = e => { e.stopPropagation(); newConversation(p.id); };
     row.querySelector('.del').onclick = async e => {
       e.stopPropagation();
-      if (!confirm(`Remover "${p.name}" do hub?\n\nAs conversas desse projeto no hub serão apagadas. Os arquivos da pasta não são tocados.`)) return;
+      if (!await ask({ title: `Remover "${p.name}" do hub?`, text: 'As conversas desse projeto no hub serão apagadas. Os arquivos da pasta não são tocados.', ok: 'Remover', danger: true })) return;
       await api(`/api/projects/${p.id}`, { method: 'DELETE' });
       if (state.current?.project_id === p.id || state.newProjectId === p.id) newConversation(null);
       await loadSidebar();
@@ -133,7 +181,7 @@ $('#add-project').onclick = async () => {
     // Abre o seletor de pasta do Windows (pode aparecer atrás da janela).
     let p = await postJson('/api/projects', { pick: true });
     if (p.cancelled) {
-      const typed = prompt('Nenhuma pasta escolhida. Se preferir, cole o caminho completo da pasta:');
+      const typed = await ask({ title: 'Nenhuma pasta escolhida', text: 'Se preferir, cole o caminho completo da pasta:', value: '', ok: 'Adicionar' });
       if (!typed) return;
       p = await postJson('/api/projects', { path: typed });
     }
@@ -141,7 +189,7 @@ $('#add-project').onclick = async () => {
     state.closed.delete(p.id);
     newConversation(p.id);
   } catch (err) {
-    alert(err.message);
+    toast(err.message, 'error');
   } finally {
     btn.disabled = false;
   }
@@ -192,6 +240,7 @@ function renderModelPick() {
 }
 
 // ---------- conversa ----------
+const aiIcon = model => ['claude', 'gemini'].includes(model) ? `/ai-${model}.svg` : '/icon.svg';
 const projectOf = id => state.projects.find(p => p.id === id);
 
 const fmt = n => n >= 1000 ? `${(n / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mil` : String(n);
@@ -218,6 +267,7 @@ api('/api/limits').then(renderLimits, () => {});
 
 function renderHeader() {
   const c = state.current;
+  renderAllow();
   $('#title').textContent = c ? c.title : 'Nova conversa';
   $('#title').disabled = !c;
   const p = projectOf(c ? c.project_id : state.newProjectId);
@@ -229,7 +279,7 @@ function renderHeader() {
 $('#title').onclick = async () => {
   const c = state.current;
   if (!c) return;
-  const title = prompt('Novo nome da conversa:', c.title);
+  const title = await ask({ title: 'Renomear conversa', value: c.title, ok: 'Salvar' });
   if (!title?.trim()) return;
   await postJson(`/api/conversations/${c.id}`, { title }, 'PATCH');
   c.title = title.trim();
@@ -240,6 +290,7 @@ $('#title').onclick = async () => {
 function newConversation(projectId = null) {
   if (state.abort) return;
   state.current = null;
+  localStorage.removeItem('allow:new');
   state.newProjectId = projectId;
   store.set('newProjectId', projectId);
   renderTotals();
@@ -294,7 +345,7 @@ function userMsg(text) {
 function assistantMsg(model) {
   const wrap = el('div', 'msg assistant');
   const who = el('div', 'who');
-  who.innerHTML = `<img src="/icon.svg" alt=""><span></span>`;
+  who.innerHTML = `<img src="${aiIcon(model)}" alt=""><span></span>`;
   who.lastChild.textContent = state.models.find(m => m.id === model)?.name || model;
   const tools = el('div', 'tools');
   const body = el('div', 'body');
@@ -329,9 +380,9 @@ function assistantMsg(model) {
     },
     addTool(t, status = 'running') {
       if (rows.has(t.id)) return rows.get(t.id);
-      const row = el('div', `tool ${status}`);
+      const row = el('div', `tool ${status}${t.outside ? ' outside' : ''}`);
       row.append(el('span', 'name', toolName(t.name)), el('span', 'what', t.title || ''), el('span', 'status', STATUS[status]));
-      row.querySelector('.what').title = t.title || '';
+      row.querySelector('.what').title = t.outside ? `Fora da pasta do projeto: ${t.title}` : t.title || '';
       tools.append(row);
       rows.set(t.id, row);
       return row;
@@ -344,8 +395,9 @@ function assistantMsg(model) {
     },
     finishTools() { for (const [id, row] of rows) if (row.classList.contains('running')) this.setTool(id, 'stopped'); },
     askPermission(p, modelName) {
-      const card = el('div', 'permission');
+      const card = el('div', `permission${p.outside ? ' outside' : ''}`);
       card.append(el('div', 'q', `${modelName} quer: ${toolName(p.name)}`));
+      if (p.outside) card.append(el('div', 'warn', '⚠ Fora da pasta do projeto. "Permitir tudo" não vale aqui.'));
       if (p.title) card.append(el('div', 'what', p.title));
       // Prévia do que muda: trecho trocado numa edição, começo do arquivo numa criação
       const i = p.input || {};
@@ -357,15 +409,17 @@ function assistantMsg(model) {
       det.append(el('summary', null, 'Detalhes'), el('pre', null, JSON.stringify(p.input, null, 2)));
       const buttons = el('div', 'buttons');
       const allow = el('button', 'btn allow', 'Permitir');
-      const deny = el('button', 'btn', 'Negar');
-      allow.type = deny.type = 'button';
-      buttons.append(allow, deny);
+      const always = el('button', 'btn', `Sempre permitir "${toolName(p.name)}"`);
+      const all = el('button', 'btn', 'Permitir tudo nesta conversa');
+      const deny = el('button', 'btn ghost', 'Negar');
+      allow.type = always.type = all.type = deny.type = 'button';
+      buttons.append(allow, ...(p.outside ? [] : [always, all]), deny);
       card.append(det, buttons);
       tools.append(card);
       scrollDown(true);
       allow.focus();
       const answer = async ok => {
-        allow.disabled = deny.disabled = true;
+        buttons.querySelectorAll('button').forEach(b => { b.disabled = true; });
         try {
           await postJson('/api/permission', { id: p.id, allow: ok });
           card.remove(); // a linha da ferramenta já mostra executando/negado
@@ -375,6 +429,8 @@ function assistantMsg(model) {
         card.classList.add('answered');
       };
       allow.onclick = () => answer(true);
+      always.onclick = () => { const a = getAllow(); setAllow({ ...a, tools: [...new Set([...a.tools, toolName(p.name)])] }); toast(`"${toolName(p.name)}" será permitido sem perguntar nesta conversa`); answer(true); };
+      all.onclick = () => { setAllow({ ...getAllow(), all: true }); toast('Permitindo tudo nesta conversa. Desligue no topo quando quiser.'); answer(true); };
       deny.onclick = () => answer(false);
     },
   };
@@ -415,7 +471,7 @@ async function send() {
   const input = $('#input');
   const message = input.value.trim();
   if (!message || state.abort) return;
-  if (state.attachments.some(a => a.loading)) return alert('Espere os anexos terminarem de subir.');
+  if (state.attachments.some(a => a.loading)) return toast('Espere os anexos terminarem de subir.');
   const model = $('#ai').value, variant = $('#model').value, effort = $('#effort').value || undefined;
   const mode = $('#mode').value;
   const attachments = state.attachments.map(a => a.path);
@@ -446,6 +502,8 @@ async function send() {
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `erro ${res.status}`);
     for await (const { event, data } of sse(res)) {
       if (event === 'start' && !state.current) {
+        const pending = store.get('allow:new', null);
+        if (pending) { store.set(`allow:${data.conversationId}`, pending); localStorage.removeItem('allow:new'); }
         state.current = { id: data.conversationId, title: message.split('\n')[0].slice(0, 60), project_id: data.projectId };
         renderHeader();
         loadSidebar();
@@ -457,7 +515,10 @@ async function send() {
       if (event === 'limits') renderLimits(data);
       if (event === 'tool') a.addTool(data);
       if (event === 'tool_done') a.setTool(data.id, data.denied ? 'denied' : data.error ? 'error' : 'done');
-      if (event === 'permission') a.askPermission(data, modelName);
+      if (event === 'permission') {
+        if (autoAllowed(data)) postJson('/api/permission', { id: data.id, allow: true }).catch(err => toast(err.message, 'error'));
+        else a.askPermission(data, modelName);
+      }
       if (event === 'error') throw new Error(data.message);
       scrollDown();
     }
@@ -522,7 +583,7 @@ async function attach(files) {
       Object.assign(a, { path: r.path, loading: false });
     } catch (err) {
       state.attachments = state.attachments.filter(x => x !== a);
-      alert(`${file.name}: ${err.message}`);
+      toast(`${file.name}: ${err.message}`, 'error');
     }
     renderAttachments();
   }

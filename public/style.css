@@ -1,36 +1,37 @@
-/* Visual inspirado nos apps de chat de IA: neutros quentes, tema claro/escuro, roxo só como destaque. */
+/* Visual: neutros grafite, tema claro/escuro, verde-água (teal) só como destaque, tema claro/escuro, roxo só como destaque. */
 :root, [data-theme="dark"] {
-  --bg: #262624;
-  --side: #1f1e1d;
-  --surface: #30302e;
-  --hover: #3a3a37;
-  --border: #3d3d3a;
-  --text: #ecebe6;
-  --muted: #a3a19a;
-  --user: #141413;
-  --code: #1a1a18;
-  --accent: #8b6cff;
-  --accent-text: #ffffff;
+  --bg: #0f1115;
+  --side: #0b0d10;
+  --surface: #161a20;
+  --hover: #1f242c;
+  --border: #262c35;
+  --text: #e6e8eb;
+  --muted: #8b93a1;
+  --user: #1b2028;
+  --code: #0b0e12;
+  --accent: #2dd4bf;
+  --accent-text: #04201c;
   --ok: #5fb37a;
   --danger: #e5675f;
   --warn: #d9a441;
   color-scheme: dark;
 }
 [data-theme="light"] {
-  --bg: #faf9f5;
-  --side: #f0eee6;
+  --bg: #f7f8fa;
+  --side: #eef0f3;
   --surface: #ffffff;
-  --hover: #e8e5db;
-  --border: #e0ddd3;
-  --text: #1f1e1d;
-  --muted: #6b6a64;
-  --user: #ebe8de;
-  --code: #f3f1ea;
-  --accent: #6d4aff;
+  --hover: #e4e7ec;
+  --border: #dde1e7;
+  --text: #14171c;
+  --muted: #5d6573;
+  --user: #e8ecf1;
+  --code: #f1f3f6;
+  --accent: #0d9488;
   --ok: #2f8a4c;
   --danger: #c43c33;
   --warn: #a8710f;
   color-scheme: light;
+  --accent-text: #ffffff;
 }
 
 * { box-sizing: border-box; }
@@ -290,3 +291,48 @@ code, pre, textarea.mono { font-family: "Cascadia Code", Consolas, ui-monospace,
 .limits { color: var(--muted); font-size: 12px; padding: 4px 10px 8px; }
 /* texto em streaming: cada bloco novo aparece suave em vez de "pular" na tela */
 .body > .fresh { animation: fade .35s ease-out; }
+
+/* ---------- aprovação automática ---------- */
+.allow-bar { display: flex; gap: 6px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+.allow-bar .chip { background: none; cursor: pointer; max-width: none; transition: background-color .15s, color .15s, border-color .15s; }
+.allow-bar .chip:hover { background: var(--hover); color: var(--text); }
+.allow-bar .toggle::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.allow-bar .toggle.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.allow-bar .toggle.on::before { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+.allow-bar .rule .x { margin-left: 2px; font-size: 14px; line-height: 1; }
+.permission { border-left-width: 3px; }
+.permission .buttons { flex-wrap: wrap; }
+.permission .warn { color: var(--warn); font-size: 13px; margin-bottom: 6px; }
+.permission.outside { border-color: var(--warn); }
+.btn.ghost { background: none; border-color: transparent; color: var(--muted); }
+.btn.ghost:hover { color: var(--danger); }
+.btn:disabled { opacity: .5; cursor: default; }
+.tool.outside .what { color: var(--warn); }
+.tool.outside .what::before { content: "⚠ "; }
+.item .tag img { width: 14px; height: 14px; vertical-align: -2px; opacity: .85; }
+.who img { border-radius: 5px; }
+
+/* ---------- diálogo e avisos ---------- */
+#modal { width: min(440px, calc(100% - 32px)); padding: 22px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--text); box-shadow: 0 24px 64px rgb(0 0 0 / .45); }
+#modal::backdrop { background: rgb(0 0 0 / .5); backdrop-filter: blur(3px); }
+#modal h2 { margin: 0 0 6px; font-size: 17px; font-weight: 600; }
+#modal p { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+#modal p:empty { display: none; }
+#modal input { width: 100%; padding: 8px 12px; margin-bottom: 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+#modal input:focus { outline: 0; border-color: var(--accent); }
+#modal .buttons { display: flex; flex-direction: row-reverse; gap: 8px; }
+.btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+#modal[open] { animation: pop .22s var(--ease); }
+#modal[open]::backdrop { animation: fade .22s ease-out; }
+#toasts { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); display: grid; gap: 8px; z-index: 50; pointer-events: none; }
+.toast { padding: 10px 16px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 10px; background: var(--surface); box-shadow: 0 10px 30px rgb(0 0 0 / .3); font-size: 14px; animation: rise .28s var(--ease) both; transition: opacity .3s, transform .3s; }
+.toast.error { border-left-color: var(--danger); }
+.toast.out { opacity: 0; transform: translateY(6px); }
+
+/* ---------- abertura: marcas das IAs flutuando ---------- */
+.ai-marks { display: flex; justify-content: center; gap: 14px; margin-bottom: 18px; }
+.ai-marks img { width: 44px; height: 44px; border-radius: 12px; box-shadow: 0 8px 28px rgb(0 0 0 / .3); animation: float 5s ease-in-out infinite; }
+.ai-marks img + img { animation-delay: -2.5s; }
+@keyframes float { 50% { transform: translateY(-6px); } }
+#empty h1 { animation: rise .6s .08s var(--ease) both; }
+#empty p { animation: rise .6s .16s var(--ease) both; }

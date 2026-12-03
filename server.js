@@ -5,7 +5,7 @@ import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
 import { join, extname, normalize, sep, basename, isAbsolute, resolve } from 'node:path';
 import * as db from './src/db.js';
-import { MODELS, MODES, EFFORTS, isModel, isVariant, isMode, isEffort, run } from './src/models.js';
+import { MODELS, MODES, EFFORTS, isModel, isVariant, isMode, isEffort, run, scopeTitle } from './src/models.js';
 
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.PORT) || 3777;
@@ -79,12 +79,16 @@ async function chat(req, res) {
       model, variant, effort, mode, history, message: text, cwd,
       session: conv?.[`${model}_session`],
       addDirs: files.length ? [UPLOADS] : [],
-      onEvent: e => { if (e.type === 'limits') limits = { ...e, at: Date.now() }; send(e.type, e); },
+      onEvent: e => {
+        if (e.type === 'limits') limits = { ...e, at: Date.now() };
+        if (e.type === 'tool') Object.assign(e, scopeTitle(e.title, cwd, e.input));
+        send(e.type, e);
+      },
       askPermission: e => new Promise(ok => {
         const pid = randomUUID();
         mine.add(pid);
         pendingPermissions.set(pid, allow => { mine.delete(pid); ok(allow); });
-        send('permission', { id: pid, toolId: e.id, name: e.name, title: e.title, input: e.input });
+        send('permission', { id: pid, toolId: e.id, name: e.name, input: e.input, ...scopeTitle(e.title, cwd, e.input) });
       }),
       signal: abort.signal,
     });
