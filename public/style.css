@@ -288,7 +288,30 @@ code, pre, textarea.mono { font-family: "Cascadia Code", Consolas, ui-monospace,
 .meta { color: var(--muted); font-size: 12px; margin-top: 8px; }
 .meta:empty { display: none; }
 .meta.warn { color: var(--danger); }
-.limits { color: var(--muted); font-size: 12px; padding: 4px 10px 8px; }
+.limits { display: block; width: 100%; text-align: left; color: var(--muted); font-size: 12px; padding: 6px 10px; margin-bottom: 4px; border: 0; border-radius: 8px; background: none; cursor: pointer; }
+.limits:hover { background: var(--hover); color: var(--text); }
+#usage { width: min(520px, calc(100% - 32px)); max-height: calc(100% - 48px); padding: 22px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--text); box-shadow: 0 24px 64px rgb(0 0 0 / .45); }
+#usage::backdrop { background: rgb(0 0 0 / .5); backdrop-filter: blur(3px); }
+#usage[open] { animation: pop .22s var(--ease); }
+.usage-head, .usage-foot, .usage-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.usage-head h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.usage-sec { padding: 16px 0; border-bottom: 1px solid var(--border); }
+.usage-sec h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 14px; font-weight: 600; }
+.usage-sec h3 img { width: 18px; height: 18px; }
+.usage-group { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; margin: 12px 0 8px; }
+.usage-row { margin-bottom: 14px; }
+.usage-top { font-size: 13px; margin-bottom: 6px; }
+.usage-top b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.usage-top b.warm { color: var(--warn); }
+.usage-top b.hot { color: var(--danger); }
+.usage-bar { height: 8px; border-radius: 99px; background: var(--hover); overflow: hidden; }
+.usage-bar i { display: block; height: 100%; min-width: 2px; border-radius: inherit; background: var(--accent); transition: width .5s var(--ease); }
+.usage-bar.warm i { background: var(--warn); }
+.usage-bar.hot i { background: var(--danger); }
+.usage-reset { color: var(--muted); font-size: 12px; margin-top: 5px; }
+.usage-note { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
+.usage-note.warn { color: var(--danger); }
+.usage-foot { padding-top: 14px; color: var(--muted); font-size: 12px; }
 /* texto em streaming: cada bloco novo aparece suave em vez de "pular" na tela */
 .body > .fresh { animation: fade .35s ease-out; }
 
