@@ -82,6 +82,43 @@
       <div class="usage-foot"><span id="usage-at"></span><button id="usage-refresh" type="button" class="btn">Atualizar</button></div>
     </form>
   </dialog>
+  <dialog id="folder-picker" aria-labelledby="fp-title">
+    <div class="fp-shell">
+      <header class="fp-head">
+        <h2 id="fp-title">Escolher pasta do projeto</h2>
+        <button id="fp-close" class="icon-btn" type="button" aria-label="Fechar"><span data-icon="x"></span></button>
+      </header>
+      <div class="fp-nav">
+        <button id="fp-up" class="icon-btn" type="button" title="Pasta anterior (Backspace)" aria-label="Subir uma pasta"><span data-icon="arrowUp"></span></button>
+        <nav id="fp-crumbs" class="fp-crumbs" aria-label="Caminho atual"></nav>
+      </div>
+      <div class="fp-controls">
+        <form id="fp-path-form" class="fp-field">
+          <input id="fp-path" type="text" class="mono" placeholder="Cole o caminho da pasta e aperte Enter" autocomplete="off" spellcheck="false" aria-label="Caminho da pasta">
+        </form>
+        <div class="fp-field fp-search-wrap">
+          <span data-icon="search" aria-hidden="true"></span>
+          <input id="fp-search" type="search" placeholder="Filtrar pastas..." autocomplete="off" aria-label="Filtrar pastas">
+        </div>
+      </div>
+      <div class="fp-body">
+        <aside id="fp-side" aria-label="Atalhos e unidades"></aside>
+        <section class="fp-main">
+          <div id="fp-recent" class="fp-recent" hidden></div>
+          <div id="fp-status" class="fp-status" hidden></div>
+          <ul id="fp-list" class="fp-list" role="listbox" aria-label="Pastas"></ul>
+        </section>
+      </div>
+      <footer class="fp-foot">
+        <button id="fp-native" class="btn ghost" type="button">Usar seletor do Windows</button>
+        <span id="fp-target" class="fp-target mono"></span>
+        <div class="fp-actions">
+          <button id="fp-cancel" class="btn" type="button">Cancelar</button>
+          <button id="fp-open" class="btn allow" type="button">Abrir projeto</button>
+        </div>
+      </footer>
+    </div>
+  </dialog>
   <div id="toasts" aria-live="polite"></div>
 
   <script type="module" src="/app.js"></script>

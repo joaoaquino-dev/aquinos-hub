@@ -14,6 +14,15 @@ const ICONS = {
   theme: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  desktop: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  docs: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
+  code: '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',
+  drive: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 12h.01M10 12h.01"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  arrowUp: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  chevron: '<path d="m9 6 6 6-6 6"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
 const paintIcons = (root = document) => root.querySelectorAll('[data-icon]:empty').forEach(e => { e.innerHTML = icon(e.dataset.icon); });
@@ -174,17 +183,262 @@ async function loadSidebar() {
   renderSidebar();
 }
 
+// ---------- seletor de pasta integrado ----------
+const normPath = p => String(p || '').replace(/[\\/]+$/, '').toLowerCase();
+const isProjectPath = p => state.projects.some(pr => normPath(pr.path) === normPath(p));
+const folderBase = p => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
+
+function getRecentFolders() {
+  const saved = store.get('recentFolders', []);
+  if (saved.length) return saved;
+  return state.projects.slice(0, 5).map(p => ({ name: p.name, path: p.path }));
+}
+function rememberRecentFolder(path) {
+  if (!path) return;
+  const list = getRecentFolders().filter(r => normPath(r.path) !== normPath(path));
+  list.unshift({ name: folderBase(path), path });
+  store.set('recentFolders', list.slice(0, 6));
+}
+
+function openFolderPicker() {
+  const d = $('#folder-picker');
+  const upBtn = $('#fp-up'), crumbsEl = $('#fp-crumbs'), pathForm = $('#fp-path-form');
+  const pathInput = $('#fp-path'), searchInput = $('#fp-search'), sideEl = $('#fp-side');
+  const recentEl = $('#fp-recent'), statusEl = $('#fp-status'), listEl = $('#fp-list');
+  const targetEl = $('#fp-target'), openBtn = $('#fp-open');
+  const closeBtn = $('#fp-close'), cancelBtn = $('#fp-cancel'), nativeBtn = $('#fp-native');
+
+  const fp = { path: '', parent: null, breadcrumbs: [], folders: [], filtered: [], selected: -1, shortcuts: [], drives: [], seq: 0 };
+  let finish;
+  const done = result => {
+    if (!finish) return;
+    const resolve = finish;
+    finish = null;
+    if (d.open) d.close();
+    resolve(result);
+  };
+
+  const currentTarget = () => (fp.selected >= 0 && fp.filtered[fp.selected] ? fp.filtered[fp.selected].path : fp.path);
+
+  function updateTarget() {
+    const t = currentTarget();
+    targetEl.textContent = t || '';
+    targetEl.title = t || '';
+    openBtn.disabled = !t;
+  }
+
+  function renderSide() {
+    const group = (title, items, fallbackIcon) => {
+      if (!items.length) return null;
+      const g = el('div', 'fp-side-group');
+      g.append(el('div', 'fp-side-label', title));
+      for (const item of items) {
+        const b = el('button', `fp-side-btn${normPath(item.path) === normPath(fp.path) ? ' active' : ''}`);
+        b.type = 'button';
+        b.title = item.path;
+        b.innerHTML = `<span data-icon="${item.icon || fallbackIcon}"></span><span></span>`;
+        b.lastChild.textContent = item.name;
+        b.onclick = () => loadDir(item.path);
+        g.append(b);
+      }
+      return g;
+    };
+    const groups = [group('Atalhos', fp.shortcuts, 'folder'), group('Unidades', fp.drives, 'drive')].filter(Boolean);
+    sideEl.replaceChildren(...groups);
+    paintIcons(sideEl);
+  }
+
+  function renderCrumbs() {
+    upBtn.disabled = !fp.parent;
+    const nodes = [];
+    fp.breadcrumbs.forEach((c, i) => {
+      if (i > 0) nodes.push(el('span', 'fp-sep', '›'));
+      const b = el('button', `fp-crumb${i === fp.breadcrumbs.length - 1 ? ' current' : ''}`, c.name);
+      b.type = 'button';
+      b.title = c.path;
+      b.onclick = () => loadDir(c.path);
+      nodes.push(b);
+    });
+    crumbsEl.replaceChildren(...nodes);
+    crumbsEl.scrollLeft = crumbsEl.scrollWidth;
+  }
+
+  function renderRecent() {
+    const q = searchInput.value.trim().toLowerCase();
+    const recents = getRecentFolders().filter(r => !q || r.name.toLowerCase().includes(q) || r.path.toLowerCase().includes(q));
+    if (!recents.length) { recentEl.hidden = true; recentEl.replaceChildren(); return; }
+    recentEl.hidden = false;
+    const head = el('div', 'fp-sec-label');
+    head.innerHTML = `<span data-icon="clock"></span><span>Recentes</span>`;
+    const wrap = el('div', 'fp-recent-list');
+    for (const r of recents) {
+      const b = el('button', 'fp-recent-item');
+      b.type = 'button';
+      b.title = `${r.path} (clique para navegar, duplo clique para abrir)`;
+      b.innerHTML = `<span data-icon="folder"></span><span class="name"></span>`;
+      b.querySelector('.name').textContent = r.name;
+      if (isProjectPath(r.path)) b.append(el('span', 'fp-badge', 'Projeto'));
+      b.onclick = () => loadDir(r.path);
+      b.ondblclick = () => done({ path: r.path });
+      wrap.append(b);
+    }
+    recentEl.replaceChildren(head, wrap);
+    paintIcons(recentEl);
+  }
+
+  function renderList(errorMsg = '') {
+    if (errorMsg) {
+      listEl.replaceChildren();
+      statusEl.textContent = errorMsg;
+      statusEl.className = 'fp-status error';
+      statusEl.hidden = false;
+      updateTarget();
+      return;
+    }
+    const q = searchInput.value.trim().toLowerCase();
+    fp.filtered = q ? fp.folders.filter(f => f.name.toLowerCase().includes(q)) : fp.folders;
+    if (fp.selected >= fp.filtered.length) fp.selected = fp.filtered.length - 1;
+    if (!fp.filtered.length) {
+      listEl.replaceChildren();
+      statusEl.textContent = q ? `Nenhuma pasta encontrada para "${searchInput.value.trim()}".` : 'Nenhuma subpasta aqui. Clique em "Abrir projeto" para usar esta pasta.';
+      statusEl.className = 'fp-status';
+      statusEl.hidden = false;
+      updateTarget();
+      return;
+    }
+    statusEl.hidden = true;
+    const rows = fp.filtered.map((f, idx) => {
+      const proj = isProjectPath(f.path);
+      const li = el('li', `fp-row${idx === fp.selected ? ' selected' : ''}${proj ? ' is-project' : ''}${f.hidden ? ' hidden-dir' : ''}`);
+      li.role = 'option';
+      li.setAttribute('aria-selected', String(idx === fp.selected));
+      li.dataset.index = String(idx);
+      li.title = f.path;
+      li.innerHTML = `<span data-icon="folder"></span><span class="name"></span>`;
+      li.querySelector('.name').textContent = f.name;
+      if (proj) li.append(el('span', 'fp-badge', 'Projeto'));
+      const go = el('span', 'fp-enter');
+      go.innerHTML = icon('chevron');
+      go.title = 'Abrir subpasta';
+      go.onclick = e => { e.stopPropagation(); loadDir(f.path); };
+      li.append(go);
+      li.onclick = () => selectIndex(idx);
+      li.ondblclick = () => loadDir(f.path);
+      return li;
+    });
+    listEl.replaceChildren(...rows);
+    paintIcons(listEl);
+    updateTarget();
+  }
+
+  function selectIndex(idx) {
+    if (!fp.filtered.length) { fp.selected = -1; updateTarget(); return; }
+    fp.selected = Math.max(-1, Math.min(idx, fp.filtered.length - 1));
+    listEl.querySelectorAll('.fp-row').forEach((row, i) => {
+      const on = i === fp.selected;
+      row.classList.toggle('selected', on);
+      row.setAttribute('aria-selected', String(on));
+      if (on) row.scrollIntoView({ block: 'nearest' });
+    });
+    updateTarget();
+  }
+
+  async function loadDir(targetPath = '', { includeRoots = false } = {}) {
+    const seq = ++fp.seq;
+    statusEl.textContent = 'Carregando pastas…';
+    statusEl.className = 'fp-status';
+    statusEl.hidden = false;
+    const qs = new URLSearchParams();
+    if (targetPath) qs.set('path', targetPath);
+    if (includeRoots) qs.set('roots', '1');
+    try {
+      const data = await api(`/api/fs/list${qs.toString() ? `?${qs}` : ''}`);
+      if (seq !== fp.seq) return;
+      fp.path = data.path;
+      fp.parent = data.parent;
+      fp.breadcrumbs = data.breadcrumbs || [];
+      fp.folders = data.folders || [];
+      fp.selected = -1;
+      if (data.shortcuts) fp.shortcuts = data.shortcuts;
+      if (data.drives) fp.drives = data.drives;
+      pathInput.value = fp.path;
+      searchInput.value = '';
+      store.set('lastPickerPath', fp.path);
+      renderSide();
+      renderCrumbs();
+      renderRecent();
+      renderList();
+    } catch (err) {
+      if (seq !== fp.seq) return;
+      // Se o último caminho salvo sumiu, tenta abrir o padrão.
+      if (targetPath && includeRoots) return loadDir('', { includeRoots: true });
+      renderList(err.message);
+    }
+  }
+
+  const onKeyDown = e => {
+    const tag = document.activeElement?.tagName;
+    const inPath = document.activeElement === pathInput;
+    const inSearch = document.activeElement === searchInput;
+    if (e.key === 'ArrowDown' && !inPath) {
+      e.preventDefault();
+      if (fp.filtered.length) selectIndex(fp.selected < fp.filtered.length - 1 ? fp.selected + 1 : 0);
+    } else if (e.key === 'ArrowUp' && !inPath) {
+      e.preventDefault();
+      if (fp.filtered.length) selectIndex(fp.selected > 0 ? fp.selected - 1 : fp.filtered.length - 1);
+    } else if (e.key === 'Enter' && !inPath && tag !== 'BUTTON') {
+      e.preventDefault();
+      if (fp.selected >= 0 && fp.filtered[fp.selected]) {
+        if (e.ctrlKey || e.metaKey) done({ path: fp.filtered[fp.selected].path });
+        else loadDir(fp.filtered[fp.selected].path);
+      } else if (fp.path) {
+        done({ path: fp.path });
+      }
+    } else if (e.key === 'Backspace' && !inPath && (!inSearch || !searchInput.value)) {
+      if (fp.parent) { e.preventDefault(); loadDir(fp.parent); }
+    }
+  };
+
+  pathForm.onsubmit = e => { e.preventDefault(); const v = pathInput.value.trim(); if (v) loadDir(v); };
+  searchInput.oninput = () => { fp.selected = -1; renderRecent(); renderList(); };
+  upBtn.onclick = () => { if (fp.parent) loadDir(fp.parent); };
+  openBtn.onclick = () => { const t = currentTarget(); if (t) done({ path: t }); };
+  closeBtn.onclick = cancelBtn.onclick = () => done(null);
+  nativeBtn.onclick = () => done({ native: true });
+  d.onclick = e => { if (e.target === d) done(null); };
+  d.addEventListener('keydown', onKeyDown);
+
+  return new Promise(resolve => {
+    finish = resolve;
+    d.addEventListener('close', () => {
+      d.removeEventListener('keydown', onKeyDown);
+      if (finish) { const r = finish; finish = null; r(null); }
+    }, { once: true });
+    paintIcons(d);
+    d.showModal();
+    searchInput.focus();
+    loadDir(store.get('lastPickerPath', ''), { includeRoots: true });
+  });
+}
+
 $('#add-project').onclick = async () => {
   const btn = $('#add-project');
   btn.disabled = true;
   try {
-    // Abre o seletor de pasta do Windows (pode aparecer atrás da janela).
-    let p = await postJson('/api/projects', { pick: true });
-    if (p.cancelled) {
-      const typed = await ask({ title: 'Nenhuma pasta escolhida', text: 'Se preferir, cole o caminho completo da pasta:', value: '', ok: 'Adicionar' });
-      if (!typed) return;
-      p = await postJson('/api/projects', { path: typed });
+    const choice = await openFolderPicker();
+    if (!choice) return;
+    let p;
+    if (choice.native) {
+      p = await postJson('/api/projects', { pick: true });
+      if (p.cancelled) {
+        const typed = await ask({ title: 'Nenhuma pasta escolhida', text: 'Se preferir, cole o caminho completo da pasta:', value: '', ok: 'Adicionar' });
+        if (!typed) return;
+        p = await postJson('/api/projects', { path: typed });
+      }
+    } else {
+      p = await postJson('/api/projects', { path: choice.path });
     }
+    rememberRecentFolder(p.path);
     await loadSidebar();
     state.closed.delete(p.id);
     newConversation(p.id);
