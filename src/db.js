@@ -46,7 +46,11 @@ db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_source ON conversat
 const s = {
   projects: db.prepare('SELECT id, name, path FROM projects ORDER BY name COLLATE NOCASE'),
   project: db.prepare('SELECT id, name, path FROM projects WHERE id = ?'),
-  projectByPath: db.prepare('SELECT id, name, path FROM projects WHERE path = ?'),
+  projectByPath: db.prepare(
+    process.platform === 'win32'
+      ? 'SELECT id, name, path FROM projects WHERE path = ? COLLATE NOCASE'
+      : 'SELECT id, name, path FROM projects WHERE path = ?',
+  ),
   addProject: db.prepare('INSERT INTO projects (name, path) VALUES (?, ?)'),
   removeProject: db.prepare('DELETE FROM projects WHERE id = ?'),
   list: db.prepare('SELECT id, title, model, project_id, updated_at FROM conversations ORDER BY updated_at DESC, id DESC'),
@@ -74,8 +78,14 @@ const s = {
 
 export const listProjects = () => s.projects.all();
 export const getProject = id => s.project.get(id);
+export const normalizeProjectPath = p => (
+  process.platform === 'win32' && typeof p === 'string'
+    ? p.replace(/^[a-z]:/, m => m.toUpperCase())
+    : p
+);
 export function addProject(name, path) {
-  return s.projectByPath.get(path) || s.project.get(Number(s.addProject.run(name, path).lastInsertRowid));
+  const normalized = normalizeProjectPath(path);
+  return s.projectByPath.get(normalized) || s.project.get(Number(s.addProject.run(name, normalized).lastInsertRowid));
 }
 export const removeProject = id => s.removeProject.run(id).changes > 0;
 
