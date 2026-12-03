@@ -144,6 +144,7 @@ test('importClaudeCode: lê .jsonl, vincula projeto, filtra /usage e evita dupli
     assert.equal(dbApi.conversations[0].messages.length, 2);
     assert.equal(dbApi.conversations[0].messages[1].tools.length, 1);
     assert.equal(dbApi.conversations[0].messages[1].meta.usage.input, 150);
+    assert.equal(dbApi.conversations[0].messages[1].meta.usage.cached, 0);
 
     // Reimportar não duplica
     const r2 = await importClaudeCode({ claudeDir: join(dir, 'claude-projects'), dbApi });

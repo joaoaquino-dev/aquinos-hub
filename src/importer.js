@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import * as defaultDb from './db.js';
 import { isZip, listZipEntries, readZipEntry } from './zip.js';
+import { claudeUsage, addUsage } from './models.js';
 
 const AGY_SUBDIRS = ['antigravity', 'antigravity-cli', 'antigravity-acp', 'antigravity-ide'];
 const TAKEOUT_GAP_MS = 30 * 60 * 1000; // 30 min entre turnos para iniciar nova conversa
@@ -167,7 +168,7 @@ export function parseClaudeCodeSession(jsonlText, fallbackId = '') {
       const u = obj.message.usage;
       const meta = obj.message.model ? {
         modelId: obj.message.model,
-        ...(u ? { usage: { input: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), output: u.output_tokens || 0 } } : {}),
+        ...(u ? { usage: claudeUsage(u) } : {}),
       } : null;
 
       const prev = messages[messages.length - 1];
@@ -178,7 +179,7 @@ export function parseClaudeCodeSession(jsonlText, fallbackId = '') {
           if (prev.meta?.usage && meta.usage) {
             prev.meta = {
               modelId: meta.modelId || prev.meta.modelId,
-              usage: { input: prev.meta.usage.input + meta.usage.input, output: prev.meta.usage.output + meta.usage.output },
+              usage: addUsage(prev.meta.usage, meta.usage),
             };
           } else prev.meta = meta;
         }
@@ -416,7 +417,7 @@ export function parseAntigravityTranscript(jsonlText) {
       const meta = (obj.model || obj.input_tokens || obj.output_tokens) ? {
         modelId: obj.model || null,
         ...((obj.input_tokens || obj.output_tokens) ? {
-          usage: { input: (obj.input_tokens || 0) + (obj.cache_read_tokens || 0), output: obj.output_tokens || 0 },
+          usage: { input: obj.input_tokens || 0, cached: obj.cache_read_tokens || 0, output: obj.output_tokens || 0 },
         } : {}),
       } : null;
 
@@ -428,7 +429,7 @@ export function parseAntigravityTranscript(jsonlText) {
           if (prev.meta?.usage && meta.usage) {
             prev.meta = {
               modelId: meta.modelId || prev.meta.modelId,
-              usage: { input: prev.meta.usage.input + meta.usage.input, output: prev.meta.usage.output + meta.usage.output },
+              usage: addUsage(prev.meta.usage, meta.usage),
             };
           } else prev.meta = meta;
         }

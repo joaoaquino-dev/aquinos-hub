@@ -73,7 +73,7 @@ test('modelo real, tokens e uso do plano', () => {
   assert.deepEqual(claudeEvents({ type: 'system', subtype: 'init', model: 'claude-haiku-5-5' }), [{ type: 'model', id: 'claude-haiku-5-5' }]);
   assert.deepEqual(claudeEvents({ type: 'assistant', message: { model: 'claude-opus-5-5', content: [] } }), [{ type: 'model', id: 'claude-opus-5-5' }]);
   assert.deepEqual(claudeEvents({ type: 'result', usage: { input_tokens: 2, cache_read_input_tokens: 10, cache_creation_input_tokens: 5, output_tokens: 7 } }),
-    [{ type: 'usage', input: 17, output: 7 }]);
+    [{ type: 'usage', input: 7, cached: 10, output: 7 }]);
   assert.deepEqual(claudeEvents({ type: 'rate_limit_event', rate_limit_info: { unifiedWindows: { five_hour: { utilization: 0.62, resetsAt: 1, status: 'allowed' } } } }),
     [{ type: 'limits', windows: { five_hour: { used: 0.62, resetsAt: 1 } } }]);
   assert.deepEqual(agyEvents({ method: 'session/update', params: { update: { sessionUpdate: 'config_option_update', configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }] } } }),

@@ -111,6 +111,10 @@ function compactInput(input) {
  * {type:'session',id} {type:'text',text} {type:'tool',id,name,title,input} {type:'tool_done',id,error,output?}
  * {type:'permission',requestId,id,name,title,input} {type:'error',message}
  */
+// Tokens novos (entrada + escrita de cache) separados do cache lido, que custa ~10% e infla a soma.
+export const claudeUsage = u => ({ input: (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0), cached: u.cache_read_input_tokens || 0, output: u.output_tokens || 0 });
+export const addUsage = (a, b) => ({ input: (a?.input || 0) + b.input, cached: (a?.cached || 0) + (b.cached || 0), output: (a?.output || 0) + b.output });
+
 export function claudeEvents(ev) {
   const out = [];
   if (ev.session_id) out.push({ type: 'session', id: ev.session_id });
@@ -119,7 +123,7 @@ export function claudeEvents(ev) {
   if (ev.type === 'assistant' && ev.message?.model) out.push({ type: 'model', id: ev.message.model });
   if (ev.type === 'result' && ev.usage) {
     const u = ev.usage;
-    out.push({ type: 'usage', input: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), output: u.output_tokens || 0 });
+    out.push({ type: 'usage', ...claudeUsage(u) });
   }
   // Uso do plano (janela de 5h e semanal), em fração de 0 a 1.
   if (ev.type === 'rate_limit_event' && ev.rate_limit_info?.unifiedWindows) {
@@ -180,8 +184,8 @@ function killTree(child) {
 }
 
 // Sobe o CLI (sem shell), entrega cada linha JSON do stdout em onJson e mata o processo se o signal disparar.
-function start(bin, args, cwd, signal, onJson) {
-  const child = spawn(bin, args, { cwd, env: cleanEnv(), windowsHide: true });
+function start(bin, args, cwd, signal, onJson, env = cleanEnv()) {
+  const child = spawn(bin, args, { cwd, env, windowsHide: true });
   let buf = '', stderr = '';
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', chunk => {
@@ -210,7 +214,7 @@ function start(bin, args, cwd, signal, onJson) {
   return { child, write, done };
 }
 
-async function runClaude({ cwd, session, variant, effort, mode, prompt, addDirs = [], mcpConfigPath = null, emit, askPermission, onInjectReady, signal }) {
+async function runClaude({ cwd, session, variant, effort, mode, prompt, addDirs = [], mcpConfigPath = null, claudeAiConnectors = false, emit, askPermission, onInjectReady, signal }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--permission-mode', mode];
   if (variant) args.push('--model', variant);
@@ -219,6 +223,8 @@ async function runClaude({ cwd, session, variant, effort, mode, prompt, addDirs 
   if (mcpConfigPath) args.push('--mcp-config', mcpConfigPath);
   for (const d of addDirs) args.push('--add-dir', d);
   let error = null;
+  // Conectores da conta claude.ai (Gmail, Neon...) entram em todo prompt; os MCPs locais seguem ativos.
+  const env = claudeAiConnectors ? cleanEnv() : { ...cleanEnv(), ENABLE_CLAUDEAI_MCP_SERVERS: 'false' };
   const p = start(CLAUDE_BIN, args, cwd, signal, async ev => {
     if (ev.type === 'result') p.child.stdin.end();
     if (ev.type === 'control_request' && ev.request?.subtype !== 'can_use_tool') {
@@ -284,7 +290,7 @@ async function runGemini({ cwd, session, variant, effort, mode, prompt, mcpServe
     if (mode !== 'default') await call('session/set_mode', { sessionId, modeId: mode });
     live = true;
     const { usage: u } = await call('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] }) || {};
-    if (u) emit({ type: 'usage', input: (u.inputTokens || 0) + (u.cachedReadTokens || 0) + (u.cachedWriteTokens || 0), output: (u.outputTokens || 0) + (u.thoughtTokens || 0) });
+    if (u) emit({ type: 'usage', input: (u.inputTokens || 0) + (u.cachedWriteTokens || 0), cached: u.cachedReadTokens || 0, output: (u.outputTokens || 0) + (u.thoughtTokens || 0) });
   } finally {
     killTree(p.child);
   }
@@ -296,7 +302,7 @@ async function runGemini({ cwd, session, variant, effort, mode, prompt, mcpServe
  * onEvent(evento) recebe texto e ferramentas; askPermission(evento) → Promise<boolean>.
  * Resolve com {text, sessionId, tools}.
  */
-export async function run({ model, variant, effort, mode = 'default', history, message, session, cwd, addDirs, mcpConfigPath, mcpServers, onEvent, askPermission, onInjectReady, signal }) {
+export async function run({ model, variant, effort, mode = 'default', history, message, session, cwd, addDirs, mcpConfigPath, mcpServers, claudeAiConnectors, onEvent, askPermission, onInjectReady, signal }) {
   const resume = session && SESSION_RE.test(session) ? session : null;
   const prompt = buildPrompt(resume ? missedTurns(history, model) : history, message);
   let text = '', sessionId = resume, modelId = null, usage = null;
@@ -305,7 +311,7 @@ export async function run({ model, variant, effort, mode = 'default', history, m
     if (e.type === 'session') { sessionId = e.id; return; }
     if (e.type === 'result') { if (text) return; e = { type: 'text', text: e.text }; }
     if (e.type === 'model') { modelId = e.id; e.mismatch = isMismatch(variant, e.id); }
-    if (e.type === 'usage') usage = { input: (usage?.input || 0) + e.input, output: (usage?.output || 0) + e.output };
+    if (e.type === 'usage') usage = addUsage(usage, e);
     if (e.type === 'text') text += e.text;
     if (e.type === 'tool' && tools.has(e.id)) return; // o mesmo tool_use chega de novo em mensagens repetidas
     if (e.type === 'tool') tools.set(e.id, { name: e.name, title: e.title, status: 'running', input: compactInput(e.input) });
@@ -324,7 +330,7 @@ export async function run({ model, variant, effort, mode = 'default', history, m
   };
   const modeName = MODES.find(m => m.id === mode)?.[model] || 'default';
   const runner = model === 'claude' ? runClaude : runGemini;
-  await runner({ cwd, session: resume, variant, effort, mode: modeName, prompt, addDirs, mcpConfigPath, mcpServers, emit, askPermission: ask, onInjectReady, signal });
+  await runner({ cwd, session: resume, variant, effort, mode: modeName, prompt, addDirs, mcpConfigPath, mcpServers, claudeAiConnectors, emit, askPermission: ask, onInjectReady, signal });
   // O agy encerra o turno logo depois de uma ação negada, deixando ferramentas sem fim.
   for (const t of tools.values()) if (t.status === 'running') t.status = 'stopped';
   return { text, sessionId, tools: [...tools.values()], meta: { modelId, requested: variant || null, mismatch: isMismatch(variant, modelId), usage } };
