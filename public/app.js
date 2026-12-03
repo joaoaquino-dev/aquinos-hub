@@ -486,10 +486,11 @@ for (const k of ['chats', 'projects']) $(`#${k}-toggle`).onclick = () => {
 document.addEventListener('keydown', async e => {
   if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'r' || e.altKey) return;
   e.preventDefault();
-  try { await fetch('/api/restart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); } catch {}
-  for (let i = 0; i < 50; i++) {
-    await new Promise(r => setTimeout(r, 200));
-    try { if ((await fetch('/api/models')).ok) break; } catch {}
+  const r = await fetch('/api/restart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => null);
+  // espera o servidor velho cair e o novo responder; sem supervisor (409) só recarrega
+  for (let i = 0, down = !r?.ok; i < 50; i++) {
+    await new Promise(res => setTimeout(res, 200));
+    try { if ((await fetch('/api/models')).ok && down) break; } catch { down = true; }
   }
   location.reload();
 });
