@@ -114,6 +114,7 @@
       </header>
       <div class="settings-tabs" role="tablist">
         <button class="settings-tab active" type="button" role="tab" data-tab="notifications" aria-selected="true">Notificações</button>
+        <button class="settings-tab" type="button" role="tab" data-tab="extensions" aria-selected="false">Extensões</button>
         <button class="settings-tab" type="button" role="tab" data-tab="import" aria-selected="false">Importar histórico</button>
       </div>
       <div class="settings-body">
@@ -177,6 +178,76 @@
               <input id="pref-onlyBackground" class="switch" type="checkbox">
             </label>
           </div>
+        </div>
+
+        <div class="settings-panel" data-panel="extensions" hidden>
+          <p class="settings-intro">Gerencie conectores MCP, skills (<code class="mono">SKILL.md</code>) e plugins para Claude Code e Antigravity.</p>
+          <div class="ext-subtabs" role="tablist">
+            <button class="ext-subtab active" type="button" data-ext="connectors">Conectores (MCP)</button>
+            <button class="ext-subtab" type="button" data-ext="skills">Skills</button>
+            <button class="ext-subtab" type="button" data-ext="plugins">Plugins</button>
+          </div>
+
+          <section class="ext-view" data-ext-panel="connectors">
+            <div class="ext-presets" id="ext-presets"></div>
+            <form id="ext-conn-form" class="ext-form">
+              <div class="ext-row">
+                <input id="conn-name" type="text" placeholder="Nome (ex.: playwright)" required autocomplete="off">
+                <select id="conn-transport" title="Transporte">
+                  <option value="stdio">stdio (comando)</option>
+                  <option value="http">http (URL)</option>
+                  <option value="sse">sse (URL)</option>
+                </select>
+              </div>
+              <div class="ext-row" id="conn-stdio-row">
+                <input id="conn-cmd" type="text" class="mono" placeholder="Comando (ex.: npx)" autocomplete="off">
+                <input id="conn-args" type="text" class="mono" placeholder="Argumentos (ex.: -y @playwright/mcp@latest)" autocomplete="off">
+              </div>
+              <div class="ext-row" id="conn-url-row" hidden>
+                <input id="conn-url" type="url" class="mono" placeholder="https://servidor-mcp.exemplo/mcp" autocomplete="off">
+              </div>
+              <div class="ext-row ext-row-foot">
+                <label class="ext-check"><input id="conn-claude" type="checkbox" checked> Claude</label>
+                <label class="ext-check"><input id="conn-gemini" type="checkbox" checked> Antigravity</label>
+                <span class="grow"></span>
+                <button class="btn allow" type="submit">Salvar conector</button>
+              </div>
+            </form>
+            <div id="ext-conn-list" class="ext-list"></div>
+          </section>
+
+          <section class="ext-view" data-ext-panel="skills" hidden>
+            <form id="ext-skill-form" class="ext-form">
+              <div class="ext-row">
+                <input id="skill-name" type="text" placeholder="Nome da skill (ex.: revisao-pr)" required autocomplete="off">
+                <input id="skill-desc" type="text" placeholder="Descrição curta (quando usar)" autocomplete="off">
+              </div>
+              <textarea id="skill-body" rows="4" placeholder="Instruções em Markdown para o agente..."></textarea>
+              <div class="ext-row ext-row-foot">
+                <label class="ext-check"><input id="skill-claude" type="checkbox" checked> Claude</label>
+                <label class="ext-check"><input id="skill-gemini" type="checkbox" checked> Antigravity</label>
+                <label class="ext-check"><input id="skill-project" type="checkbox"> Projeto atual</label>
+                <span class="grow"></span>
+                <button id="skill-reset" class="btn ghost" type="button" hidden>Cancelar edição</button>
+                <button class="btn allow" type="submit">Salvar skill</button>
+              </div>
+            </form>
+            <div id="ext-skill-list" class="ext-list"></div>
+          </section>
+
+          <section class="ext-view" data-ext-panel="plugins" hidden>
+            <form id="ext-plugin-form" class="ext-form">
+              <div class="ext-row">
+                <select id="plugin-ai" title="IA">
+                  <option value="claude">Claude Code</option>
+                  <option value="gemini">Antigravity</option>
+                </select>
+                <input id="plugin-spec" type="text" class="mono" placeholder="Nome, repositório ou caminho do plugin" required autocomplete="off">
+                <button id="plugin-install-btn" class="btn allow" type="submit">Instalar</button>
+              </div>
+            </form>
+            <div id="ext-plugin-list" class="ext-list"></div>
+          </section>
         </div>
 
         <div class="settings-panel" data-panel="import" hidden>

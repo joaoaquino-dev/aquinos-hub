@@ -617,6 +617,36 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
 .settings-body { padding: 18px 20px 22px; overflow-y: auto; display: grid; gap: 16px; }
 .settings-panel { display: grid; gap: 16px; }
 .settings-panel[hidden] { display: none; }
+.ext-subtabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.ext-subtab {
+  padding: 5px 12px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--bg); color: var(--muted); font-size: 12.5px; font-weight: 500;
+}
+.ext-subtab:hover { background: var(--hover); color: var(--text); }
+.ext-subtab.active { background: color-mix(in srgb, var(--accent) 14%, var(--bg)); border-color: var(--accent); color: var(--accent); }
+.ext-view { display: grid; gap: 12px; }
+.ext-view[hidden] { display: none; }
+.ext-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.ext-preset { padding: 4px 10px; font-size: 12px; }
+.ext-form { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
+.ext-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ext-row[hidden] { display: none; }
+.ext-form input[type="text"], .ext-form input[type="url"], .ext-form select, .ext-form textarea {
+  flex: 1; min-width: 140px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface); color: var(--text); font-size: 13px;
+}
+.ext-form textarea { width: 100%; resize: vertical; }
+.ext-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer; }
+.ext-list { display: grid; gap: 8px; }
+.ext-item {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
+}
+.ext-item.ext-external { opacity: .82; }
+.ext-item-info { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.ext-item-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13.5px; }
+.ext-item-sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ext-tag { padding: 1px 7px; border-radius: 999px; font-size: 11px; border: 1px solid var(--border); color: var(--muted); background: var(--surface); }
 .notify-banner {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
   padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg);

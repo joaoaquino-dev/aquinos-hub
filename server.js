@@ -10,6 +10,12 @@ import { listFolders } from './src/fs.js';
 import { getUsage, invalidateUsage } from './src/usage.js';
 import { scanLocalSources, importClaudeCode, importClaudeExport, importAntigravity, importGeminiTakeout } from './src/importer.js';
 import { MODELS, MODES, EFFORTS, isModel, isVariant, isMode, isEffort, run, scopeTitle } from './src/models.js';
+import { fallbackTitle, generateTitle } from './src/titles.js';
+import {
+  listConnectors, upsertConnector, toggleConnector, deleteConnector, getMcpForModel,
+  listSkills, readSkill, saveSkill, deleteSkill,
+  listPlugins, togglePlugin, installPlugin, uninstallPlugin,
+} from './src/extensions.js';
 
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.PORT) || 3777;
@@ -61,9 +67,11 @@ async function chat(req, res) {
   const cwd = project ? project.path : SCRATCH;
   if (!(await isDir(cwd))) return json(res, 400, { error: `pasta não existe mais: ${cwd}` });
 
+  const isNew = !id;
   const history = id ? db.getMessages(id) : [];
   const text = files.length ? `${message}\n\nArquivos anexados:\n${files.map(f => `- ${f}`).join('\n')}` : message;
-  if (!id) id = db.createConversation(message.trim().split('\n')[0].slice(0, 60), model, projectId);
+  const initialTitle = isNew ? fallbackTitle(message) : conv.title;
+  if (!id) id = db.createConversation(initialTitle, model, projectId);
   db.addMessage(id, 'user', text);
   db.touchConversation(id, model);
 
@@ -81,12 +89,15 @@ async function chat(req, res) {
 
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
   const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-  send('start', { conversationId: id, model, projectId, runId, supportsSteer: model === 'claude' });
+  send('start', { conversationId: id, model, projectId, title: initialTitle, runId, supportsSteer: model === 'claude' });
   try {
+    const mcp = getMcpForModel(model);
     const result = await run({
       model, variant, effort, mode, history, message: text, cwd,
       session: conv?.[`${model}_session`],
       addDirs: files.length ? [UPLOADS] : [],
+      mcpConfigPath: mcp.configPath,
+      mcpServers: mcp.servers,
       onInjectReady: fn => { runEntry.inject = fn; },
       onEvent: e => {
         if (e.type === 'limits') invalidateUsage(); // o plano mudou: a próxima consulta busca de novo
@@ -104,6 +115,14 @@ async function chat(req, res) {
     if (result.sessionId) db.setSession(id, model, result.sessionId);
     db.addMessage(id, 'assistant', result.text, model, result.tools, result.meta);
     db.touchConversation(id, model);
+    if (isNew && !abort.signal.aborted) {
+      const smartTitle = await generateTitle({ userMessage: message, assistantReply: result.text, cwd }).catch(() => null);
+      const latest = db.getConversation(id);
+      if (smartTitle && latest && latest.title === initialTitle) {
+        db.renameConversation(id, smartTitle);
+        if (!res.writableEnded) send('title', { conversationId: id, title: smartTitle });
+      }
+    }
     send('end', { conversationId: id });
   } catch (err) {
     if (!abort.signal.aborted) send('error', { message: err.message });
@@ -232,9 +251,65 @@ export function createServer() {
     }
     const conv = pathname.match(/^\/api\/conversations\/(\d+)$/);
     const proj = pathname.match(/^\/api\/projects\/(\d+)$/);
+    const connMatch = pathname.match(/^\/api\/extensions\/connectors\/([^/]+)$/);
+    const skillMatch = pathname.match(/^\/api\/extensions\/skills\/([^/]+)$/);
     try {
       if (method === 'GET' && pathname === '/api/models') return json(res, 200, { models: MODELS, efforts: EFFORTS, modes: MODES.map(({ id, name }) => ({ id, name })) });
       if (method === 'GET' && pathname === '/api/usage') return json(res, 200, await getUsage({ force: searchParams.has('force') }));
+      if (method === 'GET' && pathname === '/api/extensions/connectors') return json(res, 200, listConnectors());
+      if (method === 'POST' && pathname === '/api/extensions/connectors') {
+        try { return json(res, 200, upsertConnector(await readJson(req))); }
+        catch (e) { return json(res, 400, { error: e.message }); }
+      }
+      if (connMatch && method === 'PATCH') {
+        const { enabled } = await readJson(req);
+        const updated = toggleConnector(decodeURIComponent(connMatch[1]), enabled);
+        return updated ? json(res, 200, updated) : json(res, 404, { error: 'conector não encontrado' });
+      }
+      if (connMatch && method === 'DELETE') {
+        return deleteConnector(decodeURIComponent(connMatch[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'conector não encontrado' });
+      }
+      if (method === 'GET' && pathname === '/api/extensions/skills') {
+        const pid = searchParams.get('projectId') ? Number(searchParams.get('projectId')) : null;
+        const projPath = pid ? db.getProject(pid)?.path : null;
+        return json(res, 200, { skills: listSkills({ projectPath: projPath }) });
+      }
+      if (skillMatch && method === 'GET') {
+        const pid = searchParams.get('projectId') ? Number(searchParams.get('projectId')) : null;
+        const projPath = pid ? db.getProject(pid)?.path : null;
+        try {
+          const sk = readSkill({ slug: decodeURIComponent(skillMatch[1]), scope: searchParams.get('scope') || undefined, projectPath: projPath });
+          return sk ? json(res, 200, sk) : json(res, 404, { error: 'skill não encontrada' });
+        } catch (e) { return json(res, 400, { error: e.message }); }
+      }
+      if (method === 'POST' && pathname === '/api/extensions/skills') {
+        const body = await readJson(req);
+        const projPath = body.projectId ? db.getProject(Number(body.projectId))?.path : null;
+        try { return json(res, 200, saveSkill({ ...body, projectPath: projPath })); }
+        catch (e) { return json(res, 400, { error: e.message }); }
+      }
+      if (skillMatch && method === 'DELETE') {
+        const pid = searchParams.get('projectId') ? Number(searchParams.get('projectId')) : null;
+        const projPath = pid ? db.getProject(pid)?.path : null;
+        const scopes = searchParams.get('scopes') ? searchParams.get('scopes').split(',') : ['claude', 'gemini', 'project'];
+        try {
+          return deleteSkill({ slug: decodeURIComponent(skillMatch[1]), scopes, projectPath: projPath })
+            ? json(res, 200, { ok: true }) : json(res, 404, { error: 'skill não encontrada' });
+        } catch (e) { return json(res, 400, { error: e.message }); }
+      }
+      if (method === 'GET' && pathname === '/api/extensions/plugins') return json(res, 200, await listPlugins());
+      if (method === 'POST' && pathname === '/api/extensions/plugins/install') {
+        try { return json(res, 200, await installPlugin(await readJson(req))); }
+        catch (e) { return json(res, 400, { error: e.message }); }
+      }
+      if (method === 'POST' && pathname === '/api/extensions/plugins/toggle') {
+        try { return json(res, 200, await togglePlugin(await readJson(req))); }
+        catch (e) { return json(res, 400, { error: e.message }); }
+      }
+      if (method === 'POST' && pathname === '/api/extensions/plugins/uninstall') {
+        try { return json(res, 200, await uninstallPlugin(await readJson(req))); }
+        catch (e) { return json(res, 400, { error: e.message }); }
+      }
       if (method === 'GET' && pathname === '/api/import/scan') return json(res, 200, scanLocalSources());
       if (method === 'POST' && pathname === '/api/import/local') return await handleImportLocal(req, res);
       if (method === 'POST' && pathname === '/api/import/file') return await handleImportFile(req, res);

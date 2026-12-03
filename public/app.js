@@ -844,7 +844,258 @@ function setSettingsTab(tab) {
   document.querySelectorAll('#settings .settings-panel').forEach(p => { p.hidden = p.dataset.panel !== tab; });
   if (tab === 'import') scanImports();
   if (tab === 'notifications') renderNotifySettings();
+  if (tab === 'extensions') loadExtensions(activeExtTab);
 }
+
+// ---------- extensões (conectores MCP, skills, plugins) ----------
+let activeExtTab = 'connectors';
+let editingSkillSlug = null;
+
+function setExtTab(name) {
+  activeExtTab = name;
+  document.querySelectorAll('.ext-subtab').forEach(b => b.classList.toggle('active', b.dataset.ext === name));
+  document.querySelectorAll('.ext-view').forEach(v => { v.hidden = v.dataset.extPanel !== name; });
+  loadExtensions(name);
+}
+document.querySelectorAll('.ext-subtab').forEach(b => { b.onclick = () => setExtTab(b.dataset.ext); });
+
+function activeProjectIdForExt() {
+  return state.current?.project_id ?? state.newProjectId ?? null;
+}
+
+async function loadExtensions(tab = activeExtTab) {
+  if (tab === 'connectors') await loadConnectorsUi();
+  if (tab === 'skills') await loadSkillsUi();
+  if (tab === 'plugins') await loadPluginsUi();
+}
+
+$('#conn-transport').onchange = () => {
+  const isStdio = $('#conn-transport').value === 'stdio';
+  $('#conn-stdio-row').hidden = !isStdio;
+  $('#conn-url-row').hidden = isStdio;
+};
+
+async function loadConnectorsUi() {
+  const listEl = $('#ext-conn-list'), presetsEl = $('#ext-presets');
+  listEl.replaceChildren(el('p', 'usage-note', 'Carregando conectores…'));
+  try {
+    const data = await api('/api/extensions/connectors');
+    presetsEl.replaceChildren(...(data.presets || []).map(p => {
+      const b = el('button', 'btn ghost ext-preset', `+ ${p.label}`);
+      b.type = 'button';
+      b.title = p.description;
+      b.onclick = () => {
+        $('#conn-name').value = p.name;
+        $('#conn-transport').value = p.transport || 'stdio';
+        $('#conn-transport').onchange();
+        $('#conn-cmd').value = p.command || '';
+        $('#conn-args').value = (p.args || []).join(' ');
+        $('#conn-url').value = p.url || '';
+        $('#conn-name').focus();
+      };
+      return b;
+    }));
+    const rows = [];
+    for (const c of data.hub || []) {
+      const row = el('div', 'ext-item');
+      const info = el('div', 'ext-item-info');
+      const head = el('div', 'ext-item-head');
+      head.append(el('strong', null, c.name), el('span', 'fp-badge', c.transport));
+      for (const t of c.targets || []) head.append(el('span', 'ext-tag', t === 'claude' ? 'Claude' : 'Antigravity'));
+      const sub = el('div', 'ext-item-sub mono', c.transport === 'stdio' ? `${c.command} ${(c.args || []).join(' ')}`.trim() : c.url);
+      info.append(head, sub);
+      const sw = el('input', 'switch');
+      sw.type = 'checkbox';
+      sw.checked = c.enabled !== false;
+      sw.title = 'Ativar ou desativar conector';
+      sw.onchange = async () => {
+        try { await postJson(`/api/extensions/connectors/${encodeURIComponent(c.name)}`, { enabled: sw.checked }, 'PATCH'); }
+        catch (err) { sw.checked = !sw.checked; toast(err.message, 'error'); }
+      };
+      const del = el('button', 'icon-btn');
+      del.type = 'button'; del.title = del.ariaLabel = 'Remover conector'; del.innerHTML = icon('x');
+      del.onclick = async () => {
+        await api(`/api/extensions/connectors/${encodeURIComponent(c.name)}`, { method: 'DELETE' });
+        toast(`Conector "${c.name}" removido`);
+        loadConnectorsUi();
+      };
+      row.append(info, sw, del);
+      rows.push(row);
+    }
+    for (const c of data.external || []) {
+      const row = el('div', 'ext-item ext-external');
+      const info = el('div', 'ext-item-info');
+      const head = el('div', 'ext-item-head');
+      head.append(el('strong', null, c.name), el('span', 'ext-tag', c.source === 'claude-cli' ? 'Claude CLI' : 'Antigravity CLI'));
+      const sub = el('div', 'ext-item-sub mono', c.url || `${c.command} ${(c.args || []).join(' ')}`.trim());
+      info.append(head, sub);
+      row.append(info);
+      rows.push(row);
+    }
+    listEl.replaceChildren(...(rows.length ? rows : [el('p', 'usage-note', 'Nenhum conector MCP configurado ainda. Use um preset acima ou adicione manualmente.')]));
+  } catch (err) {
+    listEl.replaceChildren(el('p', 'usage-note warn', err.message));
+  }
+}
+
+$('#ext-conn-form').onsubmit = async e => {
+  e.preventDefault();
+  const targets = [$('#conn-claude').checked && 'claude', $('#conn-gemini').checked && 'gemini'].filter(Boolean);
+  const transport = $('#conn-transport').value;
+  try {
+    await postJson('/api/extensions/connectors', {
+      name: $('#conn-name').value.trim(),
+      transport,
+      command: $('#conn-cmd').value.trim(),
+      args: $('#conn-args').value.trim(),
+      url: $('#conn-url').value.trim(),
+      targets,
+    });
+    $('#ext-conn-form').reset();
+    $('#conn-claude').checked = $('#conn-gemini').checked = true;
+    $('#conn-transport').onchange();
+    toast('Conector salvo! Será aplicado na próxima mensagem.');
+    loadConnectorsUi();
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+};
+
+async function loadSkillsUi() {
+  const listEl = $('#ext-skill-list');
+  const pid = activeProjectIdForExt();
+  $('#skill-project').disabled = !pid;
+  listEl.replaceChildren(el('p', 'usage-note', 'Carregando skills…'));
+  try {
+    const qs = pid ? `?projectId=${pid}` : '';
+    const { skills } = await api(`/api/extensions/skills${qs}`);
+    const rows = skills.map(sk => {
+      const row = el('div', 'ext-item');
+      const info = el('div', 'ext-item-info');
+      const head = el('div', 'ext-item-head');
+      head.append(el('strong', null, sk.name));
+      for (const sc of sk.scopes || []) head.append(el('span', 'ext-tag', sc === 'claude' ? 'Claude' : sc === 'gemini' ? 'Antigravity' : 'Projeto'));
+      info.append(head, el('div', 'ext-item-sub', sk.description || sk.slug));
+      const edit = el('button', 'btn ghost queue-now', 'Editar');
+      edit.type = 'button';
+      edit.onclick = async () => {
+        try {
+          const full = await api(`/api/extensions/skills/${encodeURIComponent(sk.slug)}${qs}`);
+          editingSkillSlug = full.slug;
+          $('#skill-name').value = full.name;
+          $('#skill-desc').value = full.description || '';
+          $('#skill-body').value = full.body || '';
+          $('#skill-claude').checked = sk.scopes.includes('claude');
+          $('#skill-gemini').checked = sk.scopes.includes('gemini');
+          $('#skill-project').checked = sk.scopes.includes('project');
+          $('#skill-reset').hidden = false;
+          $('#skill-body').focus();
+        } catch (err) { toast(err.message, 'error'); }
+      };
+      const del = el('button', 'icon-btn');
+      del.type = 'button'; del.title = del.ariaLabel = 'Remover skill'; del.innerHTML = icon('x');
+      del.onclick = async () => {
+        if (!await ask({ title: `Remover skill "${sk.name}"?`, text: 'O arquivo SKILL.md será apagado dos escopos selecionados.', ok: 'Remover', danger: true })) return;
+        await api(`/api/extensions/skills/${encodeURIComponent(sk.slug)}?scopes=${sk.scopes.join(',')}${pid ? `&projectId=${pid}` : ''}`, { method: 'DELETE' });
+        toast(`Skill "${sk.name}" removida`);
+        loadSkillsUi();
+      };
+      row.append(info, edit, del);
+      return row;
+    });
+    listEl.replaceChildren(...(rows.length ? rows : [el('p', 'usage-note', 'Nenhuma skill encontrada.')]));
+  } catch (err) {
+    listEl.replaceChildren(el('p', 'usage-note warn', err.message));
+  }
+}
+
+$('#skill-reset').onclick = () => {
+  editingSkillSlug = null;
+  $('#ext-skill-form').reset();
+  $('#skill-claude').checked = $('#skill-gemini').checked = true;
+  $('#skill-reset').hidden = true;
+};
+
+$('#ext-skill-form').onsubmit = async e => {
+  e.preventDefault();
+  const targets = [$('#skill-claude').checked && 'claude', $('#skill-gemini').checked && 'gemini', $('#skill-project').checked && 'project'].filter(Boolean);
+  try {
+    await postJson('/api/extensions/skills', {
+      slug: editingSkillSlug || undefined,
+      name: $('#skill-name').value.trim(),
+      description: $('#skill-desc').value.trim(),
+      body: $('#skill-body').value,
+      targets,
+      projectId: activeProjectIdForExt(),
+    });
+    editingSkillSlug = null;
+    $('#ext-skill-form').reset();
+    $('#skill-claude').checked = $('#skill-gemini').checked = true;
+    $('#skill-reset').hidden = true;
+    toast('Skill salva com sucesso!');
+    loadSkillsUi();
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+};
+
+async function loadPluginsUi() {
+  const listEl = $('#ext-plugin-list');
+  listEl.replaceChildren(el('p', 'usage-note', 'Consultando plugins nos CLIs…'));
+  try {
+    const data = await api('/api/extensions/plugins');
+    const all = [...(data.claude || []), ...(data.gemini || [])];
+    const rows = all.map(p => {
+      const row = el('div', 'ext-item');
+      const info = el('div', 'ext-item-info');
+      const head = el('div', 'ext-item-head');
+      head.append(el('strong', null, p.name), el('span', 'ext-tag', p.ai === 'claude' ? 'Claude' : 'Antigravity'));
+      if (p.version) head.append(el('span', 'ext-tag mono', p.version));
+      const sub = el('div', 'ext-item-sub', [p.section, p.scope, p.components].filter(Boolean).join(' · ') || p.source || '');
+      info.append(head, sub);
+      const sw = el('input', 'switch');
+      sw.type = 'checkbox';
+      sw.checked = !!p.enabled;
+      sw.onchange = async () => {
+        sw.disabled = true;
+        try { await postJson('/api/extensions/plugins/toggle', { ai: p.ai, name: p.id, enabled: sw.checked }); toast(`Plugin "${p.name}" ${sw.checked ? 'ativado' : 'desativado'}`); }
+        catch (err) { sw.checked = !sw.checked; toast(err.message, 'error'); }
+        sw.disabled = false;
+      };
+      const del = el('button', 'icon-btn');
+      del.type = 'button'; del.title = del.ariaLabel = 'Desinstalar plugin'; del.innerHTML = icon('x');
+      del.onclick = async () => {
+        if (!await ask({ title: `Desinstalar "${p.name}"?`, text: 'O plugin será removido do CLI correspondente.', ok: 'Desinstalar', danger: true })) return;
+        try { await postJson('/api/extensions/plugins/uninstall', { ai: p.ai, name: p.id }); toast(`Plugin "${p.name}" removido`); loadPluginsUi(); }
+        catch (err) { toast(err.message, 'error'); }
+      };
+      row.append(info, sw, del);
+      return row;
+    });
+    const notes = [];
+    if (data.errors?.claude) notes.push(el('p', 'usage-note warn', `Claude: ${data.errors.claude}`));
+    if (data.errors?.gemini) notes.push(el('p', 'usage-note warn', `Antigravity: ${data.errors.gemini}`));
+    listEl.replaceChildren(...notes, ...(rows.length ? rows : [el('p', 'usage-note', 'Nenhum plugin instalado.')]));
+  } catch (err) {
+    listEl.replaceChildren(el('p', 'usage-note warn', err.message));
+  }
+}
+
+$('#ext-plugin-form').onsubmit = async e => {
+  e.preventDefault();
+  const btn = $('#plugin-install-btn');
+  btn.disabled = true;
+  try {
+    await postJson('/api/extensions/plugins/install', { ai: $('#plugin-ai').value, spec: $('#plugin-spec').value.trim() });
+    $('#plugin-spec').value = '';
+    toast('Plugin instalado com sucesso!');
+    loadPluginsUi();
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+  }
+};
 
 function renderNotifySettings() {
   const banner = $('#notify-banner');
@@ -1478,6 +1729,7 @@ async function send(queuedPayload = null, targetConv = null) {
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `erro ${res.status}`);
     for await (const { event, data } of sse(res)) {
       if (event === 'start' && data.runId) run.runId = data.runId;
+      if (event === 'start' && data.title) run.title = data.title;
       if (event === 'start' && run.convId == null) {
         const pendingQueue = state.queues.get(run.key);
         if (pendingQueue) { state.queues.delete(run.key); state.queues.set(data.conversationId, pendingQueue); }
@@ -1501,6 +1753,14 @@ async function send(queuedPayload = null, targetConv = null) {
       if (event === 'model') { Object.assign(meta, { modelId: data.id, mismatch: data.mismatch }); a.setMeta(meta); }
       if (event === 'usage') { meta.usage = { input: (meta.usage?.input || 0) + data.input, output: (meta.usage?.output || 0) + data.output }; a.setMeta(meta); }
       if (event === 'limits') loadUsage();
+      if (event === 'title' && data.title) {
+        run.title = data.title;
+        if (state.current?.id === data.conversationId) {
+          state.current.title = data.title;
+          renderHeader();
+        }
+        loadSidebar();
+      }
       if (event === 'tool') {
         a.addTool(data);
         if (!run.activity.some(x => x.id === data.id)) {
