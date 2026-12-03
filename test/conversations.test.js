@@ -72,3 +72,22 @@ test('PATCH /api/conversations/:id valida projeto inexistente, título e corpo v
   assert.equal(renamed.status, 200);
   assert.equal(db.getConversation(convId).title, 'Renomeada');
 });
+
+test('PATCH /api/projects/:id renomeia só o nome do projeto', async () => {
+  const p = db.addProject('nome-velho', join(dataDir, 'ren'));
+  const res = await fetch(`${base}/api/projects/${p.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: ' Novo nome ' }) });
+  assert.equal(res.status, 200);
+  assert.equal(db.getProject(p.id).name, 'Novo nome');
+  assert.equal(db.getProject(p.id).path, p.path);
+  const bad = await fetch(`${base}/api/projects/${p.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"name":"  "}' });
+  assert.equal(bad.status, 400);
+});
+
+test('PATCH pinned fixa a conversa no topo da lista', async () => {
+  const old = db.createConversation('Antiga fixada', 'claude', null);
+  db.createConversation('Mais nova', 'claude', null);
+  assert.equal((await patch(`/api/conversations/${old}`, { pinned: true })).status, 200);
+  assert.equal(db.listConversations()[0].id, old);
+  await patch(`/api/conversations/${old}`, { pinned: false });
+  assert.equal(db.getConversation(old).pinned, 0);
+});

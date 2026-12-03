@@ -416,6 +416,11 @@ export function createServer() {
       }
       if (method === 'GET' && pathname === '/api/projects') return json(res, 200, db.listProjects());
       if (method === 'POST' && pathname === '/api/projects') return await addProject(req, res);
+      if (proj && method === 'PATCH') {
+        const { name } = await readJson(req);
+        if (typeof name !== 'string' || !name.trim()) return json(res, 400, { error: 'nome vazio' });
+        return db.renameProject(Number(proj[1]), name.trim().slice(0, 80)) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'projeto não encontrado' });
+      }
       if (proj && method === 'DELETE') return db.removeProject(Number(proj[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'projeto não encontrado' });
       if (method === 'GET' && pathname === '/api/search') return json(res, 200, db.searchConversations(searchParams.get('q')));
     if (method === 'GET' && pathname === '/api/conversations') return json(res, 200, db.listConversations());
@@ -430,11 +435,13 @@ export function createServer() {
         const convId = Number(conv[1]);
         const hasTitle = Object.hasOwn(body, 'title');
         const hasProject = Object.hasOwn(body, 'projectId');
-        if (!hasTitle && !hasProject) return json(res, 400, { error: 'nada para atualizar' });
+        const hasPinned = typeof body.pinned === 'boolean';
+        if (!hasTitle && !hasProject && !hasPinned) return json(res, 400, { error: 'nada para atualizar' });
         if (hasTitle) {
           if (typeof body.title !== 'string' || !body.title.trim()) return json(res, 400, { error: 'título vazio' });
           if (!db.renameConversation(convId, body.title.trim().slice(0, 120))) return json(res, 404, { error: 'conversa não encontrada' });
         }
+        if (hasPinned && !db.pinConversation(convId, body.pinned)) return json(res, 404, { error: 'conversa não encontrada' });
         if (hasProject) {
           const targetProjectId = body.projectId === null ? null : Number(body.projectId);
           if (targetProjectId !== null && (!Number.isInteger(targetProjectId) || targetProjectId <= 0 || !db.getProject(targetProjectId))) {
