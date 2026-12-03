@@ -58,6 +58,9 @@ const state = {
   viewKey: null,           // key temporária quando a conversa nova recém-enviada ainda está visível antes do 'start'
   openSeq: 0,              // evita corrida ao clicar rápido entre conversas
   unread: new Set(),       // conversas que receberam resposta/erro em segundo plano
+  activityOpen: false,     // painel expansível de execução aberto/fechado
+  activityItems: [],       // ferramentas da execução atual ou última execução na conversa aberta
+  activityDismissed: false,
 };
 let pendingSeq = 0;
 const currentRun = () => (state.current ? state.runs.get(state.current.id) : state.viewKey ? state.runs.get(state.viewKey) : null) || null;
@@ -971,6 +974,7 @@ function newConversation(projectId = null) {
   localStorage.removeItem('allow:new');
   state.newProjectId = projectId;
   store.set('newProjectId', projectId);
+  clearActivity();
   renderTotals();
   $('#messages').replaceChildren(emptyEl);
   setBusy(false);
@@ -1008,13 +1012,14 @@ async function openConversation(id) {
     if (m.role === 'user') box.append(userMsg(m.content));
     else {
       const a = assistantMsg(m.model);
-      for (const t of m.tools) a.addTool({ id: Math.random(), name: t.name, title: t.title }, t.status);
+      for (const t of m.tools) a.addTool({ id: Math.random(), name: t.name, title: t.title, input: t.input, output: t.output }, t.status);
       a.setText(m.content || (m.tools.length ? '' : '(sem resposta)'));
       a.setMeta(m.meta);
     }
   }
   const run = state.runs.get(c.id);
   if (run) box.append(run.assistant.wrap);
+  syncActivityFromCurrent();
   setBusy(!!run);
   renderTotals(c.messages);
   renderHeader();
@@ -1070,20 +1075,45 @@ function assistantMsg(model) {
     },
     addTool(t, status = 'running') {
       if (rows.has(t.id)) return rows.get(t.id);
+      const wrapRow = el('div', `tool-wrap`);
       const row = el('div', `tool ${status}${t.outside ? ' outside' : ''}`);
       row.append(el('span', 'name', toolName(t.name)), el('span', 'what', t.title || ''), el('span', 'status', STATUS[status]));
       row.querySelector('.what').title = t.outside ? `Fora da pasta do projeto: ${t.title}` : t.title || '';
-      tools.append(row);
-      rows.set(t.id, row);
+      const detail = el('div', 'tool-detail');
+      detail.hidden = true;
+      const entry = { wrap: wrapRow, row, detail, input: t.input || null, output: t.output || '' };
+      const paintDetail = () => {
+        const blocks = buildToolDetailNodes(entry.input, entry.output, row.classList.contains('running'));
+        detail.replaceChildren(...blocks);
+        const hasDetails = blocks.length > 0;
+        row.classList.toggle('expandable', hasDetails);
+        row.tabIndex = hasDetails ? 0 : -1;
+      };
+      const toggleDetail = () => {
+        if (!row.classList.contains('expandable')) return;
+        detail.hidden = !detail.hidden;
+        row.classList.toggle('expanded', !detail.hidden);
+      };
+      row.onclick = toggleDetail;
+      row.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleDetail(); } };
+      paintDetail();
+      wrapRow.append(row, detail);
+      tools.append(wrapRow);
+      entry.paintDetail = paintDetail;
+      rows.set(t.id, entry);
       return row;
     },
-    setTool(id, status) {
-      const row = rows.get(id);
-      if (!row || (row.classList.contains('denied') && status !== 'denied')) return;
-      row.className = `tool ${status}`;
+    setTool(id, status, output = '') {
+      const entry = rows.get(id);
+      if (!entry) return;
+      const { row } = entry;
+      if (row.classList.contains('denied') && status !== 'denied') return;
+      row.className = `tool ${status}${row.classList.contains('outside') ? ' outside' : ''}${row.classList.contains('expandable') ? ' expandable' : ''}${row.classList.contains('expanded') ? ' expanded' : ''}`;
       row.querySelector('.status').textContent = STATUS[status];
+      if (output) entry.output = output;
+      entry.paintDetail();
     },
-    finishTools() { for (const [id, row] of rows) if (row.classList.contains('running')) this.setTool(id, 'stopped'); },
+    finishTools() { for (const [id, entry] of rows) if (entry.row.classList.contains('running')) this.setTool(id, 'stopped'); },
     askPermission(p, modelName, { getConvId = () => state.current?.id, isViewing = () => true, onAnswered } = {}) {
       const card = el('div', `permission${p.outside ? ' outside' : ''}`);
       card.append(el('div', 'q', `${modelName} quer: ${toolName(p.name)}`));
@@ -1131,6 +1161,112 @@ function assistantMsg(model) {
     },
   };
 }
+
+// ---------- painel expansível de execução (ferramentas em tempo real) ----------
+function formatInputSummary(input) {
+  if (!input || typeof input !== 'object') return '';
+  if (typeof input.command === 'string') return `$ ${input.command}`;
+  if (typeof input.old_string === 'string') {
+    const lines = (s, sign) => String(s).split('\n').slice(0, 25).map(l => `${sign} ${l}`).join('\n');
+    return `${lines(input.old_string, '-')}\n${lines(input.new_string ?? '', '+')}`;
+  }
+  if (typeof input.content === 'string') {
+    return String(input.content).split('\n').slice(0, 25).map(l => `+ ${l}`).join('\n');
+  }
+  const clean = Object.fromEntries(Object.entries(input).filter(([, v]) => v != null && v !== ''));
+  return Object.keys(clean).length ? JSON.stringify(clean, null, 2) : '';
+}
+
+function buildToolDetailNodes(input, output, running = false) {
+  const nodes = [];
+  const inText = formatInputSummary(input);
+  if (inText) {
+    const sec = el('div', 'tool-sec');
+    sec.append(el('div', 'tool-sec-label', input?.command ? 'Comando' : 'Entrada'), el('pre', 'mono', inText));
+    nodes.push(sec);
+  }
+  if (output) {
+    const sec = el('div', 'tool-sec');
+    sec.append(el('div', 'tool-sec-label', 'Saída'), el('pre', 'mono', output));
+    nodes.push(sec);
+  } else if (running) {
+    nodes.push(el('div', 'tool-sec-empty', 'Executando…'));
+  }
+  return nodes;
+}
+
+function fmtElapsed(ms) {
+  if (ms == null || ms < 0) return '';
+  return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
+}
+
+function clearActivity() {
+  state.activityItems = [];
+  state.activityDismissed = false;
+  renderActivityDrawer();
+}
+
+function syncActivityFromCurrent() {
+  const run = currentRun();
+  state.activityDismissed = false;
+  state.activityItems = run ? run.activity : [];
+  renderActivityDrawer();
+}
+
+function renderActivityDrawer() {
+  const drawer = $('#activity-drawer');
+  if (!drawer) return;
+  const items = state.activityItems;
+  const runningCount = items.filter(i => i.status === 'running').length;
+  if (!items.length || (state.activityDismissed && runningCount === 0)) {
+    drawer.hidden = true;
+    return;
+  }
+  drawer.hidden = false;
+  drawer.classList.toggle('open', state.activityOpen);
+  drawer.classList.toggle('running', runningCount > 0);
+  $('#activity-toggle').setAttribute('aria-expanded', String(state.activityOpen));
+  $('#activity-close').hidden = runningCount > 0;
+
+  const active = [...items].reverse().find(i => i.status === 'running') || items[items.length - 1];
+  const label = active ? `${toolName(active.name)}${active.title ? `: ${active.title}` : ''}` : 'Executando…';
+  $('#activity-summary').textContent = label;
+  const doneCount = items.length - runningCount;
+  $('#activity-count').textContent = runningCount > 0
+    ? `${items.length} ${items.length === 1 ? 'ação' : 'ações'} · ${runningCount} em andamento`
+    : `${doneCount} ${doneCount === 1 ? 'ação' : 'ações'}`;
+
+  const body = $('#activity-body');
+  body.hidden = !state.activityOpen;
+  if (!state.activityOpen) return;
+
+  const nodes = items.map((item, idx) => {
+    const det = el('details', `act-item ${item.status}`);
+    if (item.status === 'running' || idx === items.length - 1) det.open = true;
+    const sum = el('summary');
+    const st = el('span', 'act-status', STATUS[item.status] || item.status);
+    const dur = item.endedAt && item.startedAt ? el('span', 'act-time', fmtElapsed(item.endedAt - item.startedAt)) : null;
+    sum.append(el('span', 'act-name', toolName(item.name)), el('span', 'act-what mono', item.title || ''), ...(dur ? [dur] : []), st);
+    const content = el('div', 'act-content');
+    const blocks = buildToolDetailNodes(item.input, item.output, item.status === 'running');
+    if (blocks.length) content.append(...blocks);
+    else content.append(el('div', 'tool-sec-empty', 'Sem saída registrada.'));
+    det.append(sum, content);
+    return det;
+  });
+  body.replaceChildren(...nodes);
+  body.scrollTop = body.scrollHeight;
+}
+
+$('#activity-toggle').onclick = () => {
+  state.activityOpen = !state.activityOpen;
+  renderActivityDrawer();
+};
+$('#activity-close').onclick = () => {
+  state.activityDismissed = true;
+  state.activityOpen = false;
+  renderActivityDrawer();
+};
 
 function scrollDown(force) {
   const box = $('#messages');
@@ -1201,10 +1337,14 @@ async function send() {
     meta,
     pendingPerms: 0,
     permIds: [],
+    activity: [],
   };
   const isViewing = () => (run.convId != null ? state.current?.id === run.convId : state.viewKey === run.key);
   state.runs.set(initialKey, run);
   if (isNew) state.viewKey = initialKey;
+  state.activityDismissed = false;
+  state.activityItems = run.activity;
+  renderActivityDrawer();
   setBusy(true);
   renderSidebar();
   maybePromptNotifications();
@@ -1237,8 +1377,24 @@ async function send() {
       if (event === 'model') { Object.assign(meta, { modelId: data.id, mismatch: data.mismatch }); a.setMeta(meta); }
       if (event === 'usage') { meta.usage = { input: (meta.usage?.input || 0) + data.input, output: (meta.usage?.output || 0) + data.output }; a.setMeta(meta); }
       if (event === 'limits') loadUsage();
-      if (event === 'tool') a.addTool(data);
-      if (event === 'tool_done') a.setTool(data.id, data.denied ? 'denied' : data.error ? 'error' : 'done');
+      if (event === 'tool') {
+        a.addTool(data);
+        if (!run.activity.some(x => x.id === data.id)) {
+          run.activity.push({ id: data.id, name: data.name, title: data.title || '', input: data.input || null, output: '', status: 'running', startedAt: Date.now(), endedAt: null });
+          if (isViewing()) { state.activityItems = run.activity; renderActivityDrawer(); }
+        }
+      }
+      if (event === 'tool_done') {
+        const st = data.denied ? 'denied' : data.error ? 'error' : 'done';
+        a.setTool(data.id, st, data.output || '');
+        const act = run.activity.find(x => x.id === data.id);
+        if (act) {
+          if (act.status === 'running' || st === 'denied') act.status = st;
+          if (data.output) act.output = data.output;
+          act.endedAt = Date.now();
+          if (isViewing()) renderActivityDrawer();
+        }
+      }
       if (event === 'permission') {
         if (autoAllowed(data, run.convId)) postJson('/api/permission', { id: data.id, allow: true }).catch(err => toast(err.message, 'error'));
         else {
@@ -1320,11 +1476,13 @@ async function send() {
     for (const pid of run.permIds) notifier.dismiss(`perm:${pid}`);
     a.wrap.querySelector('.body').classList.remove('cursor');
     a.finishTools();
+    for (const act of run.activity) if (act.status === 'running') { act.status = 'stopped'; act.endedAt = Date.now(); }
     a.wrap.querySelectorAll('.permission:not(.answered) .buttons').forEach(b => b.replaceWith(el('div', 'answer', 'Cancelado')));
     const viewing = isViewing();
     state.runs.delete(run.key);
     if (state.viewKey === initialKey) state.viewKey = null;
     if (viewing) {
+      renderActivityDrawer();
       setBusy(false);
       if (state.current) (state.current.messages ||= []).push({ role: 'assistant', meta });
       if (state.current) renderTotals(state.current.messages);

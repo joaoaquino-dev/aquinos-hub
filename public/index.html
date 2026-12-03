@@ -50,6 +50,19 @@
       </div>
     </section>
 
+    <section id="activity-drawer" class="activity-drawer" hidden aria-label="Atividade do agente">
+      <div class="activity-bar">
+        <button id="activity-toggle" class="activity-toggle" type="button" aria-expanded="false" aria-controls="activity-body">
+          <span id="activity-dot" class="activity-dot"></span>
+          <span id="activity-summary" class="activity-summary"></span>
+          <span id="activity-count" class="activity-count"></span>
+          <span class="activity-chev" data-icon="chevron"></span>
+        </button>
+        <button id="activity-close" class="icon-btn" type="button" title="Fechar painel de atividade" aria-label="Fechar painel de atividade" hidden><span data-icon="x"></span></button>
+      </div>
+      <div id="activity-body" class="activity-body" hidden></div>
+    </section>
+
     <form id="composer">
       <div id="drop-hint">Solte os arquivos para anexar</div>
       <ul id="attachments"></ul>
