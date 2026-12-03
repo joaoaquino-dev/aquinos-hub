@@ -6,7 +6,7 @@
   <title>Aquino's Hub</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="manifest" href="/manifest.json">
-  <meta name="theme-color" content="#262624">
+  <meta name="theme-color" content="#0f1115">
   <script>document.documentElement.dataset.theme = localStorage.theme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');</script>
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -38,10 +38,12 @@
       <button id="title" type="button" title="Renomear">Nova conversa</button>
       <span id="where" class="chip"></span>
       <span id="totals" class="chip"></span>
+      <span id="allow" class="allow-bar"></span>
     </header>
 
     <section id="messages" aria-live="polite">
       <div id="empty">
+        <div class="ai-marks" aria-hidden="true"><img src="/ai-claude.svg" alt=""><img src="/ai-gemini.svg" alt=""></div>
         <h1 id="greeting">Olá, João</h1>
         <p>Converse com o Claude ou o Antigravity. Escolha uma pasta de projeto para eles lerem, editarem arquivos e rodarem comandos, sempre com a sua aprovação.</p>
       </div>
@@ -64,6 +66,16 @@
     </form>
     <p class="hint">O hub roda só neste PC. Os agentes podem errar: confira antes de aprovar.</p>
   </main>
+
+  <dialog id="modal">
+    <form method="dialog">
+      <h2></h2>
+      <p></p>
+      <input type="text" autocomplete="off">
+      <div class="buttons"><button value="ok" class="btn allow ok">Confirmar</button><button value="" class="btn" formnovalidate>Cancelar</button></div>
+    </form>
+  </dialog>
+  <div id="toasts" aria-live="polite"></div>
 
   <script type="module" src="/app.js"></script>
 </body>
