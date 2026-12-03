@@ -227,6 +227,9 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
 }
 .item .label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .item .actions { display: none; gap: 2px; }
+.item:has(.pin.on) .actions { display: flex; }
+.item:not(:hover):not(:focus-within) .actions > :not(.pin.on) { display: none; }
+.icon-btn.pin.on { color: var(--accent); }
 .item:hover .actions, .item:focus-within .actions { display: flex; }
 .item .tag { font-size: 11px; color: var(--muted); }
 .item:hover .tag { display: none; }

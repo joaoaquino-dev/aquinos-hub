@@ -39,6 +39,7 @@ addColumn('conversations', 'gemini_session', 'TEXT');
 addColumn('conversations', 'project_id', 'INTEGER REFERENCES projects(id) ON DELETE CASCADE');
 addColumn('conversations', 'source', 'TEXT');
 addColumn('conversations', 'source_id', 'TEXT');
+addColumn('conversations', 'pinned', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('messages', 'tools', 'TEXT'); // JSON: ações que o agente fez naquela resposta
 addColumn('messages', 'meta', 'TEXT'); // JSON: modelo que respondeu e tokens gastos
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_source ON conversations(source, source_id) WHERE source IS NOT NULL AND source_id IS NOT NULL');
@@ -52,8 +53,9 @@ const s = {
       : 'SELECT id, name, path FROM projects WHERE path = ?',
   ),
   addProject: db.prepare('INSERT INTO projects (name, path) VALUES (?, ?)'),
+  renameProject: db.prepare('UPDATE projects SET name = ? WHERE id = ?'),
   removeProject: db.prepare('DELETE FROM projects WHERE id = ?'),
-  list: db.prepare('SELECT id, title, model, project_id, updated_at FROM conversations ORDER BY updated_at DESC, id DESC'),
+  list: db.prepare('SELECT id, title, model, project_id, pinned, updated_at FROM conversations ORDER BY pinned DESC, updated_at DESC, id DESC'),
   get: db.prepare('SELECT * FROM conversations WHERE id = ?'),
   bySource: db.prepare('SELECT id FROM conversations WHERE source = ? AND source_id = ?'),
   byClaudeSession: db.prepare('SELECT id FROM conversations WHERE claude_session = ?'),
@@ -65,6 +67,7 @@ const s = {
     VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP))`),
   touch: db.prepare('UPDATE conversations SET model = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'),
   rename: db.prepare('UPDATE conversations SET title = ? WHERE id = ?'),
+  pin: db.prepare('UPDATE conversations SET pinned = ? WHERE id = ?'),
   move: db.prepare('UPDATE conversations SET project_id = ? WHERE id = ?'),
   setSession: {
     claude: db.prepare('UPDATE conversations SET claude_session = ? WHERE id = ?'),
@@ -94,6 +97,7 @@ export function addProject(name, path) {
   const normalized = normalizeProjectPath(path);
   return s.projectByPath.get(normalized) || s.project.get(Number(s.addProject.run(name, normalized).lastInsertRowid));
 }
+export const renameProject = (id, name) => s.renameProject.run(name, id).changes > 0;
 export const removeProject = id => s.removeProject.run(id).changes > 0;
 
 export const listConversations = () => s.list.all();
@@ -113,6 +117,7 @@ export const getMessages = id => s.messages.all(id).map(m => ({ ...m, tools: m.t
 export const createConversation = (title, model, projectId = null) => Number(s.create.run(title, model, projectId).lastInsertRowid);
 export const touchConversation = (id, model) => s.touch.run(model, id);
 export const renameConversation = (id, title) => s.rename.run(title, id).changes > 0;
+export const pinConversation = (id, pinned) => s.pin.run(pinned ? 1 : 0, id).changes > 0;
 export const moveConversation = (id, projectId = null) => s.move.run(projectId, id).changes > 0;
 export const setSession = (id, model, session) => s.setSession[model].run(session, id);
 export const addMessage = (id, role, content, model = null, tools = null, meta = null) =>

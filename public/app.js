@@ -15,6 +15,8 @@ const ICONS = {
   stop: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>',
   theme: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  pin: '<path d="M12 17v5M9 3h6l-1 7 4 3H6l4-3z"/>',
+  pencil: '<path d="M17 3a2.85 2.85 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
   desktop: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
   docs: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
@@ -308,12 +310,19 @@ function convItem(c) {
   const dot = run
     ? `<span class="dot" title="${run.pendingPerms ? 'Aguardando aprovação' : 'Respondendo…'}"></span>`
     : unread ? '<span class="dot unread" title="Nova resposta"></span>' : '';
-  li.innerHTML = `${dot}<span class="label"></span><span class="tag"></span><span class="actions"><button class="icon-btn" type="button" title="Apagar conversa" aria-label="Apagar conversa">${icon('x')}</button></span>`;
+  li.innerHTML = `${dot}<span class="label"></span><span class="tag"></span><span class="actions"><button class="icon-btn pin${c.pinned ? ' on' : ''}" type="button" title="${c.pinned ? 'Desafixar' : 'Fixar no topo'}" aria-label="${c.pinned ? 'Desafixar' : 'Fixar no topo'}">${icon('pin')}</button><button class="icon-btn ren" type="button" title="Renomear conversa" aria-label="Renomear conversa">${icon('pencil')}</button><button class="icon-btn del" type="button" title="Apagar conversa" aria-label="Apagar conversa">${icon('x')}</button></span>`;
   li.querySelector('.label').textContent = c.title;
   li.querySelector('.tag').innerHTML = `<img src="${aiIcon(c.model)}" alt="">`;
   li.onclick = () => openConversation(c.id);
-  li.onkeydown = e => { if (e.key === 'Enter') openConversation(c.id); };
-  li.querySelector('button').onclick = async e => {
+  li.querySelector('.pin').onclick = async e => {
+    e.stopPropagation();
+    await postJson(`/api/conversations/${c.id}`, { pinned: !c.pinned }, 'PATCH');
+    await loadSidebar();
+  };
+  li.querySelector('.ren').onclick = e => { e.stopPropagation(); renameConversation(c); };
+  li.ondblclick = () => renameConversation(c);
+  li.onkeydown = e => { if (e.key === 'Enter') openConversation(c.id); if (e.key === 'F2') renameConversation(c); };
+  li.querySelector('.del').onclick = async e => {
     e.stopPropagation();
     if (!await ask({ title: 'Apagar conversa?', text: `"${c.title}" some do Aquino Code.`, ok: 'Apagar', danger: true })) return;
     state.runs.get(c.id)?.abort.abort();
@@ -343,6 +352,7 @@ function renderSidebar() {
       : '';
     row.innerHTML = `<span data-icon="folder"></span><span class="label"></span>${dot}<span class="actions">
       <button class="icon-btn new" type="button" title="Nova conversa neste projeto" aria-label="Nova conversa neste projeto">${icon('plus')}</button>
+      <button class="icon-btn ren" type="button" title="Renomear projeto" aria-label="Renomear projeto">${icon('pencil')}</button>
       <button class="icon-btn del" type="button" title="Remover projeto da lista" aria-label="Remover projeto da lista">${icon('x')}</button></span>`;
     row.querySelector('.label').textContent = p.name;
     row.onclick = () => {
@@ -351,6 +361,14 @@ function renderSidebar() {
       li.classList.toggle('closed');
     };
     row.querySelector('.new').onclick = e => { e.stopPropagation(); newConversation(p.id); };
+    const renameProject = async () => {
+      const name = (await ask({ title: 'Renomear projeto', text: 'Muda só o nome no Aquino Code. A pasta no disco continua igual.', value: p.name, ok: 'Salvar' }))?.trim();
+      if (!name || name === p.name) return;
+      await postJson(`/api/projects/${p.id}`, { name }, 'PATCH');
+      await loadSidebar();
+    };
+    row.querySelector('.ren').onclick = e => { e.stopPropagation(); renameProject(); };
+    row.ondblclick = e => { e.preventDefault(); renameProject(); };
     row.querySelector('.del').onclick = async e => {
       e.stopPropagation();
       if (!await ask({ title: `Remover "${p.name}" do Aquino Code?`, text: 'As conversas desse projeto no Aquino Code serão apagadas. Os arquivos da pasta não são tocados.', ok: 'Remover', danger: true })) return;
@@ -1526,16 +1544,15 @@ function renderHeader() {
   updateDocumentTitle();
 }
 
-$('#title').onclick = async () => {
-  const c = state.current;
-  if (!c) return;
-  const title = await ask({ title: 'Renomear conversa', value: c.title, ok: 'Salvar' });
-  if (!title?.trim()) return;
+async function renameConversation(c) {
+  const title = (await ask({ title: 'Renomear conversa', value: c.title, ok: 'Salvar' }))?.trim();
+  if (!title || title === c.title) return;
   await postJson(`/api/conversations/${c.id}`, { title }, 'PATCH');
-  c.title = title.trim();
-  renderHeader();
+  if (state.current?.id === c.id) { state.current.title = title.slice(0, 120); renderHeader(); }
   await loadSidebar();
-};
+}
+
+$('#title').onclick = () => state.current && renameConversation(state.current);
 
 function newConversation(projectId = null) {
   state.openSeq++;
