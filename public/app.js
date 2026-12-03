@@ -68,6 +68,7 @@ const state = {
   newProjectId: store.get('newProjectId', null), // pasta escolhida para a próxima conversa nova
   closed: new Set(store.get('closedProjects', [])),
   archivedOpen: store.get('archivedOpen', false),
+  chatsOpen: store.get('chatsOpen', true),
   attachments: [],         // [{name, path?, loading}]
   runs: new Map(),         // key (convId ou 'pending:N') → execução ativa em background
   queues: new Map(),       // key (convId ou 'pending:N') → createQueue()
@@ -452,6 +453,9 @@ function renderSidebar() {
   const chats = $('#chats');
   chats.replaceChildren(...activeConvs.filter(c => !c.project_id).map(convItem));
   if (!chats.children.length) chats.append(el('li', 'empty-note', 'Sem conversas soltas'));
+  chats.hidden = !state.chatsOpen;
+  $('#chats-section').classList.toggle('open', state.chatsOpen);
+  $('#chats-toggle').setAttribute('aria-expanded', String(state.chatsOpen));
   bindConvDropZone(chats.closest('.side-section'), null);
 
   const archSec = $('#archived-section');
@@ -468,6 +472,24 @@ function renderSidebar() {
   paintIcons($('#sidebar'));
   renderProjectPick();
 }
+
+$('#chats-toggle').onclick = () => {
+  state.chatsOpen = !state.chatsOpen;
+  store.set('chatsOpen', state.chatsOpen);
+  renderSidebar();
+};
+
+// Ctrl+R / Ctrl+Shift+R: reinicia o servidor e recarrega quando ele voltar.
+document.addEventListener('keydown', async e => {
+  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'r' || e.altKey) return;
+  e.preventDefault();
+  try { await fetch('/api/restart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); } catch {}
+  for (let i = 0; i < 50; i++) {
+    await new Promise(r => setTimeout(r, 200));
+    try { if ((await fetch('/api/models')).ok) break; } catch {}
+  }
+  location.reload();
+});
 
 $('#archived-toggle').onclick = () => {
   state.archivedOpen = !state.archivedOpen;

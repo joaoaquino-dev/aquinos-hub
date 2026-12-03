@@ -29,8 +29,11 @@
         <div class="side-label">Projetos <button id="add-project" class="icon-btn" type="button" title="Adicionar pasta" aria-label="Adicionar pasta"><span data-icon="plus"></span></button></div>
         <ul id="projects"></ul>
       </div>
-      <div class="side-section">
-        <div class="side-label">Conversas</div>
+      <div id="chats-section" class="side-section archived-section">
+        <button id="chats-toggle" class="side-label archived-toggle" type="button" aria-expanded="true" aria-controls="chats">
+          <span class="archived-title">Conversas</span>
+          <span class="archived-chev" data-icon="chevron"></span>
+        </button>
         <ul id="chats"></ul>
       </div>
       <div id="archived-section" class="side-section archived-section" hidden>
@@ -173,6 +176,7 @@
       <ul class="shortcuts-list">
         <li><span>Nova conversa</span><kbd>Ctrl + Shift + O</kbd></li>
         <li><span>Buscar nas conversas</span><kbd>Ctrl + K</kbd></li>
+        <li><span>Reiniciar servidor e recarregar</span><kbd>Ctrl + R</kbd></li>
         <li><span>Parar resposta da IA</span><kbd>Esc</kbd></li>
         <li><span>Enviar mensagem</span><kbd>Enter</kbd></li>
         <li><span>Quebrar linha no texto</span><kbd>Shift + Enter</kbd></li>
