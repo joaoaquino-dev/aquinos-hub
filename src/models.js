@@ -65,6 +65,9 @@ export function toolTitle(input = {}) {
 // Comandos ficam como vieram: lá um "/" não é necessariamente caminho.
 export function scopeTitle(title = '', cwd, input = {}) {
   if (!cwd || input.command) return { title, outside: false };
+  // O título do agy traz caminho relativo a outra base (../../server.js); o input tem o absoluto, que é o que vale.
+  const real = [input.file_path, input.path, input.absolute_path, input.AbsolutePath].find(v => typeof v === 'string' && isAbsolute(v));
+  if (real) title = real;
   let outside = false;
   const out = title.split(' ').map(tok => {
     if (!/[\\/]/.test(tok) || /^[a-z]+:\/\//i.test(tok)) return tok;

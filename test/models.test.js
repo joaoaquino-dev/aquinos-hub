@@ -95,3 +95,10 @@ test('caminhos: relativos ao projeto, e os de fora marcados', async () => {
   assert.deepEqual(scopeTitle('rm -rf ../x', cwd, { command: 'rm -rf ../x' }), { title: 'rm -rf ../x', outside: false });
   assert.deepEqual(scopeTitle('https://x.com/a', cwd), { title: 'https://x.com/a', outside: false });
 });
+
+test('caminhos: o absoluto do input vence o título relativo do agy', async () => {
+  const { scopeTitle } = await import('../src/models.js');
+  const { join } = await import('node:path');
+  const cwd = join('C:', 'dev', 'proj');
+  assert.deepEqual(scopeTitle('File ../../server.js', cwd, { path: join(cwd, 'server.js') }), { title: 'server.js', outside: false });
+});
