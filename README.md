@@ -5,7 +5,7 @@
 ![Node.js 22.13+](https://img.shields.io/badge/Node.js-22.13%2B-339933?logo=nodedotjs&logoColor=white)
 ![Zero Dependencies](https://img.shields.io/badge/depend%C3%AAncias%20npm-0-0d9488)
 ![SQLite](https://img.shields.io/badge/SQLite-node%3Asqlite-003B57?logo=sqlite&logoColor=white)
-![Tests](https://img.shields.io/badge/testes-79%20passing-16a34a)
+[![CI](https://github.com/joaoaquino-dev/aquinos-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/joaoaquino-dev/aquinos-hub/actions/workflows/ci.yml)
 ![Platform](https://img.shields.io/badge/SO-Windows-0078D6?logo=windows&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-6366f1)
 
@@ -78,7 +78,7 @@ flowchart LR
 - `src/titles.js`, `src/settings.js` & `src/win-notify.js`: geração automática de títulos, configurações/limpeza de cache e ponte para notificações nativas do Windows.
 - `public/`: SPA sem frameworks (`app.js`, `style.css`, `md.js`, `artifacts.js`, `diff.js`, `choices.js`, `queue.js`, `export.js`, `notify.js`).
 - `scripts/`: inicialização em modo `--app` (`abrir.ps1`), instalação de atalhos (`instalar-atalho.ps1`) e helper de notificações WinForms (`notify-helper.ps1`).
-- `test/`: suíte com `node:test` (79 testes) cobrindo modelos/protocolos, parser Markdown, artefatos, diff, opções clicáveis, fila, títulos, uso dos planos, extensões, navegador/configurações, notificações, navegador de pastas e importadores.
+- `test/`: suíte com `node:test` (80 testes) cobrindo modelos/protocolos, parser Markdown, artefatos, diff, opções clicáveis, fila, títulos, uso dos planos, extensões, navegador/configurações, notificações, navegador de pastas e importadores.
 
 ---
 
@@ -99,6 +99,12 @@ flowchart LR
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) autenticado (`claude` → `/login`) e/ou CLI do **Antigravity** (`agy`) autenticado.
 - Os binários em `~/.local/bin/claude.exe` e `%LOCALAPPDATA%\agy\bin\agy.exe` são detectados automaticamente; para caminhos customizados, defina `CLAUDE_BIN` / `GEMINI_BIN`.
 
+### Instalação
+```powershell
+git clone https://github.com/joaoaquino-dev/aquinos-hub.git
+cd aquinos-hub
+```
+
 ### Uso diário (atalho desktop)
 ```powershell
 npm run atalho
@@ -108,7 +114,7 @@ Cria o atalho **Aquino Code** na Área de Trabalho e no Menu Iniciar. Abrir o at
 ### Desenvolvimento e testes
 ```powershell
 npm start   # sobe em http://127.0.0.1:3777
-npm test    # executa a suíte completa (79 testes com node:test)
+npm test    # executa a suíte completa (80 testes com node:test)
 ```
 
 ---
