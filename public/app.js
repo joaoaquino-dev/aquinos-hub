@@ -255,6 +255,13 @@ async function openConversation(id) {
   if (state.abort) return; // não troca no meio de uma resposta
   const c = await api(`/api/conversations/${id}`);
   state.current = c;
+  // Cada conversa lembra a IA e o modelo dela; escolher em outra conversa não vaza para esta.
+  const pick = store.get(`conv:${c.id}`, null) || { ai: c.model };
+  if (state.models.some(m => m.id === pick.ai)) {
+    store.set('ai', pick.ai);
+    if (pick.variant) store.set(`model:${pick.ai}`, pick.variant);
+    renderModelPick();
+  }
   const box = $('#messages');
   box.replaceChildren();
   // histórico entra com um fade único; só mensagens novas animam uma a uma
@@ -443,6 +450,7 @@ async function send() {
         renderHeader();
         loadSidebar();
       }
+      if (event === 'start') store.set(`conv:${data.conversationId}`, { ai: model, variant });
       if (event === 'text') a.addText(data.text);
       if (event === 'model') { Object.assign(meta, { modelId: data.id, mismatch: data.mismatch }); a.setMeta(meta); }
       if (event === 'usage') { meta.usage = { input: (meta.usage?.input || 0) + data.input, output: (meta.usage?.output || 0) + data.output }; a.setMeta(meta); }
