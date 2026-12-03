@@ -6,7 +6,7 @@ import { mkdirSync } from 'node:fs';
 import { join, extname, normalize, sep, basename, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as db from './src/db.js';
-import { listFolders } from './src/fs.js';
+import { listFolders, listProjectFiles } from './src/fs.js';
 import { getUsage, invalidateUsage } from './src/usage.js';
 import { scanLocalSources, importClaudeCode, importClaudeExport, importAntigravity, importGeminiTakeout } from './src/importer.js';
 import { MODELS, MODES, EFFORTS, isModel, isVariant, isMode, isEffort, run, scopeTitle } from './src/models.js';
@@ -17,7 +17,9 @@ import {
   listPlugins, togglePlugin, installPlugin, uninstallPlugin,
 } from './src/extensions.js';
 import { browser } from './src/browser.js';
-import { VIEWPORTS, STREAM_QUALITIES, getSettings, updateSettings, getSystemInfo, clearUploads } from './src/settings.js';
+import { createWinNotifier } from './src/win-notify.js';
+import { VIEWPORTS, STREAM_QUALITIES, getSettings, updateSettings, getSystemInfo, clearUploads, clearBrowserCaches } from './src/settings.js';
+import { extractArtifactsFromText } from './public/artifacts.js';
 
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.PORT) || 3777;
@@ -30,6 +32,12 @@ const pendingPermissions = new Map(); // id → resolve(boolean)
 const activeRuns = new Map();         // runId → { convId, model, inject?: (text) => boolean }
 const BROWSER_TOKEN = randomUUID();
 const BROWSER_MCP_SCRIPT = join(import.meta.dirname, 'src', 'browser-mcp.js');
+const notifyClients = new Set();
+const winNotifier = createWinNotifier({
+  dataDir: db.DATA_DIR,
+  publicDir: PUBLIC,
+  onClick: payload => { for (const send of notifyClients) send('click', payload); },
+});
 
 function json(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -259,11 +267,13 @@ async function upload(req, res) {
   if (!name || name === '.' || name === '..') return json(res, 400, { error: 'nome de arquivo inválido' });
   let data;
   try { data = await readBody(req, 25_000_000); } catch { return json(res, 413, { error: 'arquivo maior que 25 MB' }); }
-  const dir = join(UPLOADS, randomUUID());
+  const uuid = randomUUID();
+  const dir = join(UPLOADS, uuid);
   await mkdir(dir, { recursive: true });
   const path = join(dir, name);
   await writeFile(path, data);
-  json(res, 200, { name, path });
+  const url = /\.(png|jpe?g|webp|gif)$/i.test(name) ? `/api/uploads/${uuid}/${encodeURIComponent(name)}` : null;
+  json(res, 200, { name, path, url });
 }
 
 // Seletor de pasta nativo do Windows (o navegador não entrega o caminho real da pasta).
@@ -387,6 +397,15 @@ function handleBrowserStream(req, res) {
   res.on('close', () => { clearInterval(keepalive); unsub(); });
 }
 
+function handleNotifyStream(req, res) {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+  const send = (event, data) => { if (!res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
+  notifyClients.add(send);
+  send('ready', { native: winNotifier.isSupported() });
+  const keepalive = setInterval(() => { if (!res.writableEnded) res.write(': ping\n\n'); }, 25000);
+  res.on('close', () => { clearInterval(keepalive); notifyClients.delete(send); });
+}
+
 async function serveStatic(pathname, res) {
   const file = normalize(join(PUBLIC, decodeURIComponent(pathname === '/' ? '/index.html' : pathname)));
   if (!file.startsWith(PUBLIC + sep)) return json(res, 403, { error: 'proibido' });
@@ -431,6 +450,21 @@ export function createServer() {
       if (method === 'PATCH' && pathname === '/api/settings') return json(res, 200, await updateSettings(await readJson(req)));
       if (method === 'GET' && pathname === '/api/system/info') return json(res, 200, await getSystemInfo(browser.getStatus()));
       if (method === 'POST' && pathname === '/api/system/clear-uploads') return json(res, 200, await clearUploads());
+      if (method === 'POST' && pathname === '/api/system/clear-cache') return json(res, 200, await clearBrowserCaches());
+      if (method === 'GET' && pathname === '/api/notify/events') return handleNotifyStream(req, res);
+      if (method === 'POST' && pathname === '/api/notify') {
+        const { id, title, body, convId } = await readJson(req);
+        const sent = winNotifier.notify({ id, title, body, convId });
+        return json(res, 200, { ok: sent, native: winNotifier.isSupported() });
+      }
+      if (method === 'POST' && pathname === '/api/notify/dismiss') {
+        const { id } = await readJson(req);
+        winNotifier.dismiss(id);
+        return json(res, 200, { ok: true });
+      }
+      if (method === 'POST' && pathname === '/api/focus') {
+        return json(res, 200, { ok: winNotifier.focus() });
+      }
       if (method === 'GET' && pathname === '/api/browser/status') return json(res, 200, browser.getStatus());
       if (method === 'GET' && pathname === '/api/browser/stream') return handleBrowserStream(req, res);
       if (method === 'POST' && pathname === '/api/browser/start') {
@@ -526,8 +560,55 @@ export function createServer() {
         }
         return json(res, 200, db.getProject(projId));
       }
+      const projFiles = pathname.match(/^\/api\/projects\/(\d+)\/files$/);
+      if (projFiles && method === 'GET') {
+        const p = db.getProject(Number(projFiles[1]));
+        if (!p) return json(res, 404, { error: 'projeto não encontrado' });
+        return json(res, 200, await listProjectFiles(p.path, searchParams.get('q') || ''));
+      }
+      const uploadImg = pathname.match(/^\/api\/uploads\/([0-9a-f-]{36})\/([^/]+)$/i);
+      if (uploadImg && method === 'GET') {
+        const safeName = basename(decodeURIComponent(uploadImg[2]));
+        const ext = extname(safeName).toLowerCase();
+        const mime = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' }[ext];
+        if (!mime) return json(res, 404, { error: 'arquivo não suportado' });
+        const full = resolve(UPLOADS, uploadImg[1], safeName);
+        if (!full.startsWith(resolve(UPLOADS) + sep)) return json(res, 403, { error: 'acesso negado' });
+        try {
+          const data = await readFile(full);
+          res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'private, max-age=3600' });
+          return res.end(data);
+        } catch {
+          return json(res, 404, { error: 'arquivo não encontrado' });
+        }
+      }
       if (proj && method === 'DELETE') return db.removeProject(Number(proj[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'projeto não encontrado' });
       if (method === 'GET' && pathname === '/api/search') return json(res, 200, db.searchConversations(searchParams.get('q')));
+      if (method === 'GET' && pathname === '/api/artifacts') {
+        const items = [];
+        for (const row of db.listArtifactMessages()) {
+          const blocks = extractArtifactsFromText(row.content);
+          for (let i = blocks.length - 1; i >= 0; i--) {
+            const b = blocks[i];
+            items.push({
+              id: `${row.id}:${i}`,
+              conversationId: row.conversation_id,
+              conversationTitle: row.conversation_title,
+              messageId: row.id,
+              blockIndex: i,
+              title: b.title,
+              lang: b.lang,
+              rawLang: b.rawLang,
+              previewable: b.previewable,
+              code: b.code,
+              createdAt: row.created_at,
+            });
+            if (items.length >= 80) break;
+          }
+          if (items.length >= 80) break;
+        }
+        return json(res, 200, items);
+      }
     if (method === 'GET' && pathname === '/api/conversations') return json(res, 200, db.listConversations());
       if (conv && method === 'GET') {
         const c = db.getConversation(Number(conv[1]));
@@ -600,6 +681,7 @@ const RESTART_CODE = 75;
 
 // Mata os CLIs em execução (taskkill da árvore é assíncrono, daí a espera) antes de sair, para não deixar órfãos.
 function exitClean(code) {
+  winNotifier.close();
   for (const r of activeRuns.values()) r.abort.abort();
   setTimeout(() => browser.stop().finally(() => process.exit(code)), activeRuns.size ? 800 : 100);
 }

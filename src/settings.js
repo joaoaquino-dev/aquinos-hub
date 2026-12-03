@@ -125,6 +125,7 @@ export async function getSystemInfo(browserStatus) {
   const dbSize = (await stat(join(DATA_DIR, 'hub.db')).catch(() => ({ size: 0 }))).size;
   const uploadsSize = await dirSize(join(DATA_DIR, 'uploads'));
   const profileSize = await dirSize(join(DATA_DIR, 'browser-profile'));
+  const appProfileSize = await dirSize(join(DATA_DIR, 'navegador'));
   return {
     node: process.version,
     platform: process.platform,
@@ -138,8 +139,37 @@ export async function getSystemInfo(browserStatus) {
       dbBytes: dbSize,
       uploadsBytes: uploadsSize,
       profileBytes: profileSize,
+      appProfileBytes: appProfileSize,
     },
   };
+}
+
+const CACHE_SUBDIRS = [
+  'Cache', 'Code Cache', 'GPUCache', 'GrShaderCache', 'GraphiteDawnCache',
+  'ShaderCache', 'DawnGraphiteCache', 'DawnWebGPUCache',
+  join('Default', 'Cache'), join('Default', 'Code Cache'), join('Default', 'GPUCache'),
+  join('Default', 'Service Worker', 'CacheStorage'),
+];
+
+// Limpa apenas caches pesados do Chromium sem apagar cookies ou logins salvos.
+export async function clearBrowserCaches() {
+  let freedBytes = 0;
+  let removed = 0;
+  for (const base of ['browser-profile', 'navegador']) {
+    const root = join(DATA_DIR, base);
+    for (const sub of CACHE_SUBDIRS) {
+      const target = join(root, sub);
+      const sz = await dirSize(target);
+      if (sz > 0) {
+        try {
+          await rm(target, { recursive: true, force: true });
+          freedBytes += sz;
+          removed++;
+        } catch {}
+      }
+    }
+  }
+  return { freedBytes, removed };
 }
 
 export async function clearUploads() {
