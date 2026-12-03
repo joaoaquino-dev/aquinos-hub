@@ -1773,6 +1773,19 @@ function assistantMsg(model, msgId = null) {
   who.innerHTML = `<img src="${aiIcon(model)}" alt=""><span></span>`;
   who.lastChild.textContent = state.models.find(m => m.id === model)?.name || model;
   const tools = el('div', 'tools');
+  const toolsBox = el('div', 'tools-box');
+  const toolsToggle = el('button', 'tools-toggle');
+  toolsToggle.type = 'button';
+  toolsToggle.setAttribute('aria-expanded', 'false');
+  const toolsDot = el('span', 'tools-dot');
+  const toolsSummary = el('span', 'tools-summary');
+  const toolsMeta = el('span', 'tools-meta');
+  const toolsChev = el('span', 'tools-chev');
+  toolsChev.innerHTML = icon('chevron');
+  toolsToggle.append(toolsDot, toolsSummary, toolsMeta, toolsChev);
+  const toolsList = el('div', 'tools-list');
+  toolsList.hidden = true;
+  toolsBox.append(toolsToggle, toolsList);
   const body = el('div', 'body');
   const footWrap = el('div', 'msg-foot');
   const foot = el('div', 'meta');
@@ -1788,6 +1801,41 @@ function assistantMsg(model, msgId = null) {
   wrap.append(who, tools, body, footWrap);
   $('#messages').append(wrap);
   const rows = new Map();
+  let toolsOpen = false;
+  const updateToolsBox = () => {
+    const total = rows.size;
+    if (!total) return;
+    let runningEntry = null, lastEntry = null, errCount = 0, stopCount = 0;
+    for (const entry of rows.values()) {
+      lastEntry = entry;
+      if (entry.status === 'running') runningEntry = entry;
+      else if (entry.status === 'error' || entry.status === 'denied') errCount++;
+      else if (entry.status === 'stopped') stopCount++;
+    }
+    toolsBox.classList.toggle('running', !!runningEntry);
+    toolsBox.classList.toggle('has-error', !runningEntry && errCount > 0);
+    toolsBox.classList.toggle('stopped', !runningEntry && !errCount && stopCount > 0);
+    if (runningEntry) {
+      toolsSummary.textContent = `${runningEntry.name}${runningEntry.title ? ` · ${runningEntry.title}` : ''}`;
+      toolsMeta.textContent = `${total} ${total === 1 ? 'ação' : 'ações'}`;
+    } else if (total === 1) {
+      toolsSummary.textContent = `${lastEntry.name}${lastEntry.title ? ` · ${lastEntry.title}` : ''}`;
+      toolsMeta.textContent = toolsOpen ? 'Recolher' : 'Expandir';
+    } else {
+      const extra = errCount ? ` · ${errCount} ${errCount === 1 ? 'falhou' : 'falharam'}`
+        : stopCount ? ' · interrompido' : '';
+      toolsSummary.textContent = `${total} ações${extra}`;
+      toolsMeta.textContent = toolsOpen ? 'Recolher' : 'Expandir';
+    }
+  };
+  const setToolsOpen = open => {
+    toolsOpen = open;
+    toolsBox.classList.toggle('open', open);
+    toolsList.hidden = !open;
+    toolsToggle.setAttribute('aria-expanded', String(open));
+    updateToolsBox();
+  };
+  toolsToggle.onclick = () => setToolsOpen(!toolsOpen);
   let text = '', frame = 0;
   const born = []; // quando cada bloco surgiu, para o fade continuar entre um repaint e outro
   const paint = () => {
@@ -1815,13 +1863,15 @@ function assistantMsg(model, msgId = null) {
     },
     addTool(t, status = 'running') {
       if (rows.has(t.id)) return rows.get(t.id);
+      if (!toolsBox.isConnected) tools.prepend(toolsBox);
+      const friendlyName = toolName(t.name);
       const wrapRow = el('div', `tool-wrap`);
       const row = el('div', `tool ${status}${t.outside ? ' outside' : ''}`);
-      row.append(el('span', 'name', toolName(t.name)), el('span', 'what', t.title || ''), el('span', 'status', STATUS[status]));
+      row.append(el('span', 'name', friendlyName), el('span', 'what', t.title || ''), el('span', 'status', STATUS[status]));
       row.querySelector('.what').title = t.outside ? `Fora da pasta do projeto: ${t.title}` : t.title || '';
       const detail = el('div', 'tool-detail');
       detail.hidden = true;
-      const entry = { wrap: wrapRow, row, detail, input: t.input || null, output: t.output || '' };
+      const entry = { wrap: wrapRow, row, detail, name: friendlyName, title: t.title || '', status, input: t.input || null, output: t.output || '' };
       const paintDetail = () => {
         const blocks = buildToolDetailNodes(entry.input, entry.output, row.classList.contains('running'));
         detail.replaceChildren(...blocks);
@@ -1838,9 +1888,10 @@ function assistantMsg(model, msgId = null) {
       row.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleDetail(); } };
       paintDetail();
       wrapRow.append(row, detail);
-      tools.append(wrapRow);
+      toolsList.append(wrapRow);
       entry.paintDetail = paintDetail;
       rows.set(t.id, entry);
+      updateToolsBox();
       return row;
     },
     setTool(id, status, output = '') {
@@ -1848,10 +1899,12 @@ function assistantMsg(model, msgId = null) {
       if (!entry) return;
       const { row } = entry;
       if (row.classList.contains('denied') && status !== 'denied') return;
+      entry.status = status;
       row.className = `tool ${status}${row.classList.contains('outside') ? ' outside' : ''}${row.classList.contains('expandable') ? ' expandable' : ''}${row.classList.contains('expanded') ? ' expanded' : ''}`;
       row.querySelector('.status').textContent = STATUS[status];
       if (output) entry.output = output;
       entry.paintDetail();
+      updateToolsBox();
     },
     finishTools() { for (const [id, entry] of rows) if (entry.row.classList.contains('running')) this.setTool(id, 'stopped'); },
     askPermission(p, modelName, { getConvId = () => state.current?.id, isViewing = () => true, onAnswered } = {}) {
