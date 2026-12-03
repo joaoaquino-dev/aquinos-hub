@@ -68,6 +68,8 @@ const state = {
   newProjectId: store.get('newProjectId', null), // pasta escolhida para a próxima conversa nova
   closed: new Set(store.get('closedProjects', [])),
   archivedOpen: store.get('archivedOpen', false),
+  chatsOpen: store.get('chatsOpen', true),
+  projectsOpen: store.get('projectsOpen', true),
   attachments: [],         // [{name, path?, loading}]
   runs: new Map(),         // key (convId ou 'pending:N') → execução ativa em background
   queues: new Map(),       // key (convId ou 'pending:N') → createQueue()
@@ -452,6 +454,11 @@ function renderSidebar() {
   const chats = $('#chats');
   chats.replaceChildren(...activeConvs.filter(c => !c.project_id).map(convItem));
   if (!chats.children.length) chats.append(el('li', 'empty-note', 'Sem conversas soltas'));
+  for (const [k, list] of [['chats', chats], ['projects', projects]]) {
+    list.hidden = !state[k + 'Open'];
+    $(`#${k}-section`).classList.toggle('open', state[k + 'Open']);
+    $(`#${k}-toggle`).setAttribute('aria-expanded', String(state[k + 'Open']));
+  }
   bindConvDropZone(chats.closest('.side-section'), null);
 
   const archSec = $('#archived-section');
@@ -468,6 +475,25 @@ function renderSidebar() {
   paintIcons($('#sidebar'));
   renderProjectPick();
 }
+
+for (const k of ['chats', 'projects']) $(`#${k}-toggle`).onclick = () => {
+  state[k + 'Open'] = !state[k + 'Open'];
+  store.set(k + 'Open', state[k + 'Open']);
+  renderSidebar();
+};
+
+// Ctrl+R / Ctrl+Shift+R: reinicia o servidor e recarrega quando ele voltar.
+document.addEventListener('keydown', async e => {
+  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'r' || e.altKey) return;
+  e.preventDefault();
+  const r = await fetch('/api/restart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => null);
+  // espera o servidor velho cair e o novo responder; sem supervisor (409) só recarrega
+  for (let i = 0, down = !r?.ok; i < 50; i++) {
+    await new Promise(res => setTimeout(res, 200));
+    try { if ((await fetch('/api/models')).ok && down) break; } catch { down = true; }
+  }
+  location.reload();
+});
 
 $('#archived-toggle').onclick = () => {
   state.archivedOpen = !state.archivedOpen;

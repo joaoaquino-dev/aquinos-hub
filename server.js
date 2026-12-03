@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { execFile } from 'node:child_process';
+import { execFile, fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
@@ -418,6 +418,11 @@ export function createServer() {
     const connMatch = pathname.match(/^\/api\/extensions\/connectors\/([^/]+)$/);
     const skillMatch = pathname.match(/^\/api\/extensions\/skills\/([^/]+)$/);
     try {
+      if (method === 'POST' && pathname === '/api/restart') {
+        if (!process.send) return json(res, 409, { error: 'servidor sem supervisor' });
+        json(res, 200, { ok: true });
+        return setTimeout(() => browser.stop().finally(() => process.exit(RESTART_CODE)), 100);
+      }
       if (method === 'GET' && pathname === '/api/models') return json(res, 200, { models: MODELS, efforts: EFFORTS, modes: MODES.map(({ id, name }) => ({ id, name })) });
       if (method === 'GET' && pathname === '/api/usage') return json(res, 200, await getUsage({ force: searchParams.has('force') }));
       if (method === 'GET' && pathname === '/api/settings') return json(res, 200, { settings: await getSettings(), viewports: VIEWPORTS, qualities: STREAM_QUALITIES });
@@ -589,7 +594,18 @@ export function createServer() {
   return server;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const RESTART_CODE = 75;
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+// Supervisor: o processo principal só mantém um filho com o servidor e o recria quando ele pede restart.
+// O filho morre junto se o supervisor cair (canal IPC fecha), então o pid de abrir.ps1 continua valendo.
+if (isMain && !process.send) {
+  const start = () => fork(process.argv[1], process.argv.slice(2), { stdio: 'inherit' })
+    .on('exit', code => code === RESTART_CODE ? start() : process.exit(code ?? 0));
+  start();
+  process.on('SIGINT', () => {}); // o filho recebe o Ctrl+C e encerra sozinho
+} else if (isMain) {
+  process.on('disconnect', () => process.exit(0));
   const server = createServer();
   server.listen(PORT, HOST, () => console.log(`aquino code → http://${HOST}:${PORT}`));
   const shutdown = () => { browser.stop().finally(() => process.exit(0)); };
