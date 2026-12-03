@@ -1,4 +1,4 @@
-# Aquino's Hub
+﻿# Aquino's Hub
 
 **App desktop local que junta o Claude Code e o Antigravity (Gemini) numa interface só, com projetos por pasta, aprovação de cada ação do agente e zero dependências npm.**
 
@@ -17,7 +17,7 @@ Usa as minhas assinaturas pelos CLIs oficiais (`claude` e `agy`), sem nenhuma ch
 - **Anexos** por botão, colar ou arrastar.
 - **Markdown completo** (código com botão copiar, tabelas, listas, citações), renderizado por um parser próprio que escapa todo HTML.
 - **Tema claro e escuro**, histórico em SQLite, botão de parar que encerra o processo do agente.
-- **Abre como app:** atalho na área de trabalho com ícone próprio, janela sem abas nem barra de endereço.
+- **Abre como app:** atalho na área de trabalho com ícone próprio, janela sem abas nem barra de endereço. Abrir sobe o servidor (sempre com o código mais novo); fechar a última janela desliga o servidor.
 
 ## Decisões técnicas
 

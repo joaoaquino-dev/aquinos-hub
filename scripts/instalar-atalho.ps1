@@ -13,7 +13,7 @@ $path = New-Object System.Drawing.Drawing2D.GraphicsPath
 $r = 64; $s = 256
 $path.AddArc(0, 0, $r, $r, 180, 90); $path.AddArc($s - $r, 0, $r, $r, 270, 90)
 $path.AddArc($s - $r, $s - $r, $r, $r, 0, 90); $path.AddArc(0, $s - $r, $r, $r, 90, 90); $path.CloseFigure()
-$g.FillPath((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(124, 92, 255))), $path)
+$g.FillPath((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(13, 148, 136))), $path)
 $pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::White), 20
 $pen.StartCap = $pen.EndCap = 'Round'; $pen.LineJoin = 'Round'
 $g.DrawLines($pen, [System.Drawing.Point[]]@((New-Object System.Drawing.Point 80, 184), (New-Object System.Drawing.Point 128, 64), (New-Object System.Drawing.Point 176, 184)))
