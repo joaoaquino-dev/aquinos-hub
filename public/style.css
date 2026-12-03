@@ -84,6 +84,14 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
 }
 .item:hover { background: var(--hover); }
 .item.active { background: var(--hover); font-weight: 500; }
+.item[draggable="true"] { cursor: grab; }
+.item.dragging { opacity: .45; cursor: grabbing; }
+.project.drop-target, .side-section.drop-target {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  outline: 1.5px dashed var(--accent);
+  outline-offset: -2px;
+  border-radius: 10px;
+}
 .item .label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .item .actions { display: none; gap: 2px; }
 .item:hover .actions, .item:focus-within .actions { display: flex; }

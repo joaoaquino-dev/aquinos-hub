@@ -65,6 +65,7 @@ const s = {
     VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP))`),
   touch: db.prepare('UPDATE conversations SET model = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'),
   rename: db.prepare('UPDATE conversations SET title = ? WHERE id = ?'),
+  move: db.prepare('UPDATE conversations SET project_id = ? WHERE id = ?'),
   setSession: {
     claude: db.prepare('UPDATE conversations SET claude_session = ? WHERE id = ?'),
     gemini: db.prepare('UPDATE conversations SET gemini_session = ? WHERE id = ?'),
@@ -95,6 +96,7 @@ export const getMessages = id => s.messages.all(id).map(m => ({ ...m, tools: m.t
 export const createConversation = (title, model, projectId = null) => Number(s.create.run(title, model, projectId).lastInsertRowid);
 export const touchConversation = (id, model) => s.touch.run(model, id);
 export const renameConversation = (id, title) => s.rename.run(title, id).changes > 0;
+export const moveConversation = (id, projectId = null) => s.move.run(projectId, id).changes > 0;
 export const setSession = (id, model, session) => s.setSession[model].run(session, id);
 export const addMessage = (id, role, content, model = null, tools = null, meta = null) =>
   s.addMessage.run(id, role, content, model, tools?.length ? JSON.stringify(tools) : null, meta ? JSON.stringify(meta) : null);
