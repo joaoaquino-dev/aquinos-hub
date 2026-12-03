@@ -41,7 +41,8 @@ export const isVariant = (model, v) => MODELS.find(m => m.id === model)?.variant
 export const isMode = id => MODES.some(m => m.id === id);
 
 // Pediu 'sonnet' e veio 'claude-sonnet-5-5' está certo; pediu 'opus' e veio 'claude-sonnet-...' não.
-export const isMismatch = (requested, actual) => !!(requested && actual && !actual.includes(requested));
+// '<synthetic>' = resposta local do CLI (comandos como /context), sem modelo envolvido.
+export const isMismatch = (requested, actual) => !!(requested && actual && actual !== '<synthetic>' && !actual.includes(requested));
 
 // Histórico + nova mensagem em texto, para a primeira mensagem de um modelo na conversa.
 export function buildPrompt(history, message) {
