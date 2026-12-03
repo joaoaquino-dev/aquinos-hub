@@ -63,6 +63,14 @@
       <div id="activity-body" class="activity-body" hidden></div>
     </section>
 
+    <section id="queue-box" class="queue-box" hidden aria-label="Mensagens na fila">
+      <div class="queue-head">
+        <span id="queue-title">Na fila</span>
+        <button id="queue-clear" class="btn ghost queue-clear" type="button">Limpar</button>
+      </div>
+      <ul id="queue-list" class="queue-list"></ul>
+    </section>
+
     <form id="composer">
       <div id="drop-hint">Solte os arquivos para anexar</div>
       <ul id="attachments"></ul>
@@ -75,6 +83,8 @@
         <select id="ai" title="IA"></select>
         <select id="model" title="Modelo"></select>
         <select id="effort" title="Raciocínio"></select>
+        <button id="queue-btn" class="btn composer-action" type="button" hidden title="Colocar na fila para enviar ao terminar (Enter)">Na fila</button>
+        <button id="steer-btn" class="btn allow composer-action" type="button" hidden title="Enviar agora enquanto a IA executa (Ctrl+Enter)">Enviar agora</button>
         <button id="send" type="submit" aria-label="Enviar"><span data-icon="up"></span></button>
       </div>
     </form>

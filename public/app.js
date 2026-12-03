@@ -1,5 +1,6 @@
 import { render } from './md.js';
 import { DEFAULT_PREFS, normalizePrefs, previewText, formatTabTitle, createNotifier } from './notify.js';
+import { createQueue } from './queue.js';
 
 const $ = s => document.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -55,6 +56,7 @@ const state = {
   closed: new Set(store.get('closedProjects', [])),
   attachments: [],         // [{name, path?, loading}]
   runs: new Map(),         // key (convId ou 'pending:N') → execução ativa em background
+  queues: new Map(),       // key (convId ou 'pending:N') → createQueue()
   viewKey: null,           // key temporária quando a conversa nova recém-enviada ainda está visível antes do 'start'
   openSeq: 0,              // evita corrida ao clicar rápido entre conversas
   unread: new Set(),       // conversas que receberam resposta/erro em segundo plano
@@ -64,6 +66,13 @@ const state = {
 };
 let pendingSeq = 0;
 const currentRun = () => (state.current ? state.runs.get(state.current.id) : state.viewKey ? state.runs.get(state.viewKey) : null) || null;
+const currentQueueKey = () => (state.current ? state.current.id : state.viewKey);
+const getQueue = (key, create = false) => {
+  if (key == null) return null;
+  let q = state.queues.get(key);
+  if (!q && create) { q = createQueue(); state.queues.set(key, q); }
+  return q || null;
+};
 
 // ---------- notificações nativas, som e título dinâmico ----------
 const getNotifyPrefs = () => normalizePrefs(store.get('notifyPrefs', DEFAULT_PREFS));
@@ -975,6 +984,7 @@ function newConversation(projectId = null) {
   state.newProjectId = projectId;
   store.set('newProjectId', projectId);
   clearActivity();
+  renderQueue();
   renderTotals();
   $('#messages').replaceChildren(emptyEl);
   setBusy(false);
@@ -1020,6 +1030,7 @@ async function openConversation(id) {
   const run = state.runs.get(c.id);
   if (run) box.append(run.assistant.wrap);
   syncActivityFromCurrent();
+  renderQueue();
   setBusy(!!run);
   renderTotals(c.messages);
   renderHeader();
@@ -1296,34 +1307,138 @@ function setBusy(busy) {
   send.classList.toggle('stop', busy);
   send.innerHTML = icon(busy ? 'stop' : 'up');
   send.setAttribute('aria-label', busy ? 'Parar' : 'Enviar');
+  send.title = busy ? 'Parar execução' : 'Enviar';
   send.disabled = false;
+  updateComposerActions();
 }
 
-async function send() {
+function updateComposerActions() {
+  const running = !!currentRun();
+  const hasText = Boolean($('#input')?.value.trim());
+  const showMid = running && hasText;
+  const qBtn = $('#queue-btn'), sBtn = $('#steer-btn');
+  if (qBtn) qBtn.hidden = !showMid;
+  if (sBtn) sBtn.hidden = !showMid;
+}
+
+function renderQueue() {
+  const box = $('#queue-box');
+  if (!box) return;
+  const key = currentQueueKey();
+  const q = getQueue(key);
+  const items = q ? q.list() : [];
+  if (!items.length) { box.hidden = true; return; }
+  box.hidden = false;
+  $('#queue-title').textContent = `Na fila (${items.length})`;
+  const ul = $('#queue-list');
+  ul.replaceChildren(...items.map(item => {
+    const li = el('li', 'queue-item');
+    const txt = el('span', 'queue-text', item.message);
+    txt.title = item.message;
+    const nowBtn = el('button', 'btn ghost queue-now', 'Enviar agora');
+    nowBtn.type = 'button';
+    nowBtn.onclick = () => {
+      const removed = q.remove(item.id);
+      renderQueue();
+      if (removed) sendNowWhileRunning(removed);
+    };
+    const rmBtn = el('button', 'icon-btn');
+    rmBtn.type = 'button';
+    rmBtn.title = rmBtn.ariaLabel = 'Remover da fila';
+    rmBtn.innerHTML = icon('x');
+    rmBtn.onclick = () => { q.remove(item.id); renderQueue(); };
+    li.append(txt, nowBtn, rmBtn);
+    return li;
+  }));
+}
+
+$('#queue-clear').onclick = () => {
+  const q = getQueue(currentQueueKey());
+  if (q) { q.clear(); renderQueue(); }
+};
+
+function takeDraftPayload() {
   const input = $('#input');
   const message = input.value.trim();
-  if (!message || currentRun()) return;
-  if (state.attachments.some(a => a.loading)) return toast('Espere os anexos terminarem de subir.');
-  const model = $('#ai').value, variant = $('#model').value, effort = $('#effort').value || undefined;
-  const mode = $('#mode').value;
-  const attachments = state.attachments.map(a => a.path);
-  const names = state.attachments.map(a => a.name);
-  const isNew = !state.current;
-  const startConvId = state.current?.id ?? null;
-  const startProjectId = isNew ? state.newProjectId : state.current.project_id;
+  if (!message) return null;
+  if (state.attachments.some(a => a.loading)) { toast('Espere os anexos terminarem de subir.'); return null; }
+  const payload = {
+    message,
+    model: $('#ai').value,
+    variant: $('#model').value,
+    effort: $('#effort').value || undefined,
+    mode: $('#mode').value,
+    attachments: state.attachments.map(a => a.path),
+    names: state.attachments.map(a => a.name),
+  };
   input.value = '';
   autosize();
   state.attachments = [];
   renderAttachments();
+  updateComposerActions();
+  return payload;
+}
 
-  $('#empty')?.remove();
-  $('#messages').classList.remove('history');
-  $('#messages').append(userMsg(names.length ? `${message}\n\n📎 ${names.join(', ')}` : message));
+function enqueueCurrentDraft() {
+  const key = currentQueueKey();
+  if (key == null) return;
+  const payload = takeDraftPayload();
+  if (!payload) return;
+  const q = getQueue(key, true);
+  q.enqueue(payload);
+  renderQueue();
+  toast('Mensagem adicionada à fila');
+}
+
+async function sendNowWhileRunning(payload) {
+  const run = currentRun();
+  if (!run) { send(payload); return; }
+  if (!payload) return;
+  const key = run.convId ?? run.key;
+  // Tenta injetar ao vivo via stdin (Claude stream-json) sem encerrar o turno.
+  if (run.runId) {
+    try {
+      const r = await postJson('/api/chat/steer', { runId: run.runId, message: payload.message, attachments: payload.attachments || [] });
+      if (r.injected) {
+        $('#messages').append(userMsg(payload.names?.length ? `${payload.message}\n\n📎 ${payload.names.join(', ')}` : payload.message));
+        scrollDown(true);
+        toast('Mensagem enviada para a IA em execução');
+        return;
+      }
+    } catch { /* fallback abaixo: interrompe e envia na sequência */ }
+  }
+  // Fallback (ex.: Antigravity ou antes do 'start'): coloca na frente da fila e reinicia turno com a nova mensagem.
+  const q = getQueue(key, true);
+  q.unshift(payload);
+  run.steerDrain = true;
+  renderQueue();
+  run.abort.abort();
+}
+
+$('#queue-btn').onclick = () => enqueueCurrentDraft();
+$('#steer-btn').onclick = () => { const p = takeDraftPayload(); if (p) sendNowWhileRunning(p); };
+
+async function send(queuedPayload = null, targetConv = null) {
+  if (!queuedPayload && currentRun()) return;
+  const payload = queuedPayload || takeDraftPayload();
+  if (!payload) return;
+  const { message, model, variant, effort, mode, attachments = [], names = [] } = payload;
+  const isNew = targetConv ? false : !state.current;
+  const startConvId = targetConv ? targetConv.id : (state.current?.id ?? null);
+  const startProjectId = targetConv ? targetConv.projectId : (isNew ? state.newProjectId : state.current.project_id);
+  const viewingAtStart = targetConv ? (state.current?.id === targetConv.id) : true;
+
+  if (viewingAtStart) {
+    $('#empty')?.remove();
+    $('#messages').classList.remove('history');
+    $('#messages').append(userMsg(names.length ? `${message}\n\n📎 ${names.join(', ')}` : message));
+  }
   const modelName = state.models.find(m => m.id === model)?.name || model;
   const a = assistantMsg(model);
+  if (!viewingAtStart) a.wrap.remove();
   const meta = { requested: variant || null };
   a.wrap.querySelector('.body').classList.add('cursor');
-  scrollDown(true);
+  if (viewingAtStart) scrollDown(true);
 
   const initialKey = isNew ? `pending:${++pendingSeq}` : startConvId;
   const abort = new AbortController();
@@ -1331,7 +1446,9 @@ async function send() {
     key: initialKey,
     convId: startConvId,
     projectId: startProjectId,
-    title: isNew ? message.split('\n')[0].slice(0, 60) : state.current.title,
+    title: targetConv ? targetConv.title : (isNew ? message.split('\n')[0].slice(0, 60) : state.current.title),
+    runId: null,
+    steerDrain: false,
     abort,
     assistant: a,
     meta,
@@ -1342,12 +1459,15 @@ async function send() {
   const isViewing = () => (run.convId != null ? state.current?.id === run.convId : state.viewKey === run.key);
   state.runs.set(initialKey, run);
   if (isNew) state.viewKey = initialKey;
-  state.activityDismissed = false;
-  state.activityItems = run.activity;
-  renderActivityDrawer();
-  setBusy(true);
+  if (isViewing()) {
+    state.activityDismissed = false;
+    state.activityItems = run.activity;
+    renderActivityDrawer();
+    setBusy(true);
+  }
   renderSidebar();
   maybePromptNotifications();
+  let errored = false;
   try {
     const res = await fetch('/api/chat', {
       method: 'POST',
@@ -1357,7 +1477,10 @@ async function send() {
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `erro ${res.status}`);
     for await (const { event, data } of sse(res)) {
+      if (event === 'start' && data.runId) run.runId = data.runId;
       if (event === 'start' && run.convId == null) {
+        const pendingQueue = state.queues.get(run.key);
+        if (pendingQueue) { state.queues.delete(run.key); state.queues.set(data.conversationId, pendingQueue); }
         state.runs.delete(run.key);
         run.key = data.conversationId;
         run.convId = data.conversationId;
@@ -1369,6 +1492,7 @@ async function send() {
           state.viewKey = null;
           state.current = { id: data.conversationId, title: run.title, project_id: data.projectId, messages: [] };
           renderHeader();
+          renderQueue();
         }
         loadSidebar();
       }
@@ -1453,6 +1577,7 @@ async function send() {
     }
   } catch (err) {
     if (err.name !== 'AbortError') {
+      errored = true;
       a.wrap.classList.add('error');
       a.setText(`${a.text}\n\n**Erro:** ${err.message}`);
       const viewingErr = isViewing();
@@ -1486,17 +1611,34 @@ async function send() {
       setBusy(false);
       if (state.current) (state.current.messages ||= []).push({ role: 'assistant', meta });
       if (state.current) renderTotals(state.current.messages);
-      input.focus();
+      $('#input').focus();
     }
     updateDocumentTitle();
     loadSidebar();
+    const q = getQueue(run.convId ?? run.key);
+    const shouldRunNext = q && (run.steerDrain ? q.length > 0 : q.shouldDrain({ aborted: abort.signal.aborted, errored }));
+    if (shouldRunNext) {
+      const next = q.shift();
+      if (viewing) renderQueue();
+      if (next && run.convId != null) {
+        send(next, { id: run.convId, projectId: run.projectId, title: run.title });
+      }
+    } else if (viewing) {
+      renderQueue();
+    }
   }
 }
 
 $('#composer').onsubmit = e => {
   e.preventDefault();
   const run = currentRun();
-  if (run) run.abort.abort(); else send();
+  if (run) {
+    if (e.submitter === $('#send')) run.abort.abort();
+    else if ($('#input').value.trim()) enqueueCurrentDraft();
+    else run.abort.abort();
+  } else {
+    send();
+  }
 };
 
 // ---------- input ----------
@@ -1505,9 +1647,17 @@ function autosize() {
   input.style.height = 'auto';
   input.style.height = `${input.scrollHeight}px`;
 }
-$('#input').addEventListener('input', autosize);
+$('#input').addEventListener('input', () => { autosize(); updateComposerActions(); });
 $('#input').addEventListener('keydown', e => {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer').requestSubmit(); }
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    if (currentRun() && $('#input').value.trim() && (e.ctrlKey || e.metaKey)) {
+      const p = takeDraftPayload();
+      if (p) sendNowWhileRunning(p);
+    } else {
+      $('#composer').requestSubmit();
+    }
+  }
 });
 
 // ---------- anexos ----------
