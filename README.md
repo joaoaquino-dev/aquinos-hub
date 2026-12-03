@@ -11,9 +11,11 @@
 
 Usa diretamente as assinaturas locais pelos CLIs oficiais (`claude` e `agy`), sem nenhuma chave de API, rodando 100% em loopback (`127.0.0.1`).
 
-![Agente pedindo aprovação para editar um arquivo](docs/aprovacao.jpg)
+![Aprovação granular com diff visual linha-a-linha (tema escuro)](docs/aprovacao.jpg)
 
-![Resposta com as ações feitas, código e verificação](docs/resultado.jpg)
+![Resposta com código, verificação e opções clicáveis no chat (tema claro)](docs/resultado.jpg)
+
+![Painel de Artefatos com preview HTML isolado ao lado da conversa](docs/artefatos.jpg)
 
 ---
 
