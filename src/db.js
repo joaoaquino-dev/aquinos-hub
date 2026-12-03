@@ -37,19 +37,32 @@ const addColumn = (table, col, type) => {
 };
 addColumn('conversations', 'gemini_session', 'TEXT');
 addColumn('conversations', 'project_id', 'INTEGER REFERENCES projects(id) ON DELETE CASCADE');
+addColumn('conversations', 'source', 'TEXT');
+addColumn('conversations', 'source_id', 'TEXT');
 addColumn('messages', 'tools', 'TEXT'); // JSON: ações que o agente fez naquela resposta
 addColumn('messages', 'meta', 'TEXT'); // JSON: modelo que respondeu e tokens gastos
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_source ON conversations(source, source_id) WHERE source IS NOT NULL AND source_id IS NOT NULL');
 
 const s = {
   projects: db.prepare('SELECT id, name, path FROM projects ORDER BY name COLLATE NOCASE'),
   project: db.prepare('SELECT id, name, path FROM projects WHERE id = ?'),
-  projectByPath: db.prepare('SELECT id, name, path FROM projects WHERE path = ?'),
+  projectByPath: db.prepare(
+    process.platform === 'win32'
+      ? 'SELECT id, name, path FROM projects WHERE path = ? COLLATE NOCASE'
+      : 'SELECT id, name, path FROM projects WHERE path = ?',
+  ),
   addProject: db.prepare('INSERT INTO projects (name, path) VALUES (?, ?)'),
   removeProject: db.prepare('DELETE FROM projects WHERE id = ?'),
   list: db.prepare('SELECT id, title, model, project_id, updated_at FROM conversations ORDER BY updated_at DESC, id DESC'),
   get: db.prepare('SELECT * FROM conversations WHERE id = ?'),
+  bySource: db.prepare('SELECT id FROM conversations WHERE source = ? AND source_id = ?'),
+  byClaudeSession: db.prepare('SELECT id FROM conversations WHERE claude_session = ?'),
+  byGeminiSession: db.prepare('SELECT id FROM conversations WHERE gemini_session = ?'),
   messages: db.prepare('SELECT role, content, model, tools, meta, created_at FROM messages WHERE conversation_id = ? ORDER BY id'),
   create: db.prepare('INSERT INTO conversations (title, model, project_id) VALUES (?, ?, ?)'),
+  createImported: db.prepare(`INSERT INTO conversations
+    (title, model, project_id, claude_session, gemini_session, source, source_id, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP))`),
   touch: db.prepare('UPDATE conversations SET model = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'),
   rename: db.prepare('UPDATE conversations SET title = ? WHERE id = ?'),
   setSession: {
@@ -57,13 +70,22 @@ const s = {
     gemini: db.prepare('UPDATE conversations SET gemini_session = ? WHERE id = ?'),
   },
   addMessage: db.prepare('INSERT INTO messages (conversation_id, role, content, model, tools, meta) VALUES (?, ?, ?, ?, ?, ?)'),
+  addImportedMessage: db.prepare(`INSERT INTO messages
+    (conversation_id, role, content, model, tools, meta, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))`),
   remove: db.prepare('DELETE FROM conversations WHERE id = ?'),
 };
 
 export const listProjects = () => s.projects.all();
 export const getProject = id => s.project.get(id);
+export const normalizeProjectPath = p => (
+  process.platform === 'win32' && typeof p === 'string'
+    ? p.replace(/^[a-z]:/, m => m.toUpperCase())
+    : p
+);
 export function addProject(name, path) {
-  return s.projectByPath.get(path) || s.project.get(Number(s.addProject.run(name, path).lastInsertRowid));
+  const normalized = normalizeProjectPath(path);
+  return s.projectByPath.get(normalized) || s.project.get(Number(s.addProject.run(name, normalized).lastInsertRowid));
 }
 export const removeProject = id => s.removeProject.run(id).changes > 0;
 
@@ -77,3 +99,60 @@ export const setSession = (id, model, session) => s.setSession[model].run(sessio
 export const addMessage = (id, role, content, model = null, tools = null, meta = null) =>
   s.addMessage.run(id, role, content, model, tools?.length ? JSON.stringify(tools) : null, meta ? JSON.stringify(meta) : null);
 export const deleteConversation = id => s.remove.run(id).changes > 0;
+
+export const hasImportedConversation = (source, sourceId) => Boolean(source && sourceId && s.bySource.get(source, sourceId));
+export const hasSession = (model, sessionId) => {
+  if (!sessionId) return false;
+  if (model === 'claude') return Boolean(s.byClaudeSession.get(sessionId));
+  if (model === 'gemini') return Boolean(s.byGeminiSession.get(sessionId));
+  return false;
+};
+
+export function importConversation({
+  title,
+  model,
+  projectId = null,
+  source,
+  sourceId,
+  claudeSession = null,
+  geminiSession = null,
+  createdAt = null,
+  updatedAt = null,
+  messages = [],
+}) {
+  if (hasImportedConversation(source, sourceId)) return { id: null, duplicate: true };
+  if (claudeSession && hasSession('claude', claudeSession)) return { id: null, duplicate: true };
+  if (geminiSession && hasSession('gemini', geminiSession)) return { id: null, duplicate: true };
+  db.exec('BEGIN');
+  try {
+    const res = s.createImported.run(
+      title,
+      model,
+      projectId,
+      claudeSession,
+      geminiSession,
+      source,
+      sourceId,
+      createdAt,
+      updatedAt || createdAt,
+    );
+    const id = Number(res.lastInsertRowid);
+    for (const m of messages) {
+      s.addImportedMessage.run(
+        id,
+        m.role,
+        m.content,
+        m.model ?? null,
+        m.tools?.length ? JSON.stringify(m.tools) : null,
+        m.meta ? JSON.stringify(m.meta) : null,
+        m.createdAt ?? createdAt ?? null,
+      );
+    }
+    db.exec('COMMIT');
+    return { id, duplicate: false };
+  } catch (err) {
+    db.exec('ROLLBACK');
+    if (String(err.message || '').includes('UNIQUE constraint failed')) return { id: null, duplicate: true };
+    throw err;
+  }
+}

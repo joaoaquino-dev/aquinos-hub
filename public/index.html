@@ -28,6 +28,7 @@
     </nav>
     <div class="side-bottom">
       <button id="limits" class="limits" type="button" title="Ver uso dos planos">Uso dos planos</button>
+      <button id="open-settings" class="side-btn" type="button"><span data-icon="settings"></span> Configurações</button>
       <button id="theme" class="side-btn" type="button"><span data-icon="theme"></span> <span id="theme-label">Tema</span></button>
     </div>
   </aside>
@@ -81,6 +82,87 @@
       <div id="usage-body"></div>
       <div class="usage-foot"><span id="usage-at"></span><button id="usage-refresh" type="button" class="btn">Atualizar</button></div>
     </form>
+  </dialog>
+  <dialog id="settings" aria-labelledby="settings-title">
+    <div class="settings-shell">
+      <header class="settings-head">
+        <h2 id="settings-title">Configurações</h2>
+        <button id="settings-close" class="icon-btn" type="button" aria-label="Fechar"><span data-icon="x"></span></button>
+      </header>
+      <div class="settings-tabs" role="tablist">
+        <button class="settings-tab active" type="button" role="tab" aria-selected="true">Importar histórico</button>
+      </div>
+      <div class="settings-body">
+        <p class="settings-intro">Traga suas conversas antigas para o SQLite local do Hub. Reimportar a mesma fonte nunca duplica conversas já salvas.</p>
+        <div class="import-grid">
+          <section class="import-card" data-source="claude-code">
+            <div class="import-card-head">
+              <img src="/ai-claude.svg" alt="">
+              <div>
+                <h3>Claude Code (local)</h3>
+                <p id="imp-scan-claude" class="import-meta">Verificando sessões locais…</p>
+              </div>
+            </div>
+            <p class="import-desc">Lê os arquivos <code class="mono">.jsonl</code> em <code class="mono">%USERPROFILE%\.claude\projects</code> e vincula cada conversa à pasta do projeto.</p>
+            <div class="import-actions">
+              <button id="imp-btn-claude-code" class="btn allow" type="button">Importar sessões</button>
+            </div>
+          </section>
+
+          <section class="import-card" data-source="antigravity">
+            <div class="import-card-head">
+              <img src="/ai-gemini.svg" alt="">
+              <div>
+                <h3>Antigravity (local)</h3>
+                <p id="imp-scan-agy" class="import-meta">Verificando conversas locais…</p>
+              </div>
+            </div>
+            <p class="import-desc">Lê os transcripts locais em <code class="mono">%USERPROFILE%\.gemini\antigravity*</code> junto com títulos e pastas.</p>
+            <div class="import-actions">
+              <button id="imp-btn-antigravity" class="btn allow" type="button">Importar conversas</button>
+            </div>
+          </section>
+
+          <section class="import-card" data-source="claude-export">
+            <div class="import-card-head">
+              <img src="/ai-claude.svg" alt="">
+              <div>
+                <h3>Claude app (Exportar dados)</h3>
+                <p class="import-meta">Arquivo <code class="mono">conversations.json</code> ou <code class="mono">.zip</code></p>
+              </div>
+            </div>
+            <p class="import-desc">No claude.ai, vá em Configurações → Privacidade → Exportar dados e envie o ZIP ou o <code class="mono">conversations.json</code>.</p>
+            <div class="import-actions">
+              <label class="btn" id="imp-lbl-claude-export"><span data-icon="upload"></span> Escolher arquivo<input id="imp-file-claude" type="file" accept=".json,.zip" hidden></label>
+            </div>
+          </section>
+
+          <section class="import-card" data-source="gemini-takeout">
+            <div class="import-card-head">
+              <img src="/ai-gemini.svg" alt="">
+              <div>
+                <h3>Gemini Apps (Google Takeout)</h3>
+                <p class="import-meta">Minha Atividade em <code class="mono">.json</code>, <code class="mono">.html</code> ou <code class="mono">.zip</code></p>
+              </div>
+            </div>
+            <p class="import-desc">Exporte "Minha Atividade → Gemini Apps" pelo Google Takeout e envie o arquivo JSON, HTML ou o ZIP.</p>
+            <div class="import-actions">
+              <label class="btn" id="imp-lbl-gemini-takeout"><span data-icon="upload"></span> Escolher arquivo<input id="imp-file-gemini" type="file" accept=".json,.html,.htm,.zip" hidden></label>
+            </div>
+          </section>
+        </div>
+
+        <section id="imp-progress" class="import-status" hidden>
+          <div class="import-progress-top">
+            <span id="imp-progress-label">Preparando importação…</span>
+            <b id="imp-progress-pct">0%</b>
+          </div>
+          <div class="usage-bar"><i id="imp-progress-bar" style="width: 0%"></i></div>
+        </section>
+
+        <section id="imp-result" class="import-status" hidden></section>
+      </div>
+    </div>
   </dialog>
   <dialog id="folder-picker" aria-labelledby="fp-title">
     <div class="fp-shell">
