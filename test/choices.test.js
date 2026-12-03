@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { extractChoiceGroups, formatChoiceReply } from '../public/choices.js';
+import { extractChoiceGroups, parseChoiceMessage, formatChoiceReply } from '../public/choices.js';
 
 test('extractChoiceGroups detecta múltiplas perguntas com opções [1], [2] e badge Recomendado', () => {
   const md = [
@@ -42,11 +42,29 @@ test('extractChoiceGroups aceita opções sem bullet e continuação indentada',
     '[2] PostgreSQL',
   ].join('\n');
 
-  const groups = extractChoiceGroups(md);
+  const { groups, remainderText } = parseChoiceMessage(md);
   assert.equal(groups.length, 1);
-  assert.equal(groups[0].question, 'Qual banco usar?');
+  assert.equal(groups[0].question, '**Qual banco usar?**');
   assert.equal(groups[0].options[0].label, 'SQLite local com zero dependências');
   assert.equal(groups[0].options[1].label, 'PostgreSQL');
+  assert.equal(remainderText, '');
+});
+
+test('parseChoiceMessage preserva introdução e remove blocos duplicados de opções', () => {
+  const md = [
+    'Teste rápido antes das perguntas:',
+    '',
+    'Como prefere continuar?',
+    '',
+    '- [1] (Recomendado) Opção A',
+    '- [2] Opção B',
+    '',
+    'Observação final.',
+  ].join('\n');
+
+  const { groups, remainderText } = parseChoiceMessage(md);
+  assert.equal(groups.length, 1);
+  assert.equal(remainderText, 'Teste rápido antes das perguntas:\n\nObservação final.');
 });
 
 test('extractChoiceGroups ignora blocos de código e listas comuns', () => {
