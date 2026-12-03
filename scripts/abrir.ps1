@@ -16,9 +16,7 @@ function Get-HubBrowser {
   Get-CimInstance Win32_Process -Filter $filtroBrowser -ErrorAction SilentlyContinue
 }
 
-function Focus-HubWindow {
-  $procs = Get-HubBrowser
-  if (-not $procs) { return $false }
+function Ensure-HubWin32 {
   if (-not ('HubWin32' -as [type])) {
     Add-Type -TypeDefinition @"
 using System;
@@ -27,9 +25,36 @@ public static class HubWin32 {
   [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern IntPtr LoadImage(IntPtr hInst, string name, uint type, int cx, int cy, uint fuLoad);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 }
 "@
   }
+}
+
+function Set-HubWindowIcon {
+  $ico = Join-Path $data 'aquinos-hub.ico'
+  if (-not (Test-Path $ico)) { return $false }
+  $procs = Get-HubBrowser
+  if (-not $procs) { return $false }
+  Ensure-HubWin32
+  foreach ($wp in $procs) {
+    $p = Get-Process -Id $wp.ProcessId -ErrorAction SilentlyContinue
+    if ($p -and $p.MainWindowHandle -ne [IntPtr]::Zero) {
+      $big = [HubWin32]::LoadImage([IntPtr]::Zero, $ico, 1, 256, 256, 0x0010)
+      $small = [HubWin32]::LoadImage([IntPtr]::Zero, $ico, 1, 32, 32, 0x0010)
+      if ($big -ne [IntPtr]::Zero) { [void][HubWin32]::SendMessage($p.MainWindowHandle, 0x0080, [IntPtr]1, $big) }
+      if ($small -ne [IntPtr]::Zero) { [void][HubWin32]::SendMessage($p.MainWindowHandle, 0x0080, [IntPtr]0, $small) }
+      return $true
+    }
+  }
+  return $false
+}
+
+function Focus-HubWindow {
+  $procs = Get-HubBrowser
+  if (-not $procs) { return $false }
+  Ensure-HubWin32
   foreach ($wp in $procs) {
     $p = Get-Process -Id $wp.ProcessId -ErrorAction SilentlyContinue
     if ($p -and $p.MainWindowHandle -ne [IntPtr]::Zero) {
@@ -78,8 +103,10 @@ try {
 
   Start-Process $browser "--app=$url", "--user-data-dir=`"$perfil`"", '--no-first-run', '--no-default-browser-check'
 
-  # Aguarda o navegador subir e depois monitora ate a janela principal fechar (ignora crashpad/subprocessos).
-  for ($i = 0; $i -lt 25 -and -not (Get-HubBrowser); $i++) { Start-Sleep -Milliseconds 200 }
+  # Aguarda o navegador subir, aplica o icone na janela e depois monitora ate a janela principal fechar (ignora crashpad/subprocessos).
+  for ($i = 0; $i -lt 40 -and -not (Set-HubWindowIcon); $i++) { Start-Sleep -Milliseconds 250 }
+  Start-Sleep -Seconds 1
+  [void](Set-HubWindowIcon)
   while (Get-HubBrowser) { Start-Sleep -Seconds 2 }
 
   # So derruba o servidor que o atalho subiu; um `npm start` aberto no terminal fica em paz.

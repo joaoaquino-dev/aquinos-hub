@@ -27,6 +27,7 @@ export const MODELS = [
 export const MODES = [
   { id: 'default', name: 'Pedir aprovação', claude: 'default', gemini: 'default' },
   { id: 'acceptEdits', name: 'Aceitar edições', claude: 'acceptEdits', gemini: 'accept-edits' },
+  { id: 'turbo', name: 'Turbo (permitir tudo)', claude: 'bypassPermissions', gemini: 'auto' },
   { id: 'plan', name: 'Só planejar', claude: 'plan', gemini: 'plan' },
 ];
 // Nível de raciocínio: --effort no Claude Code, thought_level no agy (cada modelo aceita só alguns).
@@ -219,6 +220,7 @@ async function runClaude({ cwd, session, variant, effort, mode, prompt, addDirs 
     '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--permission-mode', mode,
     // cwd/git/env vão para a 1ª mensagem: o prompt de sistema fica igual entre conversas e o cache é reaproveitado.
     '--exclude-dynamic-system-prompt-sections'];
+  if (mode === 'bypassPermissions') args.push('--allow-dangerously-skip-permissions');
   if (variant) args.push('--model', variant);
   if (effort) args.push('--effort', effort);
   if (session) args.push('--resume', session);
@@ -238,7 +240,7 @@ async function runClaude({ cwd, session, variant, effort, mode, prompt, addDirs 
       const allow = await askPermission(e);
       p.write({ type: 'control_response', response: { subtype: 'success', request_id: e.requestId, response: allow
         ? { behavior: 'allow', updatedInput: e.input }
-        : { behavior: 'deny', message: 'O usuário negou esta ação pelo Aquino\'s Hub.' } } });
+        : { behavior: 'deny', message: 'O usuário negou esta ação pelo Aquino Code.' } } });
     }
   });
   onInjectReady?.(text => p.write({ type: 'user', message: { role: 'user', content: text } }));
@@ -252,7 +254,8 @@ async function runClaude({ cwd, session, variant, effort, mode, prompt, addDirs 
 async function runGemini({ cwd, session, variant, effort, mode, prompt, mcpServers = [], emit, askPermission, signal }) {
   let nextId = 0, live = false;
   const pending = new Map();
-  const p = start(GEMINI_BIN, ['acp'], cwd, signal, async msg => {
+  const acpArgs = mode === 'auto' ? ['acp', '--dangerously-skip-permissions'] : ['acp'];
+  const p = start(GEMINI_BIN, acpArgs, cwd, signal, async msg => {
     if (msg.id != null && !msg.method) { // resposta a um pedido nosso
       const r = pending.get(msg.id);
       pending.delete(msg.id);
@@ -289,7 +292,7 @@ async function runGemini({ cwd, session, variant, effort, mode, prompt, mcpServe
     if (variant) await call('session/set_model', { sessionId, modelId: variant });
     // Nível que o modelo não aceita: segue no padrão dele em vez de falhar.
     if (effort) await call('session/set_config_option', { sessionId, configId: 'thought_level', value: effort }).catch(() => {});
-    if (mode !== 'default') await call('session/set_mode', { sessionId, modeId: mode });
+    if (mode !== 'default') await call('session/set_mode', { sessionId, modeId: mode }).catch(() => {});
     live = true;
     const { usage: u } = await call('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] }) || {};
     if (u) emit({ type: 'usage', input: (u.inputTokens || 0) + (u.cachedWriteTokens || 0), cached: u.cachedReadTokens || 0, output: (u.outputTokens || 0) + (u.thoughtTokens || 0) });
@@ -326,6 +329,7 @@ export async function run({ model, variant, effort, mode = 'default', history, m
   };
   const ask = async e => {
     if (!tools.has(e.id)) emit({ type: 'tool', id: e.id, name: e.name, title: e.title, input: e.input });
+    if (mode === 'turbo') return true;
     const allow = await askPermission(e);
     if (!allow) { tools.get(e.id).status = 'denied'; onEvent({ type: 'tool_done', id: e.id, denied: true }); }
     return allow;

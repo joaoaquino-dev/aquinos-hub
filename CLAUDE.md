@@ -1,4 +1,4 @@
-# Aquino's Hub: regras do projeto
+# Aquino Code: regras do projeto
 
 App desktop pessoal de IA que roda só em 127.0.0.1 e usa as assinaturas do Claude e do Google pelos CLIs oficiais (`claude` e `agy`, do Antigravity). Nunca usar chaves de API.
 

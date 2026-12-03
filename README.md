@@ -1,4 +1,4 @@
-﻿# Aquino's Hub
+﻿# Aquino Code
 
 > App desktop local que reúne **Claude Code** e **Antigravity (Gemini)** em uma única interface — com projetos por pasta, aprovação granular de ações, histórico unificado em SQLite e **zero dependências npm**.
 
@@ -87,7 +87,7 @@ flowchart LR
 ```powershell
 npm run atalho
 ```
-Cria o atalho **Aquino's Hub** na Área de Trabalho e no Menu Iniciar. Abrir o atalho inicia o servidor automaticamente; fechar a última janela encerra o processo.
+Cria o atalho **Aquino Code** na Área de Trabalho e no Menu Iniciar. Abrir o atalho inicia o servidor automaticamente; fechar a última janela encerra o processo.
 
 ### Desenvolvimento e testes
 ```powershell

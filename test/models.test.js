@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MODELS, isModel, isVariant, isMode, isEffort, buildPrompt, toolTitle, claudeEvents, agyEvents, missedTurns, isMismatch } from '../src/models.js';
+import { MODELS, MODES, isModel, isVariant, isMode, isEffort, buildPrompt, toolTitle, claudeEvents, agyEvents, missedTurns, isMismatch } from '../src/models.js';
 
 test('modelos, versões e modos válidos', () => {
   assert.deepEqual(MODELS.map(m => m.id), ['claude', 'gemini']);
@@ -11,6 +11,8 @@ test('modelos, versões e modos válidos', () => {
   assert.ok(isVariant('gemini', 'gemini-4-neon'));
   assert.ok(!isVariant('gpt', 'x'));
   assert.ok(isMode('acceptEdits'));
+  assert.ok(isMode('turbo'));
+  assert.deepEqual(MODES.find(m => m.id === 'turbo'), { id: 'turbo', name: 'Turbo (permitir tudo)', claude: 'bypassPermissions', gemini: 'auto' });
   assert.ok(!isMode('bypassPermissions'));
   assert.ok(isEffort('xhigh'));
   assert.ok(!isEffort('turbo'));

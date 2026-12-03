@@ -124,6 +124,7 @@ function normalizeConnector(input) {
     transport,
     targets,
     enabled: input.enabled !== false,
+    onDemand: Boolean(input.onDemand),
     description: String(input.description || '').trim().slice(0, 180),
   };
 
@@ -234,6 +235,27 @@ export function deleteConnector(name, opts = {}) {
   return true;
 }
 
+const BROWSER_INTENT_RE = /(?:^|\s)@(?:browser|navegador|hub-browser)\b|https?:\/\/\S+|\b(?:localhost|127\.0\.0\.1):\d+|\b(?:navegador|browser|screenshot|print da tela|abrir (?:o |um )?site|acessar (?:o |um )?site|entrar no site|testar no navegador|p[aá]gina web)\b/i;
+
+function escapeRegex(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function shouldAttachMcp(connector, { message = '', history = [] } = {}) {
+  if (!connector?.onDemand) return true;
+  const userTexts = [
+    ...(Array.isArray(history) ? history.filter(m => m?.role === 'user').map(m => String(m.content || '')) : []),
+    String(message || ''),
+  ].filter(Boolean);
+  if (!userTexts.length) return false;
+  const combined = userTexts.join('\n');
+  const mentionRe = new RegExp(`(?:^|\\s)@${escapeRegex(connector.name)}(?:\\b|$)`, 'i');
+  if (mentionRe.test(combined)) return true;
+  if (connector.matchPattern instanceof RegExp && connector.matchPattern.test(combined)) return true;
+  if (connector.name === 'hub-browser' && BROWSER_INTENT_RE.test(combined)) return true;
+  return false;
+}
+
 /**
  * Retorna a configuração de MCP pronta para injetar na sessão do CLI escolhido.
  * - Claude: escreve data/mcp-claude.json e devolve { configPath, count }
@@ -244,7 +266,7 @@ export function getMcpForModel(model, opts = {}) {
   const active = [
     ...loadHubConnectors(opts).filter(c => c.enabled !== false && (c.targets || ['claude', 'gemini']).includes(model)),
     ...extra,
-  ];
+  ].filter(c => shouldAttachMcp(c, opts));
   if (!active.length) return { configPath: null, servers: [], count: 0 };
 
   if (model === 'claude') {
@@ -343,6 +365,7 @@ export function listSkills({ projectPath, ...opts } = {}) {
     ...scanSkillsDir(p.geminiSkillsDir, 'gemini'),
     ...scanSkillsDir(p.geminiLegacySkillsDir, 'gemini'),
     ...(projectPath ? scanSkillsDir(join(projectPath, '.claude', 'skills'), 'project') : []),
+    ...(projectPath ? scanSkillsDir(join(projectPath, '.agents', 'skills'), 'project') : []),
   ];
 
   const bySlug = new Map();
@@ -374,6 +397,7 @@ function skillTargetDirs(targets, projectPath, opts = {}) {
   if (targets.includes('project')) {
     if (!projectPath || !existsSync(projectPath)) throw new Error('Selecione um projeto válido para salvar a skill no projeto.');
     dirs.push({ scope: 'project', dir: join(projectPath, '.claude', 'skills') });
+    dirs.push({ scope: 'project', dir: join(projectPath, '.agents', 'skills') });
   }
   return dirs;
 }
@@ -382,7 +406,10 @@ export function readSkill({ slug, scope, projectPath, ...opts } = {}) {
   if (!SLUG_RE.test(String(slug || ''))) throw new Error('Slug de skill inválido.');
   const p = getPaths(opts);
   const candidates = [];
-  if (scope === 'project' && projectPath) candidates.push(join(projectPath, '.claude', 'skills', slug, 'SKILL.md'));
+  if (scope === 'project' && projectPath) {
+    candidates.push(join(projectPath, '.claude', 'skills', slug, 'SKILL.md'));
+    candidates.push(join(projectPath, '.agents', 'skills', slug, 'SKILL.md'));
+  }
   if (!scope || scope === 'claude') candidates.push(join(p.claudeSkillsDir, slug, 'SKILL.md'));
   if (!scope || scope === 'gemini') {
     candidates.push(join(p.geminiSkillsDir, slug, 'SKILL.md'));
@@ -436,7 +463,7 @@ export function deleteSkill({ slug, scopes = ['claude', 'gemini'], projectPath, 
   const dirs = [];
   if (scopes.includes('claude')) dirs.push(p.claudeSkillsDir);
   if (scopes.includes('gemini')) dirs.push(p.geminiSkillsDir, p.geminiLegacySkillsDir);
-  if (scopes.includes('project') && projectPath) dirs.push(join(projectPath, '.claude', 'skills'));
+  if (scopes.includes('project') && projectPath) dirs.push(join(projectPath, '.claude', 'skills'), join(projectPath, '.agents', 'skills'));
 
   let removed = 0;
   for (const base of dirs) {

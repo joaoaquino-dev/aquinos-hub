@@ -62,7 +62,7 @@ export function normalizeSettings(raw = {}) {
       fontSize: pick(g.fontSize, ['small', 'medium', 'large'], DEFAULT_SETTINGS.general.fontSize),
       sendKey: pick(g.sendKey, ['enter', 'ctrl-enter'], DEFAULT_SETTINGS.general.sendKey),
       defaultAi: pick(g.defaultAi, ['claude', 'gemini'], DEFAULT_SETTINGS.general.defaultAi),
-      defaultMode: pick(g.defaultMode, ['default', 'acceptEdits', 'plan'], DEFAULT_SETTINGS.general.defaultMode),
+      defaultMode: pick(g.defaultMode, ['default', 'acceptEdits', 'turbo', 'plan'], DEFAULT_SETTINGS.general.defaultMode),
       defaultEffort: pick(g.defaultEffort, ['low', 'medium', 'high', 'xhigh'], DEFAULT_SETTINGS.general.defaultEffort),
     },
     browser: {

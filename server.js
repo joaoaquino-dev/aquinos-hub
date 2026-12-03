@@ -25,7 +25,7 @@ const PUBLIC = join(import.meta.dirname, 'public');
 const UPLOADS = join(db.DATA_DIR, 'uploads');
 const SCRATCH = join(db.DATA_DIR, 'workspace'); // pasta das conversas sem projeto
 mkdirSync(SCRATCH, { recursive: true });
-const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json' };
+const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.png': 'image/png', '.json': 'application/json' };
 const pendingPermissions = new Map(); // id → resolve(boolean)
 const activeRuns = new Map();         // runId → { convId, model, inject?: (text) => boolean }
 const BROWSER_TOKEN = randomUUID();
@@ -96,14 +96,16 @@ async function chat(req, res, boundPort = PORT) {
   send('start', { conversationId: id, model, projectId, title: initialTitle, runId, supportsSteer: model === 'claude' });
   try {
     const cfg = await getSettings();
+    const browserRunning = Boolean(browser.getStatus()?.running);
     const extraServers = cfg.browser.enabled ? [{
       name: 'hub-browser',
       transport: 'stdio',
+      onDemand: !browserRunning,
       command: process.execPath,
       args: [BROWSER_MCP_SCRIPT],
       env: { HUB_URL: `http://${HOST}:${boundPort}`, HUB_BROWSER_TOKEN: BROWSER_TOKEN },
     }] : [];
-    const mcp = getMcpForModel(model, { extraServers });
+    const mcp = getMcpForModel(model, { extraServers, message, history });
     const sysPrompt = cfg.agent.systemPrompt?.trim();
     const finalMessage = isNew && sysPrompt ? `[Instruções do usuário]\n${sysPrompt}\n\n${text}` : text;
     const result = await run({
@@ -472,7 +474,7 @@ export function createServer() {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const server = createServer();
-  server.listen(PORT, HOST, () => console.log(`aquino's hub → http://${HOST}:${PORT}`));
+  server.listen(PORT, HOST, () => console.log(`aquino code → http://${HOST}:${PORT}`));
   const shutdown = () => { browser.stop().finally(() => process.exit(0)); };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

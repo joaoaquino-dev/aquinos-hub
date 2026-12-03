@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -34,6 +34,15 @@ test('conectores MCP: CRUD e geração de config para Claude e Antigravity', () 
 
     assert.equal(deleteConnector('playwright', opts), true);
     assert.equal(deleteConnector('inexistente', opts), false);
+
+    // Conector sob demanda: só acopla quando mencionado (@nome) ou por intenção (hub-browser)
+    upsertConnector({ name: 'docs-lazy', transport: 'http', url: 'https://docs.example.com/mcp', targets: ['claude', 'gemini'], onDemand: true }, opts);
+    const hubBrowser = [{ name: 'hub-browser', transport: 'stdio', onDemand: true, command: 'node', args: ['b.js'] }];
+    assert.equal(getMcpForModel('gemini', { ...opts, extraServers: hubBrowser, message: 'explique esse erro de JS' }).count, 0);
+    assert.equal(getMcpForModel('gemini', { ...opts, extraServers: hubBrowser, message: 'use @docs-lazy para ver a API' }).count, 1);
+    assert.equal(getMcpForModel('gemini', { ...opts, extraServers: hubBrowser, message: 'abra http://localhost:3000 e teste' }).count, 1);
+    // Uma vez ativado no histórico do usuário, permanece ativo nos turnos seguintes
+    assert.equal(getMcpForModel('gemini', { ...opts, extraServers: hubBrowser, history: [{ role: 'user', content: 'abra o navegador' }], message: 'agora clique em entrar' }).count, 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -61,6 +70,15 @@ test('skills: frontmatter, salvar, listar, ler e apagar', () => {
 
     assert.equal(deleteSkill({ slug: 'revisao-pr', scopes: ['claude', 'gemini'], ...opts }), true);
     assert.equal(listSkills(opts).length, 0);
+
+    const projDir = join(dir, 'proj');
+    mkdirSync(projDir, { recursive: true });
+    const projSaved = saveSkill({ name: 'front-end', description: 'Regras de UI do projeto', body: 'Use Tailwind.', targets: ['project'], projectPath: projDir, ...opts });
+    assert.equal(projSaved.written.length, 2);
+    assert.equal(listSkills({ projectPath: projDir, ...opts }).length, 1);
+    assert.equal(readSkill({ slug: 'front-end', scope: 'project', projectPath: projDir, ...opts }).body, 'Use Tailwind.');
+    assert.equal(deleteSkill({ slug: 'front-end', scopes: ['project'], projectPath: projDir, ...opts }), true);
+    assert.equal(listSkills({ projectPath: projDir, ...opts }).length, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

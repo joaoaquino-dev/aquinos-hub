@@ -44,10 +44,59 @@ export function previewText(text, max = 140) {
   return clean.length > max ? `${clean.slice(0, max - 1).trimEnd()}…` : clean;
 }
 
-export function formatTabTitle({ baseTitle = "Aquino's Hub", pendingPerms = 0, unreadCount = 0 }) {
+export function formatTabTitle({ baseTitle = 'Aquino Code', pendingPerms = 0, unreadCount = 0 }) {
   if (pendingPerms > 0) return `⚠ (${pendingPerms}) ${baseTitle}`;
   if (unreadCount > 0) return `(${unreadCount}) ${baseTitle}`;
   return baseTitle;
+}
+
+export function projectAttention({ projectId, convIds = [], runs = new Map(), unread = new Set() }) {
+  const ids = convIds instanceof Set ? convIds : new Set(convIds);
+  let pendingPerms = 0;
+  let runningCount = 0;
+  let unreadCount = 0;
+  const runningIds = new Set();
+
+  for (const run of runs.values()) {
+    const belongs = run.convId != null ? ids.has(run.convId) : run.projectId === projectId;
+    if (!belongs) continue;
+    runningCount++;
+    if (run.convId != null) runningIds.add(run.convId);
+    pendingPerms += run.pendingPerms || 0;
+  }
+
+  for (const id of ids) {
+    if (!runningIds.has(id) && unread.has(id)) unreadCount++;
+  }
+
+  if (pendingPerms > 0) {
+    return {
+      kind: 'needs-perm',
+      pendingPerms,
+      runningCount,
+      unreadCount,
+      title: pendingPerms > 1 ? `${pendingPerms} aprovações pendentes` : 'Aguardando aprovação',
+    };
+  }
+  if (runningCount > 0) {
+    return {
+      kind: 'running',
+      pendingPerms: 0,
+      runningCount,
+      unreadCount,
+      title: runningCount > 1 ? `${runningCount} conversas respondendo…` : 'Respondendo…',
+    };
+  }
+  if (unreadCount > 0) {
+    return {
+      kind: 'unread',
+      pendingPerms: 0,
+      runningCount: 0,
+      unreadCount,
+      title: unreadCount > 1 ? `${unreadCount} novas respostas` : 'Nova resposta',
+    };
+  }
+  return null;
 }
 
 let audioCtx = null;
