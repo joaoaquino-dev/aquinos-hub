@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  listConnectors, upsertConnector, toggleConnector, deleteConnector, getMcpForModel,
+  parseSkillFrontmatter, buildSkillMarkdown, saveSkill, listSkills, readSkill, deleteSkill,
+  parseClaudePlugins, parseAgyPlugins,
+} from '../src/extensions.js';
+
+test('conectores MCP: CRUD e geração de config para Claude e Antigravity', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-ext-test-'));
+  const opts = { home: dir, dataDir: join(dir, 'data') };
+  try {
+    upsertConnector({ name: 'playwright', transport: 'stdio', command: 'npx', args: ['-y', '@playwright/mcp@latest'], targets: ['claude', 'gemini'] }, opts);
+    upsertConnector({ name: 'remote-docs', transport: 'http', url: 'https://docs.example.com/mcp', targets: ['claude'] }, opts);
+
+    const listed = listConnectors(opts);
+    assert.equal(listed.hub.length, 2);
+
+    const claudeMcp = getMcpForModel('claude', opts);
+    assert.equal(claudeMcp.count, 2);
+    const parsed = JSON.parse(readFileSync(claudeMcp.configPath, 'utf8'));
+    assert.equal(parsed.mcpServers.playwright.command, 'npx');
+    assert.equal(parsed.mcpServers['remote-docs'].url, 'https://docs.example.com/mcp');
+
+    const agyMcp = getMcpForModel('gemini', opts);
+    assert.equal(agyMcp.count, 1);
+    assert.equal(agyMcp.servers[0].name, 'playwright');
+
+    toggleConnector('playwright', false, opts);
+    assert.equal(getMcpForModel('gemini', opts).count, 0);
+
+    assert.equal(deleteConnector('playwright', opts), true);
+    assert.equal(deleteConnector('inexistente', opts), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('skills: frontmatter, salvar, listar, ler e apagar', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-skill-test-'));
+  const opts = { home: dir, dataDir: join(dir, 'data') };
+  try {
+    const md = buildSkillMarkdown({ name: 'revisao-pr', description: 'Revisa PRs com foco em bugs', body: '# Instruções\nVerifique testes.' });
+    const parsed = parseSkillFrontmatter(md);
+    assert.equal(parsed.name, 'revisao-pr');
+    assert.equal(parsed.description, 'Revisa PRs com foco em bugs');
+
+    const saved = saveSkill({ name: 'Revisão PR', description: 'Checklist de PR', body: 'Leia o diff.', targets: ['claude', 'gemini'], ...opts });
+    assert.equal(saved.slug, 'revisao-pr');
+    assert.equal(saved.written.length, 2);
+
+    const list = listSkills(opts);
+    assert.equal(list.length, 1);
+    assert.deepEqual(list[0].scopes.sort(), ['claude', 'gemini']);
+
+    const full = readSkill({ slug: 'revisao-pr', ...opts });
+    assert.equal(full.body, 'Leia o diff.');
+
+    assert.equal(deleteSkill({ slug: 'revisao-pr', scopes: ['claude', 'gemini'], ...opts }), true);
+    assert.equal(listSkills(opts).length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('parsers de plugins do Claude e Antigravity', () => {
+  const claudeOut = `Installed plugins:\n> frontend-design@claude\n  Version: 1.0.0\n  Scope: user\n  Status: enabled\n`;
+  const agyOut = `Installed plugins:\n- ponytail (enabled, 2.1.0)\n  Source: local\n  Components: skills\n`;
+  const cp = parseClaudePlugins(claudeOut);
+  assert.equal(cp.length, 1);
+  assert.equal(cp[0].name, 'frontend-design@claude');
+  assert.equal(cp[0].enabled, true);
+
+  const ap = parseAgyPlugins(agyOut);
+  assert.equal(ap.length, 1);
+  assert.equal(ap[0].name, 'ponytail');
+  assert.equal(ap[0].version, '2.1.0');
+  assert.equal(ap[0].enabled, true);
+});
