@@ -1,6 +1,16 @@
 # Abre o Aquino's Hub como app de instancia unica: se ja estiver aberto, traz a janela para frente;
 # senao sobe o servidor (ou reaproveita o que ja roda), abre uma janela propria e, quando fechar, derruba o servidor que subiu.
 $ErrorActionPreference = 'Stop'
+
+# Garante execucao elevada (Administrador) para que o servidor Node e os terminais do Claude e Gemini herdem privilegios.
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) {
+  Start-Process "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
+    -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSCommandPath`"" `
+    -Verb RunAs
+  return
+}
+
 $root = Split-Path $PSScriptRoot
 $data = Join-Path $root 'data'
 $port = if ($env:PORT) { $env:PORT } else { 3777 }
@@ -65,7 +75,17 @@ function Focus-HubWindow {
       return $true
     }
   }
-  return $true # processo principal ja existe (pode estar inicializando)
+  # Processo sem janela: pode estar subindo, ou e um fantasma (ex.: Chrome elevado que nao abriu janela).
+  # Espera um pouco; se continuar sem janela, derruba para nao travar o atalho para sempre.
+  for ($i = 0; $i -lt 12; $i++) {
+    Start-Sleep -Milliseconds 250
+    foreach ($wp in (Get-HubBrowser)) {
+      $p = Get-Process -Id $wp.ProcessId -ErrorAction SilentlyContinue
+      if ($p -and $p.MainWindowHandle -ne [IntPtr]::Zero) { [void][HubWin32]::SetForegroundWindow($p.MainWindowHandle); return $true }
+    }
+  }
+  foreach ($wp in (Get-HubBrowser)) { Stop-Process -Id $wp.ProcessId -Force -ErrorAction SilentlyContinue }
+  return $false
 }
 
 # Mutex garante instancia unica mesmo em duplo clique rapido no atalho.
