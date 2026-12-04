@@ -44,7 +44,9 @@ Neutros quentes, claro e escuro (tokens em `public/style.css`), roxo só de dest
 - Transforme em skill toda tarefa que o João pedir pela segunda vez.
 
 ## Memória e automelhoria
-- Quando o João corrigir um jeito de trabalhar ou confirmar uma abordagem não óbvia, registre a regra com o motivo (**Why** e **How to apply**) na memória do agente em vez de repetir o erro. No Claude, é a pasta de memória do projeto; no Antigravity, uma linha curta em "Aprendizados" abaixo.
+- Quando o João corrigir um jeito de trabalhar ou confirmar uma abordagem não óbvia, registre a regra com o motivo em vez de repetir o erro. Os dois modelos compartilham o mesmo aprendizado:
+  - Sobre o João ou o jeito de trabalhar (vale em qualquer projeto): `~/.aquino/perfil.md`, seção "Aprendizados", e depois `node scripts/sync-perfil.js` (propaga para Claude e Antigravity).
+  - Sobre este projeto: seção "Aprendizados" abaixo, neste arquivo.
 - Não registre o que o código ou o git já mostram.
 
 ## Aprendizados
