@@ -145,7 +145,8 @@ Copy-Item -Force $ico (Join-Path $public 'favicon.ico')
 $shell = New-Object -ComObject WScript.Shell
 $targets = @([Environment]::GetFolderPath('Desktop'), (Join-Path ([Environment]::GetFolderPath('Programs')) ''))
 foreach ($dir in $targets) {
-  $lnk = $shell.CreateShortcut((Join-Path $dir "Aquino Code.lnk"))
+  $lnkPath = Join-Path $dir "Aquino Code.lnk"
+  $lnk = $shell.CreateShortcut($lnkPath)
   $lnk.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
   $lnk.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$root\scripts\abrir.ps1`""
   $lnk.WorkingDirectory = $root
@@ -153,6 +154,10 @@ foreach ($dir in $targets) {
   $lnk.WindowStyle = 7
   $lnk.Description = "Aquino Code: Claude e Antigravity no seu PC"
   $lnk.Save()
+  # Marca "Executar como administrador" (SLDF_RUNAS_USER = 0x20 no byte 21 do .lnk)
+  $bytes = [System.IO.File]::ReadAllBytes($lnkPath)
+  $bytes[0x15] = $bytes[0x15] -bor 0x20
+  [System.IO.File]::WriteAllBytes($lnkPath, $bytes)
   Write-Host "Atalho criado em $dir"
 }
 
