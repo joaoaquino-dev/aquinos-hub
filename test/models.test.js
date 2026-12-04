@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MODELS, MODES, isModel, isVariant, isMode, isEffort, buildPrompt, toolTitle, claudeEvents, agyEvents, missedTurns, isMismatch } from '../src/models.js';
+import { MODELS, MODES, isModel, isVariant, isMode, isEffort, buildPrompt, toolTitle, claudeEvents, agyEvents, missedTurns, isMismatch, applyAgyEffort } from '../src/models.js';
 
 test('modelos, versões e modos válidos', () => {
   assert.deepEqual(MODELS.map(m => m.id), ['claude', 'gemini']);
@@ -118,4 +118,16 @@ test('saída de ferramenta: extrai texto de tool_result (Claude) e tool_call_upd
     agyEvents({ method: 'session/update', params: { update: { sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed', rawOutput: { stdout: 'dir ok' } } } }),
     [{ type: 'tool_done', id: 'c1', error: false, output: 'dir ok' }],
   );
+});
+
+test('applyAgyEffort: cai de low para medium quando o modelo ignora low', async () => {
+  const sent = [];
+  const call = async (_method, params) => {
+    sent.push(params.value);
+    const accepted = params.value === 'low' ? 'high' : params.value;
+    return { configOptions: [{ id: 'thought_level', currentValue: accepted }] };
+  };
+  const actual = await applyAgyEffort(call, 's1', 'low');
+  assert.equal(actual, 'medium');
+  assert.deepEqual(sent, ['low', 'medium']);
 });

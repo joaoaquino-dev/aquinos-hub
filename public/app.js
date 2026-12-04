@@ -915,15 +915,17 @@ function renderModelPick() {
     if (!sel.value) sel.selectedIndex = 0;
     sel.onchange = () => store.set(key, sel.value);
   };
-  // IA → modelos daquela IA (a escolha de modelo fica salva por IA)
-  const ai = $('#ai'), model = $('#model');
-  const fillModels = () => {
+  // IA → modelos e raciocínio daquela IA (salvos separadamente por IA)
+  const ai = $('#ai'), model = $('#model'), effort = $('#effort');
+  const effortOpts = [{ id: '', name: 'Raciocínio padrão' }, ...state.efforts];
+  const fillForAi = () => {
     fill(model, state.models.find(m => m.id === ai.value).variants, `model:${ai.value}`, '');
+    const defEffort = ai.value === 'gemini' ? 'medium' : (state.settings?.general?.defaultEffort || '');
+    fill(effort, effortOpts, `effort:${ai.value}`, defEffort);
   };
   fill(ai, state.models, 'ai', 'claude');
-  ai.onchange = () => { store.set('ai', ai.value); fillModels(); };
-  fillModels();
-  fill($('#effort'), [{ id: '', name: 'Raciocínio padrão' }, ...state.efforts], 'effort', '');
+  ai.onchange = () => { store.set('ai', ai.value); fillForAi(); };
+  fillForAi();
   const mode = $('#mode');
   mode.replaceChildren(...state.modes.map(m => { const o = el('option', null, m.name); o.value = m.id; return o; }));
   mode.value = store.get('mode', state.settings?.general?.defaultMode || 'default');

@@ -252,6 +252,22 @@ async function runClaude({ cwd, session, variant, effort, mode, prompt, addDirs 
   if (code !== 0) throw new Error(stderr || `claude saiu com código ${code}`);
 }
 
+// Alguns modelos (ex.: gemini-4-neon) ignoram 'low' e ficam em 'high'; cai para o nível mais próximo aceito.
+const EFFORT_FALLBACK = { low: 'medium', xhigh: 'high' };
+export async function applyAgyEffort(call, sessionId, effort) {
+  if (!effort) return null;
+  const trySet = async value => {
+    try {
+      const r = await call('session/set_config_option', { sessionId, configId: 'thought_level', value });
+      return r?.configOptions?.find(o => o.id === 'thought_level')?.currentValue || null;
+    } catch { return null; }
+  };
+  const actual = await trySet(effort);
+  if (actual === effort) return actual;
+  const fb = EFFORT_FALLBACK[effort];
+  return fb ? await trySet(fb) : actual;
+}
+
 async function runGemini({ cwd, session, variant, effort, mode, prompt, mcpServers = [], emit, askPermission, signal }) {
   let nextId = 0, live = false;
   const pending = new Map();
@@ -291,8 +307,8 @@ async function runGemini({ cwd, session, variant, effort, mode, prompt, mcpServe
     if (!sessionId) sessionId = (await call('session/new', { cwd, mcpServers })).sessionId;
     emit({ type: 'session', id: sessionId });
     if (variant) await call('session/set_model', { sessionId, modelId: variant });
-    // Nível que o modelo não aceita: segue no padrão dele em vez de falhar.
-    if (effort) await call('session/set_config_option', { sessionId, configId: 'thought_level', value: effort }).catch(() => {});
+    // Nível que o modelo não aceita (ex.: neon ignora 'low'): cai para o mais próximo em vez de ficar em 'high'.
+    if (effort) await applyAgyEffort(call, sessionId, effort);
     if (mode !== 'default') await call('session/set_mode', { sessionId, modeId: mode }).catch(() => {});
     live = true;
     const { usage: u } = await call('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] }) || {};
