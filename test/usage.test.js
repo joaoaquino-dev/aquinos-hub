@@ -20,6 +20,13 @@ test('parseClaudeUsage lê as janelas e ignora o resto', () => {
   assert.equal(g.windows[2].resetsAt, null);
 });
 
+test('parseClaudeUsage aceita o progresso da janela antes do reset (CLI 2.1.3xx)', () => {
+  const text = `Current session: 9% used · 12m of 5h · resets Dec 3, 11:10pm (America/Sao_Paulo)\nCurrent week (all models): 40% used · day 3 of 7 · resets Dec 7, 4am (America/Sao_Paulo)\n\nLast 24h · 27 requests · 2 sessions\n  32%  Check which model subagents use`;
+  const [g] = parseClaudeUsage(text, now);
+  assert.deepEqual(g.windows.map(w => [w.label, w.used, w.resetText]), [['Current session', 0.09, 'Dec 3, 11:10pm'], ['Current week (all models)', 0.4, 'Dec 7, 4am']]);
+  assert.equal(g.windows[0].resetsAt, new Date(2026, 11, 3, 23, 10).getTime());
+});
+
 test('parseAgyUsage converte o que resta em usado', () => {
   const json = { command: { data: { groups: [{ name: 'Gemini Models', description: 'd', buckets: [
     { window: 'weekly', name: 'Weekly Limit Remaining', remaining_fraction: 0.75, reset_time: '2026-12-08T10:18:19Z' },
