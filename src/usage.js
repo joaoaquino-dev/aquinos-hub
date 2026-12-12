@@ -23,8 +23,11 @@ export function parseResetTime(text, now = new Date()) {
 export function parseClaudeUsage(text, now = new Date()) {
   const windows = [];
   for (const line of text.split('\n')) {
-    const m = /^\s*(.+?):\s*(\d+(?:\.\d+)?)% used(?:\s*·\s*resets\s+(.+?))?\s*(?:\([^)]*\))?\s*$/.exec(line);
-    if (m) windows.push({ label: m[1].trim(), used: Number(m[2]) / 100, resetsAt: m[3] ? parseResetTime(m[3], now) : null, resetText: m[3] || '' });
+    // Entre "used" e "resets" o CLI pode pôr outros trechos ("· 12m of 5h", "· day 3 of 7").
+    const m = /^\s*(.+?):\s*(\d+(?:\.\d+)?)% used\b(.*)$/.exec(line);
+    if (!m) continue;
+    const reset = /·\s*resets\s+(.+?)\s*(?:\([^)]*\))?\s*$/.exec(m[3])?.[1] || '';
+    windows.push({ label: m[1].trim(), used: Number(m[2]) / 100, resetsAt: reset ? parseResetTime(reset, now) : null, resetText: reset });
   }
   return [{ group: 'Plano Claude', windows }];
 }
