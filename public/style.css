@@ -862,7 +862,18 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
 .usage-bar i { display: block; height: 100%; min-width: 2px; border-radius: inherit; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .5s var(--ease); }
 .usage-bar.warm i { background: var(--warn); }
 .usage-bar.hot i { background: var(--danger); }
+.usage-bar { position: relative; }
+.usage-tick { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); opacity: .45; }
 .usage-reset { color: var(--muted); font-size: 12px; margin-top: 5px; }
+.usage-reset.warm { color: var(--warn); }
+.usage-tips { margin-top: 4px; font-size: 13px; }
+.usage-tips summary { cursor: pointer; color: var(--muted); font-size: 12px; border-radius: 6px; padding: 2px 0; }
+.usage-tips summary:hover { color: var(--text); }
+.usage-tips summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.usage-tips ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.usage-tips li { display: flex; gap: 10px; align-items: baseline; }
+.usage-tips li b { min-width: 34px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.usage-tips li.usage-note { margin: 0; }
 .usage-note { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
 .usage-note.warn { color: var(--danger); }
 .usage-foot { padding-top: 14px; color: var(--muted); font-size: 12px; }

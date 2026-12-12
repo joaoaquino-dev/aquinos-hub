@@ -19,17 +19,37 @@ export function parseResetTime(text, now = new Date()) {
   return d.getTime();
 }
 
-// Texto do `claude -p /usage` → grupos. Linhas tipo "Current week (all models): 46% used · resets Dec 3, 3:59am (America/Sao_Paulo)".
+const HOUR = 3600e3, DAY = 864e5;
+
+// Duração da janela: do próprio texto ("12m of 5h", "day 3 of 7") ou, na falta, pelo nome.
+export function windowLength(label, extra = '') {
+  const h = /\bof (\d+)h\b/.exec(extra), d = /\bday \d+ of (\d+)\b/.exec(extra);
+  if (h) return Number(h[1]) * HOUR;
+  if (d) return Number(d[1]) * DAY;
+  return /session|5h/i.test(label) ? 5 * HOUR : /week|semana/i.test(label) ? 7 * DAY : null;
+}
+
+// Texto do `claude -p /usage` → grupos. Linhas tipo "Current week (all models): 46% used · day 3 of 7 · resets Dec 3, 3:59am (America/Sao_Paulo)".
+// Depois vêm as dicas de consumo: "Last 24h · 27 requests · 2 sessions" seguido de "  32%  texto" e "  Top subagents: ...".
 export function parseClaudeUsage(text, now = new Date()) {
-  const windows = [];
+  const windows = [], tips = [];
+  let period = null;
   for (const line of text.split('\n')) {
+    const head = /^(Last [^·]+?)\s*·\s*(.+?)\s*$/.exec(line);
+    if (head) { tips.push(period = { period: head[1], summary: head[2], items: [], tops: [] }); continue; }
+    if (period) {
+      const item = /^\s+(\d+(?:\.\d+)?)%\s+(.+?)\s*$/.exec(line), top = /^\s+(Top [^:]+:.+?)\s*$/.exec(line);
+      if (item) period.items.push({ used: Number(item[1]) / 100, text: item[2] });
+      else if (top) period.tops.push(top[1]);
+      continue;
+    }
     // Entre "used" e "resets" o CLI pode pôr outros trechos ("· 12m of 5h", "· day 3 of 7").
     const m = /^\s*(.+?):\s*(\d+(?:\.\d+)?)% used\b(.*)$/.exec(line);
     if (!m) continue;
-    const reset = /·\s*resets\s+(.+?)\s*(?:\([^)]*\))?\s*$/.exec(m[3])?.[1] || '';
-    windows.push({ label: m[1].trim(), used: Number(m[2]) / 100, resetsAt: reset ? parseResetTime(reset, now) : null, resetText: reset });
+    const label = m[1].trim(), reset = /·\s*resets\s+(.+?)\s*(?:\([^)]*\))?\s*$/.exec(m[3])?.[1] || '';
+    windows.push({ label, used: Number(m[2]) / 100, resetsAt: reset ? parseResetTime(reset, now) : null, resetText: reset, windowMs: windowLength(label, m[3]) });
   }
-  return [{ group: 'Plano Claude', windows }];
+  return [{ group: 'Plano Claude', windows, tips }];
 }
 
 // JSON do `agy -p /usage --output-format json` → grupos (o agy informa quanto RESTA, aqui vira quanto foi usado).
@@ -39,10 +59,25 @@ export function parseAgyUsage(json) {
     note: g.description || '',
     windows: (g.buckets || []).map(b => {
       const t = Date.parse(b.reset_time);
-      return { label: b.window === 'weekly' ? 'Semana' : b.window === '5h' || /five|5/i.test(b.name) ? 'Janela de 5h' : b.name, used: 1 - b.remaining_fraction, resetsAt: t > 0 ? t : null, resetText: '' };
+      const label = b.window === 'weekly' ? 'Semana' : b.window === '5h' || /five|5/i.test(b.name) ? 'Janela de 5h' : b.name;
+      return { label, used: 1 - b.remaining_fraction, resetsAt: t > 0 ? t : null, resetText: '', windowMs: windowLength(label) };
     }),
   }));
 }
+
+// Ritmo: quanto da janela já passou e, se o consumo seguir igual, quando a cota acaba (só se for antes de renovar).
+// Com menos de 10% da janela passada a projeção é ruído, então não projeta.
+export function withPace(w, now = Date.now()) {
+  if (!w.resetsAt || !w.windowMs) return { ...w, elapsed: null, runsOutAt: null };
+  const elapsed = Math.min(1, Math.max(0, 1 - (w.resetsAt - now) / w.windowMs));
+  let runsOutAt = null;
+  if (elapsed >= 0.1 && w.used > 0 && w.used < 1) {
+    const at = now + (1 - w.used) / (w.used / elapsed) * w.windowMs;
+    if (at < w.resetsAt) runsOutAt = Math.round(at);
+  }
+  return { ...w, elapsed, runsOutAt };
+}
+const paced = groups => groups.map(g => ({ ...g, windows: g.windows.map(w => withPace(w)) }));
 
 const exec = (bin, args, input) => new Promise((resolve, reject) => {
   const child = execFile(bin, args, { cwd: tmpdir(), env: cleanEnv(), windowsHide: true, timeout: 60_000, maxBuffer: 4 << 20 }, (err, out) => err ? reject(err) : resolve(out));
@@ -52,11 +87,11 @@ const exec = (bin, args, input) => new Promise((resolve, reject) => {
 async function claudeUsage() {
   const out = JSON.parse(await exec(CLAUDE_BIN, ['-p', '--output-format', 'json'], '/usage'));
   if (out.is_error) throw new Error(out.result || 'erro no claude');
-  return parseClaudeUsage(out.result || '');
+  return paced(parseClaudeUsage(out.result || ''));
 }
 
 async function agyUsage() {
-  return parseAgyUsage(JSON.parse(await exec(GEMINI_BIN, ['-p', '/usage', '--output-format', 'json'])));
+  return paced(parseAgyUsage(JSON.parse(await exec(GEMINI_BIN, ['-p', '/usage', '--output-format', 'json']))));
 }
 
 const settle = p => p.then(groups => ({ groups }), err => ({ groups: [], error: err.message.split('\n')[0] }));

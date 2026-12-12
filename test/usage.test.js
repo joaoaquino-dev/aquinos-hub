@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseClaudeUsage, parseAgyUsage, parseResetTime } from '../src/usage.js';
+import { parseClaudeUsage, parseAgyUsage, parseResetTime, withPace } from '../src/usage.js';
 
 const now = new Date(2026, 11, 2, 21, 0);
 
@@ -36,4 +36,39 @@ test('parseAgyUsage converte o que resta em usado', () => {
   assert.equal(g.group, 'Gemini Models');
   assert.deepEqual(g.windows.map(w => [w.label, w.used, w.resetsAt]), [['Semana', 0.25, Date.parse('2026-12-08T10:18:19Z')], ['Janela de 5h', 0, null]]);
   assert.deepEqual(parseAgyUsage({}), []);
+});
+
+test('parseClaudeUsage guarda a duração da janela', () => {
+  const text = `Current session: 9% used · 12m of 5h · resets 11pm\nCurrent week (all models): 40% used · day 3 of 7 · resets Dec 7, 4am\nCurrent week (Sonnet only): 0% used`;
+  const [g] = parseClaudeUsage(text, now);
+  assert.deepEqual(g.windows.map(w => w.windowMs), [5 * 3600e3, 7 * 864e5, 7 * 864e5]);
+});
+
+test('parseClaudeUsage separa as dicas de consumo sem virar janela', () => {
+  const text = `Current session: 9% used · resets 11pm\n\nWhat's contributing to your usage?\nApproximate · sessions on this machine only\n\nLast 24h · 27 requests · 2 sessions\n  32%  Check which model "web-fetch" subagents use\n  17%  Ask WebFetch for less · up to 19k tokens, 14 times\n  Top subagents: web-fetch 32%\n\nLast 7d · 3181 requests · 40 sessions\n  41%  Start fresh when you switch tasks · run /clear\n  Top skills: /code-review 1%`;
+  const [g] = parseClaudeUsage(text, now);
+  assert.equal(g.windows.length, 1);
+  assert.deepEqual(g.tips, [
+    { period: 'Last 24h', summary: '27 requests · 2 sessions', items: [{ used: 0.32, text: 'Check which model "web-fetch" subagents use' }, { used: 0.17, text: 'Ask WebFetch for less · up to 19k tokens, 14 times' }], tops: ['Top subagents: web-fetch 32%'] },
+    { period: 'Last 7d', summary: '3181 requests · 40 sessions', items: [{ used: 0.41, text: 'Start fresh when you switch tasks · run /clear' }], tops: ['Top skills: /code-review 1%'] },
+  ]);
+});
+
+test('parseAgyUsage guarda a duração da janela', () => {
+  const json = { command: { data: { groups: [{ name: 'G', buckets: [{ window: 'weekly', remaining_fraction: 1 }, { window: '5h', remaining_fraction: 1 }] }] } } };
+  assert.deepEqual(parseAgyUsage(json)[0].windows.map(w => w.windowMs), [7 * 864e5, 5 * 3600e3]);
+});
+
+test('withPace projeta quando a cota acaba antes de renovar', () => {
+  const t = now.getTime(), h = 3600e3;
+  // metade da janela de 5h passou e já usou 80%: acaba antes do reset
+  const fast = withPace({ used: 0.8, windowMs: 5 * h, resetsAt: t + 2.5 * h }, t);
+  assert.equal(fast.elapsed, 0.5);
+  assert.equal(fast.runsOutAt, t + 0.625 * h);
+  // ritmo tranquilo: não projeta
+  assert.equal(withPace({ used: 0.2, windowMs: 5 * h, resetsAt: t + 2.5 * h }, t).runsOutAt, null);
+  // começo da janela: pouco dado, não projeta
+  assert.equal(withPace({ used: 0.05, windowMs: 5 * h, resetsAt: t + 4.9 * h }, t).runsOutAt, null);
+  // sem reset ou sem duração: devolve igual
+  assert.equal(withPace({ used: 0.5, windowMs: null, resetsAt: null }, t).runsOutAt, null);
 });
