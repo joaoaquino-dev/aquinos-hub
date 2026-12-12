@@ -1022,17 +1022,18 @@ async function loadUsage(force = false) {
   if (usage) warnLimits();
 }
 
-// Aviso ao passar de 80% e 95% de uma janela, uma vez por ciclo (a chave inclui o reset).
+// Aviso ao passar de 80% e 95% de uma janela, uma vez por ciclo. Com a janela em foco vira toast; fora dela, notificação.
 function warnLimits() {
+  if (!getNotifyPrefs().onLimit) return;
   const windows = [['Claude', usage.claude], ['Antigravity', usage.gemini]].flatMap(([name, src]) =>
     src.groups.flatMap(g => g.windows.map(w => ({ ...w, label: `${name}|${g.group}|${w.label}`, name, raw: w.label }))));
-  const sent = Object.fromEntries(Object.entries(store.get('limitAlerts', {})).filter(([, at]) => Date.now() - at < 8 * 864e5));
+  const sent = Object.fromEntries(Object.entries(store.get('limitAlerts', {})).filter(([, v]) => v && Date.now() - v.at < 8 * 864e5));
   for (const { key, window: w } of limitAlerts(windows, sent)) {
-    sent[key] = Date.now();
+    sent[key] = { resetsAt: w.resetsAt, at: Date.now() };
     const title = `${w.name}: ${label(w.raw)} em ${Math.round(w.used * 100)}%`;
     const body = `${resetText(w)}.${w.name === 'Claude' ? ' Dá para continuar a conversa no Antigravity.' : ''}`;
-    toast(`${title}. ${body}`, 'warn');
-    notifier.notify({ event: 'limit', title, body, tag: `limit:${key}`, viewing: false });
+    if (notifier.isFocused()) toast(`${title}. ${body}`, 'warn');
+    else notifier.notify({ event: 'limit', title, body, tag: `limit:${key}`, viewing: false });
   }
   store.set('limitAlerts', sent);
 }

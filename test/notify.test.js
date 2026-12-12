@@ -238,13 +238,15 @@ test('createWinNotifier envia JSON ao helper e dispara onClick quando o usuário
 });
 
 test('limitAlerts avisa uma vez por limiar e por ciclo da janela', () => {
-  const w = { label: 'Current session', used: 0.85, resetsAt: 1000 };
+  const h = 3600e3, w = { label: 'Current session', used: 0.85, resetsAt: 10 * h };
   const first = limitAlerts([w], {});
-  assert.deepEqual(first.map(a => a.key), ['Current session|1000|80']);
-  const sent = Object.fromEntries(first.map(a => [a.key, true]));
+  assert.deepEqual(first.map(a => a.key), ['Current session|80']);
+  const sent = { 'Current session|80': { resetsAt: w.resetsAt, at: 0 } };
   assert.deepEqual(limitAlerts([w], sent), []);
+  // o CLI arredonda o horário do reset de jeitos diferentes: um minuto a mais ou a menos é o mesmo ciclo
+  assert.deepEqual(limitAlerts([{ ...w, resetsAt: w.resetsAt - 60_000 }], sent), []);
   assert.deepEqual(limitAlerts([{ ...w, used: 0.97 }], sent).map(a => a.threshold), [95]);
-  assert.deepEqual(limitAlerts([{ ...w, resetsAt: 2000 }], sent).map(a => a.threshold), [80]);
+  assert.deepEqual(limitAlerts([{ ...w, resetsAt: w.resetsAt + 5 * h }], sent).map(a => a.threshold), [80]);
   assert.deepEqual(limitAlerts([{ ...w, used: 0.5 }], {}), []);
 });
 
