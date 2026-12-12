@@ -737,6 +737,9 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
   border: 0; outline: 0; background: none; padding: 4px 0; line-height: 1.55;
 }
 #input::placeholder { color: var(--muted); }
+.limit-hint { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 8px; padding: 6px 6px 6px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 13px; color: var(--muted); }
+.limit-hint span { color: var(--warn); }
+.limit-hint[hidden] { display: none; }
 #attachments { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 7px; padding: 0; }
 #attachments:empty { display: none; }
 #attachments li {

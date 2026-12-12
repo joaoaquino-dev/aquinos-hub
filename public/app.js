@@ -924,8 +924,9 @@ function renderModelPick() {
     fill(effort, effortOpts, `effort:${ai.value}`, defEffort);
   };
   fill(ai, state.models, 'ai', 'claude');
-  ai.onchange = () => { store.set('ai', ai.value); fillForAi(); };
+  ai.onchange = () => { store.set('ai', ai.value); fillForAi(); syncLimitHint(); };
   fillForAi();
+  syncLimitHint();
   const mode = $('#mode');
   mode.replaceChildren(...state.modes.map(m => { const o = el('option', null, m.name); o.value = m.id; return o; }));
   mode.value = store.get('mode', state.settings?.general?.defaultMode || 'default');
@@ -1020,6 +1021,7 @@ async function loadUsage(force = false) {
   $('#usage-refresh').disabled = false;
   renderUsage();
   if (usage) warnLimits();
+  syncLimitHint();
 }
 
 // Aviso ao passar de 80% e 95% de uma janela, uma vez por ciclo. Com a janela em foco vira toast; fora dela, notificação.
@@ -1037,6 +1039,23 @@ function warnLimits() {
   }
   store.set('limitAlerts', sent);
 }
+
+// Claude no limite (≥ 95% de uma janela, ou erro de limite no turno) com ele selecionado: oferece seguir no Antigravity.
+// A troca mantém o contexto: o servidor repassa o histórico da conversa para a outra IA.
+function syncLimitHint(errorText = '') {
+  const hint = $('#limit-hint');
+  const hot = (usage?.claude.groups[0]?.windows || []).filter(w => w.used >= 0.95).sort((a, b) => b.used - a.used)[0];
+  const show = $('#ai').value === 'claude' && (hot || errorText) && state.models.some(m => m.id === 'gemini');
+  hint.hidden = !show;
+  if (!show) return;
+  hint.querySelector('span').textContent = hot ? `Claude em ${Math.round(hot.used * 100)}% · ${label(hot.label)} · ${resetText(hot)}` : 'O Claude atingiu o limite do plano.';
+}
+$('#limit-switch').onclick = () => {
+  const ai = $('#ai');
+  ai.value = 'gemini';
+  ai.dispatchEvent(new Event('change'));
+  $('#input').focus();
+};
 $('#limits').onclick = () => { $('#usage').showModal(); renderUsage(); loadUsage(); };
 $('#usage-refresh').onclick = () => loadUsage(true);
 // Painel aberto: atualiza a cada minuto (o servidor guarda 60s); fechado, só o resumo da barra lateral a cada 5 min.
@@ -3299,6 +3318,7 @@ async function send(queuedPayload = null, targetConv = null) {
       errored = true;
       a.wrap.classList.add('error');
       a.setText(`${a.text}\n\n**Erro:** ${err.message}`);
+      if (model === 'claude' && /limit|usage/i.test(err.message)) syncLimitHint(err.message);
       const viewingErr = isViewing();
       if ((!viewingErr || !notifier.isFocused()) && run.convId != null) state.unread.add(run.convId);
       notifier.notify({
