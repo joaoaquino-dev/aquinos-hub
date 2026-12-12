@@ -8,6 +8,7 @@ import {
   formatTabTitle,
   projectAttention,
   createNotifier,
+  limitAlerts,
 } from '../public/notify.js';
 import { createWinNotifier } from '../src/win-notify.js';
 import { EventEmitter } from 'node:events';
@@ -234,4 +235,21 @@ test('createWinNotifier envia JSON ao helper e dispara onClick quando o usuário
   assert.deepEqual(clicks, [{ id: 'reply:3', convId: 3 }]);
 
   winNotifier.close();
+});
+
+test('limitAlerts avisa uma vez por limiar e por ciclo da janela', () => {
+  const w = { label: 'Current session', used: 0.85, resetsAt: 1000 };
+  const first = limitAlerts([w], {});
+  assert.deepEqual(first.map(a => a.key), ['Current session|1000|80']);
+  const sent = Object.fromEntries(first.map(a => [a.key, true]));
+  assert.deepEqual(limitAlerts([w], sent), []);
+  assert.deepEqual(limitAlerts([{ ...w, used: 0.97 }], sent).map(a => a.threshold), [95]);
+  assert.deepEqual(limitAlerts([{ ...w, resetsAt: 2000 }], sent).map(a => a.threshold), [80]);
+  assert.deepEqual(limitAlerts([{ ...w, used: 0.5 }], {}), []);
+});
+
+test('shouldNotify respeita a preferência de aviso de limite', () => {
+  assert.equal(DEFAULT_PREFS.onLimit, true);
+  assert.equal(shouldNotify({ event: 'limit', prefs: { ...DEFAULT_PREFS, onLimit: false }, focused: false, viewing: false }), false);
+  assert.equal(shouldNotify({ event: 'limit', prefs: DEFAULT_PREFS, focused: false, viewing: false }), true);
 });
