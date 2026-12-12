@@ -6,6 +6,7 @@ export const DEFAULT_PREFS = Object.freeze({
   onReply: true,        // avisar quando uma resposta terminar
   onPermission: true,   // avisar quando uma ação pedir aprovação
   onError: true,        // avisar quando ocorrer erro
+  onLimit: true,        // avisar quando o plano chegar perto do limite
   sound: true,          // som discreto
   onlyBackground: true, // só notificar quando a janela estiver em segundo plano ou em outra conversa
 });
@@ -19,7 +20,22 @@ export function normalizePrefs(raw) {
   return out;
 }
 
-const EVENT_FLAG = { reply: 'onReply', permission: 'onPermission', error: 'onError' };
+const EVENT_FLAG = { reply: 'onReply', permission: 'onPermission', error: 'onError', limit: 'onLimit' };
+
+// Janelas de uso que acabaram de passar de um limiar. sent[chave] = { resetsAt } do aviso já dado:
+// o mesmo ciclo não avisa de novo, mas um reset 1h+ diferente é ciclo novo (o CLI oscila o horário em ~1min).
+export const LIMIT_THRESHOLDS = [80, 95];
+export function limitAlerts(windows, sent = {}) {
+  const out = [];
+  for (const w of windows) {
+    const threshold = LIMIT_THRESHOLDS.filter(t => w.used * 100 >= t).pop();
+    if (!threshold) continue;
+    const key = `${w.label}|${threshold}`, prev = sent[key];
+    const same = prev && (prev.resetsAt == null || w.resetsAt == null || Math.abs(prev.resetsAt - w.resetsAt) < 3600e3);
+    if (!same) out.push({ key, threshold, window: w });
+  }
+  return out;
+}
 
 export function shouldNotify({ event, prefs, focused, viewing }) {
   const p = normalizePrefs(prefs);

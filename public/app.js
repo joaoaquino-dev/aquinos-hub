@@ -1,5 +1,5 @@
 import { render, inline } from './md.js';
-import { DEFAULT_PREFS, normalizePrefs, previewText, formatTabTitle, projectAttention, createNotifier } from './notify.js';
+import { DEFAULT_PREFS, normalizePrefs, previewText, formatTabTitle, projectAttention, createNotifier, limitAlerts } from './notify.js';
 import { createQueue } from './queue.js';
 import { exportFilename, formatConversationMarkdown } from './export.js';
 import { normalizeLang, isPreviewable, inferTitle, artifactFilename, buildPreviewSrcdoc } from './artifacts.js';
@@ -963,6 +963,21 @@ function countdown(ms) {
 const resetText = w => w.resetsAt ? `renova em ${countdown(w.resetsAt)} · ${new Date(w.resetsAt).toLocaleString('pt-BR', { weekday: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' })}`
   : w.resetText ? `renova ${w.resetText}` : 'sem uso na janela';
 
+// Dicas do próprio /usage do Claude: o que mais consumiu a cota (texto do CLI, em inglês).
+const PERIODS = { 'Last 24h': 'Últimas 24h', 'Last 7d': 'Últimos 7 dias' };
+function usageTips(tips) {
+  const box = el('details', 'usage-tips');
+  box.append(el('summary', '', 'O que mais gastou'));
+  for (const t of tips) {
+    box.append(el('div', 'usage-group', `${PERIODS[t.period] || t.period} · ${t.summary}`));
+    const ul = el('ul');
+    for (const i of t.items) { const li = el('li'); li.append(el('b', '', `${Math.round(i.used * 100)}%`), el('span', '', i.text)); ul.append(li); }
+    for (const top of t.tops) ul.append(el('li', 'usage-note', top));
+    box.append(ul);
+  }
+  return box;
+}
+
 let usage = null;
 function renderUsage() {
   const claude = usage?.claude.groups[0]?.windows || [];
@@ -985,9 +1000,12 @@ function renderUsage() {
         const top = el('div', 'usage-top'); top.append(el('span', '', label(w.label)), el('b', level, pct(w)));
         const bar = el('div', `usage-bar ${level}`); bar.append(el('i')); bar.firstChild.style.width = pct(w);
         bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-valuenow', Math.round(w.used * 100));
+        if (w.elapsed != null) { const tick = el('b', 'usage-tick'); tick.style.left = `${w.elapsed * 100}%`; tick.title = `${Math.round(w.elapsed * 100)}% do tempo da janela passou`; bar.append(tick); }
         row.append(top, bar, el('div', 'usage-reset', resetText(w)));
+        if (w.runsOutAt) row.append(el('div', 'usage-reset warm', `Nesse ritmo acaba em ${countdown(w.runsOutAt)}, antes de renovar`));
         sec.append(row);
       }
+      if (g.tips?.length) sec.append(usageTips(g.tips));
       if (g.note) sec.append(el('p', 'usage-note', `${g.note.replace(/^Models within this group:\s*/, 'Dividem a mesma cota: ')}.`));
     }
     if (!src.error && !src.groups.some(g => g.windows.length)) sec.append(el('p', 'usage-note', 'O CLI não informou janelas de uso.'));
@@ -1001,6 +1019,23 @@ async function loadUsage(force = false) {
   try { usage = await api(`/api/usage${force ? '?force' : ''}`); } catch (err) { toast(`Uso dos planos: ${err.message}`, 'error'); }
   $('#usage-refresh').disabled = false;
   renderUsage();
+  if (usage) warnLimits();
+}
+
+// Aviso ao passar de 80% e 95% de uma janela, uma vez por ciclo. Com a janela em foco vira toast; fora dela, notificação.
+function warnLimits() {
+  if (!getNotifyPrefs().onLimit) return;
+  const windows = [['Claude', usage.claude], ['Antigravity', usage.gemini]].flatMap(([name, src]) =>
+    src.groups.flatMap(g => g.windows.map(w => ({ ...w, label: `${name}|${g.group}|${w.label}`, name, raw: w.label }))));
+  const sent = Object.fromEntries(Object.entries(store.get('limitAlerts', {})).filter(([, v]) => v && Date.now() - v.at < 8 * 864e5));
+  for (const { key, window: w } of limitAlerts(windows, sent)) {
+    sent[key] = { resetsAt: w.resetsAt, at: Date.now() };
+    const title = `${w.name}: ${label(w.raw)} em ${Math.round(w.used * 100)}%`;
+    const body = `${resetText(w)}.${w.name === 'Claude' ? ' Dá para continuar a conversa no Antigravity.' : ''}`;
+    if (notifier.isFocused()) toast(`${title}. ${body}`, 'warn');
+    else notifier.notify({ event: 'limit', title, body, tag: `limit:${key}`, viewing: false });
+  }
+  store.set('limitAlerts', sent);
 }
 $('#limits').onclick = () => { $('#usage').showModal(); renderUsage(); loadUsage(); };
 $('#usage-refresh').onclick = () => loadUsage(true);
