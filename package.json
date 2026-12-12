@@ -10,6 +10,7 @@
     "start": "node server.js",
     "app": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/abrir.ps1",
     "atalho": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/instalar-atalho.ps1",
-    "test": "node --test"
+    "test": "node --test",
+    "check:usage": "node scripts/check-usage.js"
   }
 }
