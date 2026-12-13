@@ -34,7 +34,7 @@ $aPts = [System.Drawing.PointF[]]@(
 )
 $g.FillPolygon((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(11, 11, 12))), $aPts)
 $curPath = New-RoundedRectPath (26 * $k) (42 * $k) (12 * $k) (6.5 * $k) (1.5 * $k)
-$g.FillPath((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(233, 162, 59))), $curPath)
+$g.FillPath((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(240, 136, 62))), $curPath)
 
 # Empacota varios tamanhos (256, 48, 32, 16) no mesmo .ico e tambem salva PNG/ICO em public/ para o modo --app do Chromium
 $public = Join-Path $root 'public'

@@ -26,7 +26,7 @@ App desktop pessoal de IA que roda só em 127.0.0.1 e usa as assinaturas do Clau
 - `scripts/`: `abrir.ps1`, `instalar-atalho.ps1`, `sync-skills.js`.
 
 ## Visual
-Preto sólido, minimalista, sem vidro, gradiente nem brilho (tokens em `public/style.css`, escuro padrão e claro neutro), accent monocromático, Segoe UI no texto e mono só em código/caminhos. Antes de mexer em `public/`, use a skill `hub-visual`.
+Preto com profundidade visível (superfícies em camadas, realce de 1px no topo, poço para entrada), sem vidro, gradiente nem brilho colorido. Única cor: `--signal` (brasa, estado vivo). Tokens em `public/style.css`, escuro padrão. Referência: Zed/Linear. Antes de mexer em `public/`, use a skill `hub-visual`.
 
 ## Fluxo
 - Branch sempre (`feat/...`, `fix/...`, `docs/...`), nunca commit direto na `main`. Um assunto por commit/PR, mensagem em português (`feat:`, `fix:`, `docs:`). `npm test` passando antes de commitar. Passo a passo na skill `hub-release`.
