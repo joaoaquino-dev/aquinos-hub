@@ -622,8 +622,26 @@ $('#side-filter-clear').onclick = () => {
   renderSidebar();
 };
 
+function renderRecent() {
+  const box = $('#recent');
+  if (!box) return;
+  const items = state.conversations.filter(c => !c.archived).slice(0, 5);
+  box.hidden = !items.length;
+  box.replaceChildren(el('div', 'recent-head', 'Recentes'), ...items.map(c => {
+    const row = el('button', 'recent-row');
+    row.type = 'button';
+    const img = el('img');
+    img.src = aiIcon(c.model);
+    img.alt = '';
+    row.append(img, el('span', 'recent-title', c.title || 'Sem título'), el('span', 'recent-meta', state.projects.find(p => p.id === c.project_id)?.name || 'Solta'));
+    row.onclick = () => openConversation(c.id);
+    return row;
+  }));
+}
+
 async function loadSidebar() {
   [state.projects, state.conversations] = await Promise.all([api('/api/projects'), api('/api/conversations')]);
+  renderRecent();
   if (state.newProjectId && !state.projects.some(p => p.id === state.newProjectId)) state.newProjectId = null;
   renderSidebar();
 }
