@@ -7,6 +7,7 @@ import { join, extname, normalize, sep, basename, isAbsolute, resolve } from 'no
 import { fileURLToPath } from 'node:url';
 import * as db from './src/db.js';
 import { listFolders, listProjectFiles } from './src/fs.js';
+import { getGitStatus, getGitDiff } from './src/git.js';
 import { getUsage, invalidateUsage } from './src/usage.js';
 import { scanLocalSources, importClaudeCode, importClaudeExport, importAntigravity, importGeminiTakeout } from './src/importer.js';
 import { MODELS, MODES, EFFORTS, isModel, isVariant, isMode, isEffort, run, scopeTitle } from './src/models.js';
@@ -565,6 +566,22 @@ export function createServer() {
         const p = db.getProject(Number(projFiles[1]));
         if (!p) return json(res, 404, { error: 'projeto não encontrado' });
         return json(res, 200, await listProjectFiles(p.path, searchParams.get('q') || ''));
+      }
+      const projGit = pathname.match(/^\/api\/projects\/(\d+)\/git$/);
+      if (projGit && method === 'GET') {
+        const p = db.getProject(Number(projGit[1]));
+        if (!p) return json(res, 404, { error: 'projeto não encontrado' });
+        return json(res, 200, await getGitStatus(p.path));
+      }
+      const projGitDiff = pathname.match(/^\/api\/projects\/(\d+)\/git\/diff$/);
+      if (projGitDiff && method === 'GET') {
+        const p = db.getProject(Number(projGitDiff[1]));
+        if (!p) return json(res, 404, { error: 'projeto não encontrado' });
+        try {
+          return json(res, 200, await getGitDiff(p.path, searchParams.get('file') || ''));
+        } catch (err) {
+          return json(res, 400, { error: err.message });
+        }
       }
       const uploadImg = pathname.match(/^\/api\/uploads\/([0-9a-f-]{36})\/([^/]+)$/i);
       if (uploadImg && method === 'GET') {

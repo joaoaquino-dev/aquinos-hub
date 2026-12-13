@@ -82,6 +82,11 @@
       <button id="menu" class="icon-btn" type="button" title="Alternar barra lateral (Ctrl+B)" aria-label="Alternar barra lateral" aria-expanded="true" aria-controls="sidebar"><span data-icon="sidebar"></span></button>
       <button id="title" type="button" title="Renomear">Nova conversa</button>
       <span id="where" class="chip"></span>
+      <button id="git-chip" class="chip toggle git-chip" type="button" title="Ver status Git e diff local" hidden>
+        <span data-icon="fork"></span>
+        <span id="git-branch" class="mono"></span>
+        <span id="git-dirty" class="git-dirty" hidden></span>
+      </button>
       <span id="totals" class="chip"></span>
       <span id="allow" class="allow-bar"></span>
       <span class="grow"></span>
@@ -302,6 +307,33 @@
       <div id="usage-body"></div>
       <div class="usage-foot"><span id="usage-at"></span><button id="usage-refresh" type="button" class="btn">Atualizar</button></div>
     </form>
+  </dialog>
+  <dialog id="git-dialog" aria-labelledby="git-dialog-title">
+    <div class="git-shell">
+      <header class="usage-head">
+        <div class="git-head-info">
+          <h2 id="git-dialog-title">Git</h2>
+          <span id="git-dialog-meta" class="git-meta mono"></span>
+        </div>
+        <div class="git-head-actions">
+          <button id="git-refresh" class="icon-btn" type="button" title="Atualizar status Git" aria-label="Atualizar status Git"><span data-icon="refresh"></span></button>
+          <button id="git-close" class="icon-btn" type="button" aria-label="Fechar"><span data-icon="x"></span></button>
+        </div>
+      </header>
+      <div class="git-body">
+        <aside id="git-files" class="git-files" aria-label="Arquivos alterados"></aside>
+        <section class="git-diff-pane">
+          <div id="git-diff-head" class="git-diff-head mono"></div>
+          <pre id="git-diff-view" class="git-diff-view mono"></pre>
+        </section>
+      </div>
+      <footer class="git-foot">
+        <span id="git-summary" class="usage-note"></span>
+        <span class="grow"></span>
+        <button id="git-ask-review" class="btn" type="button" hidden>Pedir revisão à IA</button>
+        <button id="git-ask-commit" class="btn allow" type="button" hidden>Sugerir commit</button>
+      </footer>
+    </div>
   </dialog>
   <dialog id="settings" aria-labelledby="settings-title">
     <div class="settings-shell">

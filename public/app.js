@@ -2242,8 +2242,173 @@ function renderHeader() {
   if (p) { $('#where').lastChild.textContent = p.path; $('#where').title = p.path; paintIcons($('#where')); }
   const expBtn = $('#export-md');
   if (expBtn) expBtn.hidden = !(c?.id && c.messages?.length);
+  refreshGitChip();
   updateDocumentTitle();
 }
+
+// ---------- barra de status Git e diff local ----------
+const gitState = { projectId: null, at: 0, seq: 0, data: null, selectedFile: '' };
+
+function activeProjectId() {
+  return state.current ? state.current.project_id : state.newProjectId;
+}
+
+function renderGitChip(data) {
+  const chip = $('#git-chip');
+  if (!chip) return;
+  if (!data?.isRepo) { chip.hidden = true; return; }
+  chip.hidden = false;
+  $('#git-branch').textContent = data.branch;
+  const dirty = $('#git-dirty');
+  if (data.dirtyCount > 0) {
+    dirty.hidden = false;
+    dirty.textContent = String(data.dirtyCount);
+    chip.title = `Branch ${data.branch} · ${data.dirtyCount} ${data.dirtyCount === 1 ? 'alteração' : 'alterações'} (clique para ver diff)`;
+  } else {
+    dirty.hidden = true;
+    chip.title = `Branch ${data.branch} · limpo (clique para ver status)`;
+  }
+  paintIcons(chip);
+}
+
+async function refreshGitChip(force = false) {
+  const pid = activeProjectId();
+  if (!pid) {
+    gitState.projectId = null;
+    gitState.data = null;
+    renderGitChip(null);
+    return;
+  }
+  if (!force && gitState.projectId === pid && Date.now() - gitState.at < 4000) {
+    renderGitChip(gitState.data);
+    return;
+  }
+  const seq = ++gitState.seq;
+  try {
+    const data = await api(`/api/projects/${pid}/git`);
+    if (seq !== gitState.seq) return;
+    gitState.projectId = pid;
+    gitState.at = Date.now();
+    gitState.data = data;
+    renderGitChip(data);
+  } catch {
+    if (seq === gitState.seq) renderGitChip(null);
+  }
+}
+
+function renderUnifiedDiff(container, diffText) {
+  container.replaceChildren();
+  if (!diffText || !diffText.trim()) {
+    container.append(el('span', 'git-empty', 'Nenhuma diferença para exibir.'));
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  for (const line of diffText.split(/\r?\n/)) {
+    const cls = line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff --git') || line.startsWith('index ')
+      ? 'gd-meta'
+      : line.startsWith('@@') ? 'gd-hunk'
+      : line.startsWith('+') ? 'gd-add'
+      : line.startsWith('-') ? 'gd-del'
+      : 'gd-ctx';
+    const row = el('div', `gd-line ${cls}`);
+    row.textContent = line || ' ';
+    frag.append(row);
+  }
+  container.append(frag);
+}
+
+async function loadGitDiff(pid, filePath = '') {
+  gitState.selectedFile = filePath;
+  const head = $('#git-diff-head');
+  const view = $('#git-diff-view');
+  head.textContent = filePath || 'Todas as alterações';
+  view.textContent = 'Carregando diff…';
+  document.querySelectorAll('#git-files .git-file').forEach(b => {
+    b.classList.toggle('active', (b.dataset.file || '') === filePath);
+  });
+  try {
+    const q = filePath ? `?file=${encodeURIComponent(filePath)}` : '';
+    const { diff, truncated } = await api(`/api/projects/${pid}/git/diff${q}`);
+    renderUnifiedDiff(view, diff);
+    if (truncated) head.textContent += ' (truncado)';
+  } catch (err) {
+    view.textContent = `Não foi possível ler o diff: ${err.message}`;
+  }
+}
+
+async function openGitDialog() {
+  const pid = activeProjectId();
+  const proj = projectOf(pid);
+  if (!pid || !proj) return;
+  const dlg = $('#git-dialog');
+  $('#git-dialog-title').textContent = `Git · ${proj.name}`;
+  $('#git-dialog-meta').textContent = 'Consultando…';
+  $('#git-files').replaceChildren();
+  $('#git-diff-head').textContent = '';
+  $('#git-diff-view').textContent = '';
+  $('#git-summary').textContent = '';
+  $('#git-ask-review').hidden = true;
+  $('#git-ask-commit').hidden = true;
+  paintIcons(dlg);
+  if (!dlg.open) dlg.showModal();
+
+  await refreshGitChip(true);
+  const st = gitState.data;
+  if (!st?.isRepo) {
+    $('#git-dialog-meta').textContent = 'Pasta sem repositório Git';
+    $('#git-diff-view').textContent = 'Esta pasta não é um repositório Git.';
+    return;
+  }
+  const syncBits = [st.ahead && `↑${st.ahead}`, st.behind && `↓${st.behind}`].filter(Boolean).join(' ');
+  $('#git-dialog-meta').textContent = `${st.branch}${syncBits ? ` · ${syncBits}` : ''}`;
+
+  const filesWrap = $('#git-files');
+  const allBtn = el('button', 'git-file active');
+  allBtn.type = 'button';
+  allBtn.dataset.file = '';
+  allBtn.append(el('span', 'git-badge', 'ALL'), el('span', 'git-path', `Todas (${st.dirtyCount})`));
+  allBtn.onclick = () => loadGitDiff(pid, '');
+  filesWrap.append(allBtn);
+
+  for (const f of st.files) {
+    const b = el('button', 'git-file');
+    b.type = 'button';
+    b.dataset.file = f.path;
+    b.title = `${f.code.trim() || f.status} · ${f.path}`;
+    const shortCode = f.code === '??' ? '?' : f.code.trim() || 'M';
+    b.append(el('span', `git-badge st-${f.status}`, shortCode), el('span', 'git-path mono', f.path));
+    b.onclick = () => loadGitDiff(pid, f.path);
+    filesWrap.append(b);
+  }
+  if (!st.files.length) {
+    filesWrap.append(el('p', 'git-empty', 'Working tree limpo.'));
+  }
+
+  const parts = [
+    st.staged && `${st.staged} staged`,
+    st.unstaged && `${st.unstaged} modificado${st.unstaged > 1 ? 's' : ''}`,
+    st.untracked && `${st.untracked} novo${st.untracked > 1 ? 's' : ''}`,
+  ].filter(Boolean);
+  $('#git-summary').textContent = parts.length ? parts.join(' · ') : 'Nenhuma alteração pendente.';
+  $('#git-ask-review').hidden = st.dirtyCount === 0;
+  $('#git-ask-commit').hidden = st.dirtyCount === 0;
+  await loadGitDiff(pid, '');
+}
+
+$('#git-chip').onclick = () => openGitDialog();
+$('#git-refresh').onclick = () => openGitDialog();
+$('#git-close').onclick = () => $('#git-dialog').close();
+$('#git-dialog').onclick = e => { if (e.target === $('#git-dialog')) $('#git-dialog').close(); };
+function fillPromptFromGit(text) {
+  $('#git-dialog').close();
+  const input = $('#input');
+  input.value = text;
+  autosize(); saveDraft(); updateComposerStats(); updateComposerActions();
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+$('#git-ask-review').onclick = () => fillPromptFromGit('Revise as alterações atuais do git (git diff) e aponte bugs, riscos ou melhorias antes de commitar.');
+$('#git-ask-commit').onclick = () => fillPromptFromGit('Analise as alterações atuais do git e sugira uma mensagem de commit concisa em português (feat/fix/docs).');
 
 $('#export-md').onclick = async () => {
   if (!state.current?.id) return;
@@ -3400,6 +3565,7 @@ async function send(queuedPayload = null, targetConv = null) {
       convId: run.convId,
       viewing: viewingEnd,
     });
+    if (run.projectId && run.projectId === activeProjectId()) refreshGitChip(true);
     if (!viewingEnd && notifier.isFocused()) {
       toast(`${modelName} respondeu em "${run.title}"`, '', run.convId != null ? {
         duration: 6000,
