@@ -27,3 +27,11 @@ test('espaçamento e maiúsculas conforme o texto anterior', () => {
   assert.equal(dictate('Olá', ', tudo'), ', tudo');
   assert.equal(dictate('', '   '), '');
 });
+
+test('aplica vocabulário personalizado do usuário antes das regras padrão', () => {
+  const custom = [
+    { from: 'cláudio duarte', to: 'Claude e Antigravity' },
+    { from: 'soma app', to: 'Soma' },
+  ];
+  assert.equal(dictate('', 'os ícones do cláudio duarte no soma app', custom), 'Os ícones do Claude e Antigravity no Soma');
+});

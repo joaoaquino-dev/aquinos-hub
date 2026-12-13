@@ -51,11 +51,22 @@ const capitalizeAfter = (text, atStart) => {
   return out;
 };
 
+const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 // Devolve o texto a anexar depois de `before` (já com o espaço de ligação, se precisar).
-export function dictate(before, raw) {
+export function dictate(before, raw, customReplacements = []) {
   let t = String(raw || '').replace(/\s+/g, ' ').trim();
   if (!t) return '';
   for (const [re, to] of SPOKEN) t = t.replace(re, to);
+  if (Array.isArray(customReplacements) && customReplacements.length) {
+    const ordered = [...customReplacements]
+      .filter(r => r && r.from && r.to)
+      .sort((a, b) => b.from.length - a.from.length);
+    for (const { from, to } of ordered) {
+      const re = new RegExp(`(?<!\\p{L})${escapeRe(from.trim())}(?!\\p{L})`, 'giu');
+      t = t.replace(re, to);
+    }
+  }
   for (const [re, to] of TERMS) t = t.replace(re, to);
   t = t
     .replace(/[ \t]+([,.;:!?)])/g, '$1')

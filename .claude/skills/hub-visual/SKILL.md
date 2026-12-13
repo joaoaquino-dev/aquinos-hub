@@ -43,8 +43,9 @@ Cor nova ou hex solto fora dos blocos `:root`/`[data-theme]`: **não**. Toda cor
 - Fonte do sistema (Segoe UI); mono só em código, caminhos e comandos.
 - Cantos curtos: 7-8px em botões, chips e selects; 10-12px em cartões e campos; 16px no composer.
 - Ícones: SVG de traço do objeto `ICONS` em `public/app.js` (lucide, 2px). As marcas das IAs são `public/ai-claude.svg` (raios) e `public/ai-gemini.svg` (estrela de 4 pontas), brancas e sem fundo; no tema claro o CSS inverte.
-- Logo: `public/icon.svg` (A preto em tile claro, cursor em brasa). O `.ico`, o favicon e os PNGs são gerados por `scripts/instalar-atalho.ps1`, que desenha o mesmo logo em GDI: mudou o SVG, mude o script e rode-o.
-- Topo compacto: ações em botões só de ícone (com `title`), contadores como texto simples. Início da conversa vazia é área de trabalho (conversas recentes), não saudação decorativa.
+- Logo: `public/icon.svg` (bloco escuro chanfrado com A claro em relevo e barra em brasa). O `.ico`, o favicon e os PNGs são gerados por `scripts/instalar-atalho.ps1`, que desenha o mesmo logo em GDI: mudou o SVG, mude o script e rode-o.
+- Topo compacto: breadcrumb (`Projeto / Título`) + branch Git à esquerda; tokens, aprovação, `Artefatos`, `Navegador` e menu `...` à direita. Início da conversa vazia é área de trabalho (projetos com status Git + conversas recentes), não saudação decorativa.
+- Composer unificado: IA + modelo + raciocínio num único botão com popover customizado (atalhos `Alt+1` / `Alt+2`), sem múltiplos `<select>` nativos lado a lado.
 - Texto da interface em português, frase normal. Sem travessão.
 - Coluna de conversa com no máximo 780px, centralizada.
 
