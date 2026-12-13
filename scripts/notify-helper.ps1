@@ -199,9 +199,10 @@ $notifyIcon.Visible = $false
 $script:active = $null
 
 $onActivate = {
-  [void](Focus-HubWindow)
+  # Captura antes de focar: focar a janela faz a página mandar "dismiss", que zerava o convId no meio do caminho.
   $cur = $script:active
   $script:active = $null
+  [void](Focus-HubWindow)
   $notifyIcon.Visible = $false
   Emit-Event @{
     type   = 'click'
@@ -217,9 +218,9 @@ $notifyIcon.Add_MouseClick({
     & $onActivate
   }
 })
-$notifyIcon.Add_BalloonTipClosed({
-  $notifyIcon.Visible = $false
-})
+# Sem tratar BalloonTipClosed de propósito: no Windows 11 o aviso vai para a central de notificações depois de alguns
+# segundos e dispara "Closed". Esconder o ícone ali matava o clique posterior. O ícone some no clique, no dismiss,
+# no próximo aviso ou pelo tempo limite do timer abaixo.
 
 $handleMessage = {
   param([string]$line)
@@ -233,6 +234,7 @@ $handleMessage = {
     if ($title.Length -gt 63) { $title = $title.Substring(0, 62) + '…' }
     if ($body.Length -gt 250) { $body = $body.Substring(0, 249) + '…' }
     $script:active = @{ id = $msg.id; convId = $msg.convId }
+    $script:shownAt = Get-Date
     $notifyIcon.Visible = $true
     $notifyIcon.ShowBalloonTip(10000, $title, $body, [System.Windows.Forms.ToolTipIcon]::None)
   } elseif ($msg.type -eq 'focus') {
@@ -266,6 +268,10 @@ $readerScript = {
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 50
 $timer.Add_Tick({
+  if ($script:active -and $script:shownAt -and ((Get-Date) - $script:shownAt).TotalMinutes -gt 30) {
+    $script:active = $null
+    $notifyIcon.Visible = $false
+  }
   $line = $null
   while ($queue.TryDequeue([ref]$line)) {
     & $handleMessage $line
