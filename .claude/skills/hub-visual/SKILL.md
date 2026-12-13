@@ -1,59 +1,54 @@
 ---
 name: hub-visual
-description: Design system do Aquino's Hub (visual parecido com o app desktop do Claude, tema claro/escuro). Use SEMPRE antes de criar ou mudar qualquer coisa em public/ (HTML, CSS, JS de interface), ao adicionar telas, botões, estados ou componentes novos, ou quando pedirem para deixar o app mais bonito, polido ou consistente.
+description: Design system do Aquino Code (preto, minimalista, profissional, tema escuro padrão e claro). Use SEMPRE antes de criar ou mudar qualquer coisa em public/ (HTML, CSS, JS de interface), ao adicionar telas, botões, estados ou componentes novos, ou quando pedirem para deixar o app mais bonito, polido ou consistente.
 ---
 
-# Visual do Aquino's Hub
+# Visual do Aquino Code
 
-Referência: apps desktop de IA (Claude Desktop, ChatGPT, Antigravity). Calmo, neutros quentes, muito respiro, roxo só como destaque. Bonito aqui = **consistente e contido**.
+Direção: ferramenta de trabalho séria, preta, calma. Referência de postura: Claude Code e Codex (densidade, hierarquia, nenhum enfeite). Bonito aqui = **contido e consistente**. O João rejeitou a estética "cara de IA": nada de aurora, vidro, gradiente, brilho ou cor neon.
 
-## Tokens (já em `public/style.css`, nos dois temas)
+## Tokens (`public/style.css`, nos dois temas)
 
 | var | uso |
 |---|---|
-| `--bg` | fundo da área de conversa |
+| `--bg` | fundo da conversa (#0b0b0c no escuro) |
 | `--side` | sidebar |
-| `--surface` | composer, cartões, linhas de ferramenta |
+| `--surface` | composer, cartões, linhas de ferramenta (sólido) |
 | `--hover` | hover e item ativo |
-| `--border` | toda borda (1px) |
+| `--border` / `--border-strong` | toda borda (1px) |
 | `--text` / `--muted` | texto principal / secundário |
-| `--user` | balão da mensagem do usuário |
+| `--user` | balão do usuário (sólido) |
 | `--code` | fundo de código |
-| `--accent` | roxo: botão enviar, foco, link, cartão de permissão |
+| `--accent` | monocromático: o próprio texto (claro no escuro, preto no claro). Botão enviar, foco, estado ativo |
 | `--ok` / `--danger` / `--warn` | só status |
 
-Cor nova ou hex solto fora dos blocos `:root`/`[data-theme]`: **não**. Toda cor nova entra nos dois temas.
+Cor nova ou hex solto fora dos blocos `:root`/`[data-theme]`: **não**. Toda cor nova entra nos dois temas. `--accent-2`, `--accent-glow` e `--specular` existem só por compatibilidade e valem transparente/igual ao accent.
+
+## Proibido
+
+`backdrop-filter`, `linear-gradient`/`radial-gradient` decorativo, `box-shadow` com brilho colorido, texto em gradiente, blobs/aurora/grade de pontos, pílula de status pulsando, ícones coloridos de marca no meio da interface, animação de flutuar. Profundidade vem de camadas de superfície + borda fina + sombra preta discreta (`--shadow-soft`, `--shadow-elev`).
 
 ## Regras
 
-- Fonte do sistema (Segoe UI) em tudo; monoespaçada só em código, caminhos e comandos.
-- Cantos arredondados: 6-8px em botões e itens, 10-12px em cartões, 18px no composer e no balão.
-- Sem gradiente. Sombra só a do composer.
-- Ícones: SVG de traço do objeto `ICONS` em `public/app.js` (estilo lucide, 2px). Nada de biblioteca externa.
-- Texto da interface em português, frase normal ("Nova conversa", "Permitir", "Negar").
-- Coluna de conversa com no máximo 768px, centralizada.
-
-## Componentes
-
-- **Sidebar**: marca, "Nova conversa", seção Projetos (pasta → conversas dentro) e Conversas soltas; ações (+, ×) aparecem no hover.
-- **Mensagem do usuário**: balão `--user` à direita. **Resposta**: sem balão, rótulo com o nome do modelo, markdown de `public/md.js`.
-- **Ferramenta**: linha `.tool` com nome amigável (`TOOL_NAMES`), alvo em mono com reticências e status (executando, feito, falhou, negado, interrompido).
-- **Permissão**: cartão `.permission` com borda `--accent`, alvo, "Detalhes" com o JSON e botões Permitir/Negar. Some depois da resposta.
-- **Carregando**: ponto roxo pulsando no fim da resposta; spinner só na linha de ferramenta.
-- **Erro**: texto `--danger` dentro da resposta, sem modal.
+- Fonte do sistema (Segoe UI) em tudo; mono só em código, caminhos e comandos.
+- Raios: 8px em botões e itens, 12px em cartões, 18-20px no composer.
+- Ícones: SVG de traço do objeto `ICONS` em `public/app.js` (estilo lucide, 2px). Sem biblioteca externa.
+- Texto da interface em português, frase normal. Sem travessão.
+- Coluna de conversa com no máximo 780px, centralizada.
+- Tema escuro é o padrão; o claro é um espelho neutro (mesma estrutura, sem cor extra).
 
 ## Estados obrigatórios
 
 1. `:hover` sutil (fundo `--hover`).
-2. `:focus-visible` com outline `--accent` (o app é usado no teclado).
+2. `:focus-visible` com outline `--accent`.
 3. `:disabled` com opacidade reduzida.
 4. Animações desligadas em `prefers-reduced-motion: reduce`.
 
 ## Código
 
-- Texto vindo de modelo ou usuário: `textContent`, ou `render()` do `md.js` (que escapa tudo). Nunca `innerHTML` com texto cru.
+- Texto de modelo ou usuário: `textContent` ou `render()` do `md.js`. Nunca `innerHTML` com texto cru.
 - Sem framework, sem CDN, sem fonte remota.
-- Ajuste o CSS existente antes de criar classe nova; apague regra que ficou sem uso.
+- Ajuste o CSS existente antes de criar classe nova; apague regra sem uso.
 
 ## Antes de dizer que terminou
 

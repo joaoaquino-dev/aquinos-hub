@@ -21,7 +21,7 @@ export const STREAM_QUALITIES = {
 export const DEFAULT_SETTINGS = {
   general: {
     userName: 'João',
-    theme: 'system', // 'system' | 'dark' | 'light'
+    theme: 'dark', // 'system' | 'dark' | 'light'
     density: 'normal', // 'normal' | 'compact'
     fontSize: 'medium', // 'small' | 'medium' | 'large'
     sendKey: 'enter', // 'enter' | 'ctrl-enter'
