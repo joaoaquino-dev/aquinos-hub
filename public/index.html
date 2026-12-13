@@ -165,10 +165,32 @@
       <div class="composer-bar">
         <label class="icon-btn" title="Anexar arquivos" aria-label="Anexar arquivos"><span data-icon="clip"></span><input id="file" type="file" multiple hidden></label>
         <button id="mic" class="icon-btn" type="button" title="Ditar por voz (Ctrl+Shift+D)" aria-label="Ditar por voz" aria-pressed="false"><span data-icon="mic"></span></button>
-        <select id="project-pick" title="Pasta de trabalho"></select>
+        <select id="project-pick" title="Pasta de trabalho" hidden></select>
+        <div id="proj-picker" class="composer-picker">
+          <button id="proj-trigger" class="picker-trigger" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="proj-popover" title="Escolher pasta de trabalho">
+            <span data-icon="folder"></span>
+            <span id="proj-trigger-label">Sem pasta</span>
+            <span class="model-trigger-chev" data-icon="chevron"></span>
+          </button>
+          <div id="proj-popover" class="picker-popover picker-left" hidden role="dialog" aria-label="Pasta de trabalho">
+            <div class="mp-head"><span>Pasta de trabalho</span></div>
+            <div id="pp-list" class="pp-list"></div>
+          </div>
+        </div>
         <span id="composer-stats" class="composer-stats" hidden></span>
         <span class="grow"></span>
-        <select id="mode" title="Aprovação de ações"></select>
+        <select id="mode" title="Aprovação de ações" hidden></select>
+        <div id="mode-picker" class="composer-picker">
+          <button id="mode-trigger" class="picker-trigger" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="mode-popover" title="Modo de aprovação das ações">
+            <span class="mode-dot" aria-hidden="true"></span>
+            <span id="mode-trigger-label">Pedir aprovação</span>
+            <span class="model-trigger-chev" data-icon="chevron"></span>
+          </button>
+          <div id="mode-popover" class="picker-popover" hidden role="dialog" aria-label="Modo de aprovação">
+            <div class="mp-head"><span>Aprovação de ações</span></div>
+            <div id="mode-list" class="pp-list"></div>
+          </div>
+        </div>
         <select id="ai" title="IA" hidden></select>
         <select id="model" title="Modelo" hidden></select>
         <select id="effort" title="Raciocínio" hidden></select>
@@ -314,8 +336,8 @@
       </ul>
     </div>
   </dialog>
-  <dialog id="search" aria-label="Buscar conversas">
-    <input id="search-input" type="search" placeholder="Buscar nas conversas…" autocomplete="off" aria-controls="search-results">
+  <dialog id="search" aria-label="Paleta de comandos e busca">
+    <input id="search-input" type="search" placeholder="Buscar conversas, projetos ou comandos…" autocomplete="off" aria-controls="search-results">
     <ul id="search-results" role="listbox"></ul>
   </dialog>
   <dialog id="artifacts-lib" aria-labelledby="artifacts-lib-title">

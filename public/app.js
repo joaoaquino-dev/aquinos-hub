@@ -256,10 +256,44 @@ const autoAllowed = (p, id = state.current?.id) => {
   const a = getAllow(id);
   return !p.outside && (a.all || a.tools.includes(toolName(p.name)));
 };
+const MODE_DESC = {
+  default: 'Confirma antes de editar arquivos ou rodar comandos',
+  acceptEdits: 'Aplica edições direto; pede aprovação só para comandos',
+  turbo: 'Executa tudo sem pausar para confirmação',
+  plan: 'Apenas lê e planeja, sem alterar nada',
+};
+function closeComposerPopovers(except = null) {
+  for (const [popSel, trigSel] of [['#model-popover', '#model-trigger'], ['#proj-popover', '#proj-trigger'], ['#mode-popover', '#mode-trigger']]) {
+    const p = $(popSel), t = $(trigSel);
+    if (p && p !== except && !p.hidden) {
+      p.hidden = true;
+      t?.setAttribute('aria-expanded', 'false');
+    }
+  }
+}
 function syncModeUi() {
   const mode = $('#mode');
   if (!mode) return;
-  mode.classList.toggle('turbo', mode.value === 'turbo');
+  const isTurbo = mode.value === 'turbo';
+  mode.classList.toggle('turbo', isTurbo);
+  const trig = $('#mode-trigger');
+  const lbl = $('#mode-trigger-label');
+  if (trig) trig.classList.toggle('turbo', isTurbo);
+  if (lbl) lbl.textContent = mode.options[mode.selectedIndex]?.textContent || 'Pedir aprovação';
+  const list = $('#mode-list');
+  if (list && state.modes?.length) {
+    list.replaceChildren(...state.modes.map(m => {
+      const b = el('button', `pp-item${m.id === mode.value ? ' active' : ''}${m.id === 'turbo' ? ' is-turbo' : ''}`);
+      b.type = 'button';
+      b.append(el('span', 'pp-title', m.name), el('span', 'pp-sub', MODE_DESC[m.id] || ''));
+      b.onclick = () => {
+        mode.value = m.id;
+        mode.dispatchEvent(new Event('change'));
+        closeComposerPopovers();
+      };
+      return b;
+    }));
+  }
   renderAllow();
 }
 function renderAllow() {
@@ -558,8 +592,32 @@ function renderSidebar() {
   chatsSec.hidden = filterProjectId != null;
   const looseAll = activeConvs.filter(c => !c.project_id);
   const looseUnpinned = looseAll.filter(c => !c.pinned);
-  chats.replaceChildren(...looseUnpinned.map(c => convItem(c)));
-  if (!chats.children.length) chats.append(el('li', 'empty-note', looseAll.length ? 'Fixadas no topo' : 'Sem conversas soltas'));
+  chats.replaceChildren();
+  if (!looseUnpinned.length) {
+    chats.append(el('li', 'empty-note', looseAll.length ? 'Fixadas no topo' : 'Sem conversas soltas'));
+  } else {
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const dayMs = 86400e3;
+    const bucketOf = c => {
+      const raw = c.updated_at || c.created_at || '';
+      const ts = raw ? new Date(raw.includes('T') ? raw : `${raw.replace(' ', 'T')}Z`).getTime() : 0;
+      if (!ts || Number.isNaN(ts)) return 'Mais antigas';
+      if (ts >= startOfToday) return 'Hoje';
+      if (ts >= startOfToday - dayMs) return 'Ontem';
+      if (ts >= startOfToday - 7 * dayMs) return 'Últimos 7 dias';
+      return 'Mais antigas';
+    };
+    let lastBucket = '';
+    for (const c of looseUnpinned) {
+      const b = bucketOf(c);
+      if (b !== lastBucket) {
+        lastBucket = b;
+        chats.append(el('li', 'side-date-group', b));
+      }
+      chats.append(convItem(c));
+    }
+  }
   for (const [k, list] of [['chats', chats], ['projects', projects]]) {
     const open = k === 'projects' && filterProjectId != null ? true : state[k + 'Open'];
     list.hidden = !open;
@@ -963,32 +1021,99 @@ $('#add-project').onclick = async () => {
 // ---------- busca (Ctrl+K) ----------
 {
   const d = $('#search'), input = $('#search-input'), list = $('#search-results');
-  let sel = 0, timer, seq = 0;
-  const items = () => [...list.querySelectorAll('li[data-id]')];
+  let sel = 0, timer, seq = 0, actionsMap = [];
+  const items = () => [...list.querySelectorAll('li[data-idx]')];
   const mark = i => items().forEach((li, j) => li.setAttribute('aria-selected', String(j === i)));
-  const go = id => { d.close(); openConversation(id); };
+  const exec = idx => { const fn = actionsMap[idx]; if (fn) { d.close(); fn(); } };
+
+  function buildCommands() {
+    const curAi = $('#ai')?.value;
+    const cmds = [
+      { title: 'Nova conversa', sub: 'Começar chat limpo', kbd: 'Ctrl+Shift+O', ico: 'plus', run: () => newConversation(state.current ? state.current.project_id : state.newProjectId) },
+      { title: 'Trocar para Claude', sub: curAi === 'claude' ? 'Ativo agora' : 'Alternar assistente', kbd: 'Alt+1', ico: 'code', run: () => { const s = $('#ai'); if (s) { s.value = 'claude'; s.dispatchEvent(new Event('change')); } } },
+      { title: 'Trocar para Antigravity', sub: curAi === 'gemini' ? 'Ativo agora' : 'Alternar assistente', kbd: 'Alt+2', ico: 'code', run: () => { const s = $('#ai'); if (s) { s.value = 'gemini'; s.dispatchEvent(new Event('change')); } } },
+      { title: 'Alternar tema claro / escuro', sub: 'Muda a aparência da interface', kbd: '', ico: 'theme', run: () => $('#theme')?.click() },
+      { title: 'Abrir Configurações', sub: 'Tema, voz, Tailscale e padrões', kbd: '', ico: 'settings', run: () => $('#open-settings')?.click() },
+      { title: 'Ver uso dos planos', sub: 'Cotas do Claude e Antigravity', kbd: '', ico: 'clock', run: () => $('#limits')?.click() },
+      { title: 'Biblioteca de artefatos', sub: 'Ver códigos e previews salvos', kbd: 'Ctrl+Shift+A', ico: 'layers', run: () => $('#open-artifacts')?.click() },
+      { title: 'Navegador ao vivo da IA', sub: 'Abrir ou fechar painel lateral', kbd: '', ico: 'globe', run: () => $('#browser-toggle')?.click() },
+      { title: 'Atalhos de teclado', sub: 'Ver lista completa de atalhos', kbd: '?', ico: 'menu', run: () => { const sd = $('#shortcuts'); if (sd) { paintIcons(sd); sd.showModal(); } } },
+    ];
+    if (state.current?.id && (state.current.messages?.length || 0) >= 2) {
+      cmds.splice(1, 0, { title: 'Resumir conversa atual', sub: 'Continuar em nova conversa com contexto limpo', kbd: '', ico: 'minimize', run: () => compactCurrentConversation() });
+    }
+    if (!$('#git-chip')?.hidden) {
+      cmds.splice(2, 0, { title: 'Ver status Git e diff local', sub: $('#git-branch')?.textContent || 'Repositório atual', kbd: '', ico: 'fork', run: () => $('#git-chip')?.click() });
+    }
+    return cmds;
+  }
+
+  function addSection(title) {
+    const h = el('li', 's-section', title);
+    h.setAttribute('role', 'presentation');
+    list.append(h);
+  }
+  function addRow({ title, sub = '', kbd = '', ico = 'chat', onPick }) {
+    const idx = actionsMap.length;
+    actionsMap.push(onPick);
+    const li = el('li', 's-row');
+    li.dataset.idx = String(idx);
+    li.setAttribute('role', 'option');
+    const ic = el('span', 's-ico'); ic.innerHTML = icon(ico);
+    const body = el('span', 's-body');
+    body.append(el('span', 's-title', title), ...(sub ? [el('span', 's-snippet', sub)] : []));
+    li.append(ic, body, ...(kbd ? [el('kbd', 's-kbd', kbd)] : []));
+    li.onclick = () => exec(idx);
+    list.append(li);
+  }
+
   async function run() {
-    const q = input.value.trim(), my = ++seq;
+    const q = input.value.trim(), ql = q.toLowerCase(), my = ++seq;
     const rows = q ? await api(`/api/search?q=${encodeURIComponent(q)}`).catch(() => []) : [];
-    if (my !== seq) return; // resposta atrasada de uma busca anterior
-    list.replaceChildren(...rows.map(r => {
-      const li = el('li');
-      li.dataset.id = r.id;
-      li.setAttribute('role', 'option');
-      li.append(el('span', 's-title', r.title), ...(r.snippet ? [el('span', 's-snippet', r.snippet)] : []));
-      li.onclick = () => go(r.id);
-      return li;
-    }));
-    if (q && !rows.length) list.append(el('li', 's-empty', 'Nada encontrado'));
+    if (my !== seq) return;
+    list.replaceChildren();
+    actionsMap = [];
+
+    const cmds = buildCommands().filter(c => !ql || c.title.toLowerCase().includes(ql) || c.sub.toLowerCase().includes(ql));
+    if (cmds.length) {
+      addSection('Ações rápidas');
+      for (const c of cmds.slice(0, q ? 5 : 6)) addRow({ title: c.title, sub: c.sub, kbd: c.kbd, ico: c.ico, onPick: c.run });
+    }
+
+    const projs = state.projects.filter(p => !ql || p.name.toLowerCase().includes(ql) || p.path.toLowerCase().includes(ql));
+    if (projs.length && (q || projs.length <= 5)) {
+      addSection('Abrir projeto');
+      for (const p of projs.slice(0, 4)) {
+        addRow({ title: p.name, sub: p.path, ico: 'folder', onPick: () => { newConversation(p.id); $('#input')?.focus(); } });
+      }
+    }
+
+    if (q) {
+      if (rows.length) {
+        addSection('Conversas');
+        for (const r of rows) addRow({ title: r.title, sub: r.snippet || '', ico: 'chat', onPick: () => openConversation(r.id) });
+      }
+    } else {
+      const recent = state.conversations.filter(c => !c.archived).slice(0, 4);
+      if (recent.length) {
+        addSection('Recentes');
+        for (const c of recent) {
+          const pn = state.projects.find(p => p.id === c.project_id)?.name || 'Solta';
+          addRow({ title: c.title || 'Sem título', sub: pn, ico: 'chat', onPick: () => openConversation(c.id) });
+        }
+      }
+    }
+
+    if (!actionsMap.length) list.append(el('li', 's-empty', 'Nada encontrado'));
     sel = 0; mark(0);
   }
-  const open = () => { input.value = ''; list.replaceChildren(); d.showModal(); input.focus(); };
+  const open = () => { input.value = ''; d.showModal(); input.focus(); run(); };
   $('#open-search').onclick = open;
-  input.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 150); };
+  input.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 120); };
   input.onkeydown = e => {
     const n = items().length;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (n) { sel = (sel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; mark(sel); items()[sel].scrollIntoView({ block: 'nearest' }); } }
-    if (e.key === 'Enter' && n) { e.preventDefault(); go(Number(items()[sel].dataset.id)); }
+    if (e.key === 'Enter' && n) { e.preventDefault(); exec(Number(items()[sel].dataset.idx)); }
   };
   d.onclick = e => { if (e.target === d) d.close(); };
   document.addEventListener('keydown', e => {
@@ -1029,20 +1154,67 @@ matchMedia('(max-width: 760px)').addEventListener('change', syncSidebarUi);
 // ---------- seletores do composer ----------
 function renderProjectPick() {
   const pick = $('#project-pick');
-  pick.hidden = !!state.current;
+  const wrap = $('#proj-picker');
+  const hide = !!state.current;
+  pick.hidden = true;
+  if (wrap) wrap.hidden = hide;
   pick.replaceChildren(el('option', null, 'Sem pasta'), ...state.projects.map(p => {
-    const o = el('option', null, `📁 ${p.name}`);
+    const o = el('option', null, p.name);
     o.value = p.id;
     return o;
   }));
   pick.firstChild.value = '';
   pick.value = state.newProjectId ?? '';
+
+  const curProj = state.projects.find(p => p.id === state.newProjectId);
+  const lbl = $('#proj-trigger-label');
+  if (lbl) lbl.textContent = curProj ? curProj.name : 'Sem pasta';
+
+  const list = $('#pp-list');
+  if (list) {
+    const opts = [{ id: '', name: 'Sem pasta', path: 'Conversa solta no workspace' }, ...state.projects];
+    const rows = opts.map(p => {
+      const active = String(state.newProjectId ?? '') === String(p.id);
+      const b = el('button', `pp-item${active ? ' active' : ''}`);
+      b.type = 'button';
+      b.append(el('span', 'pp-title', p.name), el('span', 'pp-sub', p.path || ''));
+      b.onclick = () => {
+        pick.value = String(p.id);
+        pick.dispatchEvent(new Event('change'));
+        closeComposerPopovers();
+      };
+      return b;
+    });
+    const addBtn = el('button', 'pp-item pp-add');
+    addBtn.type = 'button';
+    addBtn.innerHTML = `${icon('plus')}<span class="pp-title">Adicionar pasta…</span>`;
+    addBtn.onclick = () => { closeComposerPopovers(); openFolderPicker(); };
+    list.replaceChildren(...rows, addBtn);
+  }
 }
 $('#project-pick').onchange = e => {
   state.newProjectId = e.target.value ? Number(e.target.value) : null;
   store.set('newProjectId', state.newProjectId);
+  renderProjectPick();
   renderHeader();
 };
+
+{
+  for (const [trigSel, popSel] of [['#proj-trigger', '#proj-popover'], ['#mode-trigger', '#mode-popover']]) {
+    const t = $(trigSel), p = $(popSel);
+    if (!t || !p) continue;
+    t.onclick = e => {
+      e.stopPropagation();
+      const willOpen = p.hidden;
+      closeComposerPopovers(p);
+      p.hidden = !willOpen;
+      t.setAttribute('aria-expanded', String(willOpen));
+    };
+    p.onclick = e => e.stopPropagation();
+  }
+  document.addEventListener('click', () => closeComposerPopovers());
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeComposerPopovers(); });
+}
 
 function renderModelPick() {
   const option = (value, text) => { const o = el('option', null, text); o.value = value; return o; };
@@ -1132,17 +1304,15 @@ function renderModelPick() {
   const trig = $('#model-trigger');
   const pop = $('#model-popover');
   if (trig && pop) {
-    const closePop = () => { pop.hidden = true; trig.setAttribute('aria-expanded', 'false'); };
     trig.onclick = e => {
       e.stopPropagation();
       const willOpen = pop.hidden;
+      closeComposerPopovers(pop);
       pop.hidden = !willOpen;
       trig.setAttribute('aria-expanded', String(willOpen));
       if (willOpen) syncModelPicker();
     };
     pop.onclick = e => e.stopPropagation();
-    document.addEventListener('click', () => { if (!pop.hidden) closePop(); });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !pop.hidden) { closePop(); trig.focus(); } });
   }
   const mode = $('#mode');
   mode.replaceChildren(...state.modes.map(m => { const o = el('option', null, m.name); o.value = m.id; return o; }));
