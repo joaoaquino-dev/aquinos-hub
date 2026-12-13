@@ -118,5 +118,9 @@ export function createWinNotifier({
     }, 600).unref?.();
   }
 
-  return { isSupported, notify, focus, dismiss, close };
+  function warmup() {
+    return Boolean(ensureProcess());
+  }
+
+  return { isSupported, warmup, notify, focus, dismiss, close };
 }

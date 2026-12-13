@@ -55,13 +55,7 @@ public static class HubNotifyWin32 {
   public static extern IntPtr GetForegroundWindow();
 
   [DllImport("user32.dll")]
-  public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
-
-  [DllImport("user32.dll")]
-  public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
-
-  [DllImport("kernel32.dll")]
-  public static extern uint GetCurrentThreadId();
+  public static extern bool AllowSetForegroundWindow(int dwProcessId);
 
   private static readonly HashSet<string> IgnoredProcs = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
     "powershell", "pwsh", "cmd", "conhost", "WindowsTerminal", "OpenConsole", "Code", "Cursor"
@@ -111,37 +105,14 @@ public static class HubNotifyWin32 {
 
   public static bool FocusWindow(IntPtr hWnd) {
     if (hWnd == IntPtr.Zero) return false;
+    // Se a janela do Aquino Code já está em foco e não minimizada, não mexe nela.
+    if (!IsIconic(hWnd) && GetForegroundWindow() == hWnd) return true;
     if (IsIconic(hWnd)) {
       ShowWindow(hWnd, 9); // SW_RESTORE apenas se estiver minimizada (preserva maximizada)
-    } else {
-      ShowWindow(hWnd, 5); // SW_SHOW
     }
-    IntPtr fg = GetForegroundWindow();
-    if (fg == hWnd) return true;
-
-    uint dummy;
-    uint curTid = GetCurrentThreadId();
-    uint fgTid = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out dummy) : 0;
-    uint targetTid = GetWindowThreadProcessId(hWnd, out dummy);
-
-    bool attachedFg = false;
-    bool attachedTarget = false;
-    try {
-      // Toque sintetico de Alt libera a trava de foreground do Windows para processos em segundo plano
-      keybd_event(0x12, 0, 0, UIntPtr.Zero);
-      keybd_event(0x12, 0, 2, UIntPtr.Zero);
-      if (fgTid != 0 && fgTid != curTid) {
-        attachedFg = AttachThreadInput(curTid, fgTid, true);
-      }
-      if (targetTid != 0 && targetTid != curTid && targetTid != fgTid) {
-        attachedTarget = AttachThreadInput(curTid, targetTid, true);
-      }
-      BringWindowToTop(hWnd);
-      SetForegroundWindow(hWnd);
-    } finally {
-      if (attachedTarget) AttachThreadInput(curTid, targetTid, false);
-      if (attachedFg) AttachThreadInput(curTid, fgTid, false);
-    }
+    try { AllowSetForegroundWindow(-1); } catch {}
+    BringWindowToTop(hWnd);
+    SetForegroundWindow(hWnd);
     return true;
   }
 }

@@ -45,6 +45,7 @@ const activeRuns = new Map();         // runId → { convId, model, inject?: (te
 const BROWSER_TOKEN = randomUUID();
 const BROWSER_MCP_SCRIPT = join(import.meta.dirname, 'src', 'browser-mcp.js');
 const notifyClients = new Set();
+let pendingNotifyActivate = null;
 const winNotifier = createWinNotifier({
   dataDir: db.DATA_DIR,
   publicDir: PUBLIC,
@@ -415,6 +416,11 @@ function handleNotifyStream(req, res) {
   const send = (event, data) => { if (!res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
   notifyClients.add(send);
   send('ready', { native: winNotifier.isSupported() });
+  if (pendingNotifyActivate && Date.now() - pendingNotifyActivate.at < 10_000) {
+    const ev = pendingNotifyActivate;
+    pendingNotifyActivate = null;
+    send('click', { id: ev.id, convId: ev.convId });
+  }
   const keepalive = setInterval(() => { if (!res.writableEnded) res.write(': ping\n\n'); }, 25000);
   res.on('close', () => { clearInterval(keepalive); notifyClients.delete(send); });
 }
@@ -541,7 +547,11 @@ export function createServer() {
       if (method === 'POST' && pathname === '/api/notify/activate') {
         const { id = null, convId = null } = await readJson(req);
         winNotifier.focus();
-        for (const send of notifyClients) send('click', { id, convId });
+        if (notifyClients.size) {
+          for (const send of notifyClients) send('click', { id, convId });
+        } else {
+          pendingNotifyActivate = { id, convId, at: Date.now() };
+        }
         return json(res, 200, { ok: true });
       }
       if (method === 'POST' && pathname === '/api/notify/dismiss') {
@@ -844,6 +854,7 @@ if (isMain && !process.send) {
   const listenHost = remoteActive ? '0.0.0.0' : HOST;
   const server = createServer();
   server.listen(PORT, listenHost, () => {
+    winNotifier.warmup();
     console.log(`aquino code → http://${HOST}:${PORT}${remoteActive ? ' (Tailscale ativo)' : ''}`);
   });
   const shutdown = () => exitClean(0);
