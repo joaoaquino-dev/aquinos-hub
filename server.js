@@ -22,6 +22,15 @@ import { browser } from './src/browser.js';
 import { createWinNotifier } from './src/win-notify.js';
 import { VIEWPORTS, STREAM_QUALITIES, getSettings, updateSettings, getSystemInfo, clearUploads, clearBrowserCaches } from './src/settings.js';
 import { readProfile, saveLearnings, saveFullProfile, syncProfileNow } from './src/profile.js';
+import {
+  REMOTE_COOKIE,
+  isLoopbackIp,
+  isAllowedClientIp,
+  isAuthorizedRemote,
+  generateRemoteToken,
+  getTailscaleInfo,
+  buildRemoteUrl,
+} from './src/remote.js';
 import { extractArtifactsFromText } from './public/artifacts.js';
 
 const HOST = '127.0.0.1';
@@ -39,6 +48,7 @@ const notifyClients = new Set();
 const winNotifier = createWinNotifier({
   dataDir: db.DATA_DIR,
   publicDir: PUBLIC,
+  port: PORT,
   onClick: payload => { for (const send of notifyClients) send('click', payload); },
 });
 
@@ -421,15 +431,38 @@ async function serveStatic(pathname, res) {
   }
 }
 
-const isLoopback = addr => addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+const isLoopback = isLoopbackIp;
+let remoteActive = false;
 
 export function createServer() {
   const server = http.createServer(async (req, res) => {
     const boundPort = server.address()?.port ?? PORT;
-    // Só o próprio host: bloqueia DNS rebinding vindo de outros sites abertos no navegador.
-    if (![`${HOST}:${boundPort}`, `localhost:${boundPort}`].includes(req.headers.host)) return json(res, 403, { error: 'host não permitido' });
+    const remoteAddr = req.socket?.remoteAddress || '';
+    const fromLoopback = isLoopback(remoteAddr);
+    if (!isAllowedClientIp(remoteAddr, remoteActive)) {
+      return json(res, 403, { error: 'origem não permitida' });
+    }
     const { pathname, searchParams } = new URL(req.url, `http://${HOST}`);
     const { method } = req;
+    if (fromLoopback) {
+      // Só o próprio host: bloqueia DNS rebinding vindo de outros sites abertos no navegador.
+      if (![`${HOST}:${boundPort}`, `localhost:${boundPort}`].includes(req.headers.host)) return json(res, 403, { error: 'host não permitido' });
+    } else {
+      const cfg = await getSettings();
+      const token = cfg.remote?.token || '';
+      if (method === 'GET' && searchParams.has('token') && isAuthorizedRemote(req, token, searchParams)) {
+        res.writeHead(302, {
+          'Set-Cookie': `${REMOTE_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000`,
+          Location: pathname || '/',
+        });
+        return res.end();
+      }
+      if (!isAuthorizedRemote(req, token, searchParams)) {
+        if (pathname.startsWith('/api/')) return json(res, 401, { error: 'token remoto inválido' });
+        res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' });
+        return res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aquino Code</title><body style="background:#0e0e10;color:#ededf0;font:15px system-ui;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px"><div style="max-width:360px;background:#16161a;border:1px solid #36363f;border-radius:14px;padding:20px"><h2 style="margin:0 0 8px;font-size:17px">Acesso remoto protegido</h2><p style="margin:0;color:#8b8b94;font-size:13.5px;line-height:1.5">Abra usando o link completo com token gerado em Configurações → Acesso remoto no seu PC.</p></div></body>');
+      }
+    }
     // Exigir JSON impede que outro site dispare ações com um <form> simples (CSRF).
     if (method === 'POST' && pathname !== '/api/upload' && pathname !== '/api/import/file' && !req.headers['content-type']?.startsWith('application/json')) {
       return json(res, 415, { error: 'use application/json' });
@@ -475,13 +508,41 @@ export function createServer() {
         catch (err) { return json(res, 400, { error: err.message }); }
       }
       if (method === 'GET' && pathname === '/api/system/info') return json(res, 200, await getSystemInfo(browser.getStatus()));
+      if (method === 'GET' && pathname === '/api/remote/status') {
+        if (!fromLoopback) return json(res, 403, { error: 'apenas local' });
+        const [cfg, ts] = await Promise.all([getSettings(), getTailscaleInfo()]);
+        const enabled = Boolean(cfg.remote?.enabled);
+        const token = cfg.remote?.token || '';
+        const url = enabled && token && ts.running ? buildRemoteUrl({ ip: ts.ip, dnsName: ts.dnsName, port: boundPort, token }) : '';
+        return json(res, 200, { ...ts, enabled, active: remoteActive && enabled, hasToken: Boolean(token), url });
+      }
+      if (method === 'POST' && pathname === '/api/remote/config') {
+        if (!fromLoopback) return json(res, 403, { error: 'apenas local' });
+        const body = await readJson(req);
+        const cur = await getSettings();
+        const enabled = typeof body.enabled === 'boolean' ? body.enabled : Boolean(cur.remote?.enabled);
+        let token = cur.remote?.token || '';
+        if (body.rotateToken || (enabled && !token)) token = generateRemoteToken();
+        const saved = await updateSettings({ remote: { enabled, token } });
+        const ts = await getTailscaleInfo();
+        const url = saved.remote.enabled && saved.remote.token && ts.running
+          ? buildRemoteUrl({ ip: ts.ip, dnsName: ts.dnsName, port: boundPort, token: saved.remote.token })
+          : '';
+        return json(res, 200, { ...ts, enabled: saved.remote.enabled, active: remoteActive && saved.remote.enabled, hasToken: Boolean(saved.remote.token), url });
+      }
       if (method === 'POST' && pathname === '/api/system/clear-uploads') return json(res, 200, await clearUploads());
       if (method === 'POST' && pathname === '/api/system/clear-cache') return json(res, 200, await clearBrowserCaches());
       if (method === 'GET' && pathname === '/api/notify/events') return handleNotifyStream(req, res);
       if (method === 'POST' && pathname === '/api/notify') {
         const { id, title, body, convId } = await readJson(req);
-        const sent = winNotifier.notify({ id, title, body, convId });
+        const sent = winNotifier.notify({ id, title, body, convId, port: boundPort });
         return json(res, 200, { ok: sent, native: winNotifier.isSupported() });
+      }
+      if (method === 'POST' && pathname === '/api/notify/activate') {
+        const { id = null, convId = null } = await readJson(req);
+        winNotifier.focus();
+        for (const send of notifyClients) send('click', { id, convId });
+        return json(res, 200, { ok: true });
       }
       if (method === 'POST' && pathname === '/api/notify/dismiss') {
         const { id } = await readJson(req);
@@ -778,8 +839,13 @@ if (isMain && !process.send) {
   process.on('SIGINT', () => {}); // o filho recebe o Ctrl+C e encerra sozinho
 } else if (isMain) {
   process.on('disconnect', () => exitClean(0));
+  const startupSettings = await getSettings();
+  remoteActive = Boolean(startupSettings.remote?.enabled && startupSettings.remote?.token);
+  const listenHost = remoteActive ? '0.0.0.0' : HOST;
   const server = createServer();
-  server.listen(PORT, HOST, () => console.log(`aquino code → http://${HOST}:${PORT}`));
+  server.listen(PORT, listenHost, () => {
+    console.log(`aquino code → http://${HOST}:${PORT}${remoteActive ? ' (Tailscale ativo)' : ''}`);
+  });
   const shutdown = () => exitClean(0);
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
