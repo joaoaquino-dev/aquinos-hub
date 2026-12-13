@@ -2425,7 +2425,7 @@ function renderHeader() {
   $('#title').disabled = !c;
   const p = projectOf(c ? c.project_id : state.newProjectId);
   $('#where').innerHTML = p ? `<span data-icon="folder"></span><span></span>` : '';
-  if (p) { $('#where').lastChild.textContent = p.path; $('#where').title = p.path; paintIcons($('#where')); }
+  if (p) { $('#where').lastChild.textContent = p.name; $('#where').title = p.path; paintIcons($('#where')); }
   const expBtn = $('#export-md');
   if (expBtn) expBtn.hidden = !(c?.id && c.messages?.length);
   const compBtn = $('#compact-conv');
