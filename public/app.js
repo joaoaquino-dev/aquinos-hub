@@ -4,6 +4,7 @@ import { createQueue } from './queue.js';
 import { exportFilename, formatConversationMarkdown } from './export.js';
 import { normalizeLang, isPreviewable, inferTitle, artifactFilename, buildPreviewSrcdoc } from './artifacts.js';
 import { extractDiffSpec, computeLineDiff } from './diff.js';
+import { dictate } from './voice.js';
 import { parseChoiceMessage, formatChoiceReply } from './choices.js';
 
 const $ = s => document.querySelector(s);
@@ -302,7 +303,7 @@ function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
   localStorage.theme = theme;
   $('#theme-label').textContent = theme === 'dark' ? 'Tema claro' : 'Tema escuro';
-  document.querySelector('meta[name=theme-color]').content = theme === 'dark' ? '#0f1115' : '#f7f8fa';
+  document.querySelector('meta[name=theme-color]').content = theme === 'dark' ? '#0b0b0c' : '#f6f6f5';
   if (typeof refreshArtifactPreviewTheme === 'function') refreshArtifactPreviewTheme();
 }
 $('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
@@ -3938,71 +3939,119 @@ $('#composer').onsubmit = e => {
   }
 };
 
-// ---------- ditado por voz (Web Speech API nativa) ----------
+// ---------- ditado por voz (Web Speech API nativa + pós-processamento em voice.js) ----------
 let speechRec = null;
 let dictating = false;
+let dictCleanup = null;
+
+function setMicState(on) {
+  const mic = $('#mic');
+  if (!mic) return;
+  mic.classList.toggle('recording', on);
+  mic.setAttribute('aria-pressed', String(on));
+  mic.title = mic.ariaLabel = on ? 'Parar ditado (Ctrl+Shift+D)' : 'Ditar por voz (Ctrl+Shift+D)';
+}
 
 function stopDictation() {
   if (!dictating && !speechRec) return;
   dictating = false;
-  try { speechRec?.stop(); } catch {}
+  const rec = speechRec;
   speechRec = null;
-  const mic = $('#mic');
-  if (mic) {
-    mic.classList.remove('recording');
-    mic.setAttribute('aria-pressed', 'false');
-    mic.title = mic.ariaLabel = 'Ditar por voz';
-  }
+  dictCleanup?.();
+  dictCleanup = null;
+  try { rec?.stop(); } catch {}
+  setMicState(false);
+}
+
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+function toggleDictation() {
+  if (!SpeechRec) return;
+  if (dictating) { stopDictation(); return; }
+  const input = $('#input');
+  // O texto é montado como antes + ditado + depois, então o ditado entra no cursor, não só no fim.
+  let before = input.value.slice(0, input.selectionStart ?? input.value.length);
+  let after = input.value.slice(input.selectionEnd ?? input.value.length);
+  let committed = '';
+  let lastWritten = input.value;
+  let quickEnds = 0;
+
+  const paint = interimText => {
+    const live = interimText ? dictate(before + committed, interimText) : '';
+    const dictated = committed + live;
+    lastWritten = before + dictated + after;
+    input.value = lastWritten;
+    const pos = (before + dictated).length;
+    input.setSelectionRange(pos, pos);
+    autosize();
+    updateComposerActions();
+  };
+  // Se a pessoa digitar ou mover o cursor durante o ditado, o ponto de inserção é refeito dali.
+  const onUserEdit = () => {
+    if (input.value === lastWritten) return;
+    before = input.value.slice(0, input.selectionStart);
+    after = input.value.slice(input.selectionEnd);
+    committed = '';
+    lastWritten = input.value;
+  };
+  input.addEventListener('input', onUserEdit);
+  dictCleanup = () => input.removeEventListener('input', onUserEdit);
+
+  const begin = () => {
+    const rec = new SpeechRec();
+    rec.lang = 'pt-BR';
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    speechRec = rec;
+    let gotResult = false;
+    const startedAt = Date.now();
+
+    rec.onresult = e => {
+      if (!dictating && input.value !== lastWritten) return;
+      gotResult = true;
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const piece = e.results[i][0]?.transcript || '';
+        if (e.results[i].isFinal) committed += dictate(before + committed, piece);
+        else interim += piece;
+      }
+      paint(interim);
+    };
+    rec.onerror = e => {
+      if (e.error === 'no-speech' || e.error === 'aborted') return;
+      const msg = {
+        'not-allowed': 'Permissão do microfone bloqueada no navegador.',
+        'service-not-allowed': 'Permissão do microfone bloqueada no navegador.',
+        'audio-capture': 'Nenhum microfone encontrado.',
+        network: 'O ditado usa o serviço de voz do navegador e precisa de internet.',
+      }[e.error] || `Ditado por voz: ${e.error}`;
+      toast(msg, 'error');
+      finish();
+    };
+    // O navegador encerra a sessão sozinho (silêncio, limite de tempo). Enquanto o ditado estiver ligado, reabre.
+    rec.onend = () => {
+      if (speechRec !== rec) return;
+      quickEnds = !gotResult && Date.now() - startedAt < 1500 ? quickEnds + 1 : 0;
+      if (!dictating || quickEnds >= 3) { finish(); return; }
+      try { begin(); } catch { finish(); }
+    };
+    rec.start();
+  };
+  const finish = () => {
+    paint('');
+    stopDictation();
+  };
+
+  dictating = true;
+  setMicState(true);
+  try { begin(); input.focus(); }
+  catch (err) { finish(); toast(err.message || 'Não foi possível iniciar o microfone.', 'error'); }
 }
 
 {
-  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   const mic = $('#mic');
-  if (mic && !SpeechRec) {
-    mic.hidden = true;
-  } else if (mic) {
-    mic.onclick = () => {
-      if (dictating) { stopDictation(); return; }
-      const input = $('#input');
-      const rec = new SpeechRec();
-      rec.lang = 'pt-BR';
-      rec.continuous = true;
-      rec.interimResults = true;
-      const baseText = input.value;
-      const sep = baseText && !/\s$/.test(baseText) ? ' ' : '';
-      let finalText = '';
-      speechRec = rec;
-      dictating = true;
-      mic.classList.add('recording');
-      mic.setAttribute('aria-pressed', 'true');
-      mic.title = mic.ariaLabel = 'Parar ditado por voz';
-
-      rec.onresult = e => {
-        let interim = '';
-        for (let i = e.resultIndex; i < e.results.length; i++) {
-          const piece = e.results[i][0]?.transcript || '';
-          if (e.results[i].isFinal) finalText += piece;
-          else interim += piece;
-        }
-        input.value = `${baseText}${sep}${finalText}${interim}`;
-        autosize();
-        updateComposerActions();
-      };
-      rec.onerror = e => {
-        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-          toast('Permissão do microfone bloqueada no navegador.', 'error');
-        } else if (e.error === 'audio-capture') {
-          toast('Nenhum microfone encontrado.', 'error');
-        } else if (e.error !== 'no-speech' && e.error !== 'aborted') {
-          toast(`Ditado por voz: ${e.error}`, 'error');
-        }
-        stopDictation();
-      };
-      rec.onend = () => { if (speechRec === rec) stopDictation(); };
-      try { rec.start(); input.focus(); }
-      catch (err) { stopDictation(); toast(err.message || 'Não foi possível iniciar o microfone.', 'error'); }
-    };
-  }
+  if (mic && !SpeechRec) mic.hidden = true;
+  else if (mic) { setMicState(false); mic.onclick = toggleDictation; }
 }
 
 // ---------- atalhos de teclado globais ----------
@@ -4019,6 +4068,11 @@ function stopDictation() {
   const anyDialogOpen = () => Boolean(document.querySelector('dialog[open]'));
 
   document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      toggleDictation();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
       e.preventDefault();
       toggleSidebar();
@@ -4375,20 +4429,6 @@ const composer = $('#composer');
 composer.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); composer.classList.add('dragging'); } });
 composer.addEventListener('dragleave', e => { if (!composer.contains(e.relatedTarget)) composer.classList.remove('dragging'); });
 composer.addEventListener('drop', e => { e.preventDefault(); composer.classList.remove('dragging'); attach([...e.dataTransfer.files]); });
-
-// Luz especular sutil seguindo o ponteiro no composer e nos cartões (respeita reduced-motion)
-if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-  const bindSpotlight = el => {
-    if (!el) return;
-    el.addEventListener('pointermove', e => {
-      const r = el.getBoundingClientRect();
-      el.style.setProperty('--mx', `${Math.round(e.clientX - r.left)}px`);
-      el.style.setProperty('--my', `${Math.round(e.clientY - r.top)}px`);
-    }, { passive: true });
-  };
-  bindSpotlight(composer);
-  document.querySelectorAll('.import-card').forEach(bindSpotlight);
-}
 
 // Copiar blocos de código e abrir artefatos
 $('#messages').addEventListener('click', async e => {
