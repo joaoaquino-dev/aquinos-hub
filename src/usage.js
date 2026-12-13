@@ -79,6 +79,16 @@ export function withPace(w, now = Date.now()) {
 }
 const paced = groups => groups.map(g => ({ ...g, windows: g.windows.map(w => withPace(w)) }));
 
+// Detecta quando o CLI devolveu texto mas o parser não reconheceu nenhuma janela (mudança de formato).
+export function detectFormatChange(groups, raw = '') {
+  if (groups.some(g => g.windows.length > 0)) return null;
+  const text = typeof raw === 'string' ? raw : raw ? JSON.stringify(raw) : '';
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return null;
+  const sample = lines.slice(0, 4).join('\n').slice(0, 260);
+  return { formatChanged: true, sample };
+}
+
 const exec = (bin, args, input) => new Promise((resolve, reject) => {
   const child = execFile(bin, args, { cwd: tmpdir(), env: cleanEnv(), windowsHide: true, timeout: 60_000, maxBuffer: 4 << 20 }, (err, out) => err ? reject(err) : resolve(out));
   child.stdin.end(input || '');
@@ -87,14 +97,19 @@ const exec = (bin, args, input) => new Promise((resolve, reject) => {
 async function claudeUsage() {
   const out = JSON.parse(await exec(CLAUDE_BIN, ['-p', '--output-format', 'json'], '/usage'));
   if (out.is_error) throw new Error(out.result || 'erro no claude');
-  return paced(parseClaudeUsage(out.result || ''));
+  const raw = out.result || '';
+  const groups = paced(parseClaudeUsage(raw));
+  return { groups, ...(detectFormatChange(groups, raw) || {}) };
 }
 
 async function agyUsage() {
-  return paced(parseAgyUsage(JSON.parse(await exec(GEMINI_BIN, ['-p', '/usage', '--output-format', 'json']))));
+  const rawText = await exec(GEMINI_BIN, ['-p', '/usage', '--output-format', 'json']);
+  const parsed = JSON.parse(rawText);
+  const groups = paced(parseAgyUsage(parsed));
+  return { groups, ...(detectFormatChange(groups, rawText) || {}) };
 }
 
-const settle = p => p.then(groups => ({ groups }), err => ({ groups: [], error: err.message.split('\n')[0] }));
+const settle = p => p.then(r => (Array.isArray(r) ? { groups: r } : r), err => ({ groups: [], error: err.message.split('\n')[0] }));
 
 // Cache curto: o painel atualiza sozinho e cada consulta sobe dois CLIs.
 let cache = null;

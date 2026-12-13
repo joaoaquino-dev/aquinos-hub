@@ -77,6 +77,8 @@ const state = {
   newProjectId: store.get('newProjectId', null), // pasta escolhida para a próxima conversa nova
   closed: new Set(store.get('closedProjects', [])),
   archivedOpen: store.get('archivedOpen', false),
+  pinnedOpen: store.get('pinnedOpen', true),
+  sideFilter: store.get('sideFilter', 'all'),
   chatsOpen: store.get('chatsOpen', true),
   projectsOpen: store.get('projectsOpen', true),
   attachments: [],         // [{name, path?, loading}]
@@ -354,7 +356,7 @@ function bindConvDropZone(zone, targetProjectId) {
   };
 }
 
-function convItem(c) {
+function convItem(c, { showProject = false } = {}) {
   const run = state.runs.get(c.id);
   const unread = !run && state.unread.has(c.id);
   const archived = !!c.archived;
@@ -378,8 +380,11 @@ function convItem(c) {
     : unread ? '<span class="dot unread" title="Nova resposta"></span>' : '';
   const pinBtn = archived ? '' : `<button class="icon-btn pin${c.pinned ? ' on' : ''}" type="button" title="${c.pinned ? 'Desafixar' : 'Fixar no topo'}" aria-label="${c.pinned ? 'Desafixar' : 'Fixar no topo'}">${icon('pin')}</button>`;
   const archTitle = archived ? 'Desarquivar conversa' : 'Arquivar conversa';
-  li.innerHTML = `${dot}<span class="label"></span><span class="tag"></span><span class="actions">${pinBtn}<button class="icon-btn arch" type="button" title="${archTitle}" aria-label="${archTitle}">${icon('archive')}</button><button class="icon-btn ren" type="button" title="Renomear conversa" aria-label="Renomear conversa">${icon('pencil')}</button><button class="icon-btn del" type="button" title="Apagar conversa" aria-label="Apagar conversa">${icon('x')}</button></span>`;
+  const projName = showProject && c.project_id ? state.projects.find(p => p.id === c.project_id)?.name : '';
+  const projBadge = projName ? '<span class="conv-proj"></span>' : '';
+  li.innerHTML = `${dot}<span class="label"></span>${projBadge}<span class="tag"></span><span class="actions">${pinBtn}<button class="icon-btn arch" type="button" title="${archTitle}" aria-label="${archTitle}">${icon('archive')}</button><button class="icon-btn ren" type="button" title="Renomear conversa" aria-label="Renomear conversa">${icon('pencil')}</button><button class="icon-btn del" type="button" title="Apagar conversa" aria-label="Apagar conversa">${icon('x')}</button></span>`;
   li.querySelector('.label').textContent = c.title;
+  if (projName) li.querySelector('.conv-proj').textContent = projName;
   li.querySelector('.tag').innerHTML = `<img src="${aiIcon(c.model)}" alt="">`;
   li.onclick = () => openConversation(c.id);
   const pinEl = li.querySelector('.pin');
@@ -424,19 +429,64 @@ function convItem(c) {
 }
 
 function renderSidebar() {
+  let filterProjectId = null;
+  if (typeof state.sideFilter === 'string' && state.sideFilter.startsWith('p:')) {
+    const id = Number(state.sideFilter.slice(2));
+    if (state.projects.some(p => p.id === id)) filterProjectId = id;
+    else { state.sideFilter = 'all'; store.set('sideFilter', 'all'); }
+  } else if (state.sideFilter !== 'all' && state.sideFilter !== 'loose') {
+    state.sideFilter = 'all';
+  }
+  const filterWrap = $('#side-filter');
+  const filterSel = $('#side-project-filter');
+  if (filterWrap && filterSel) {
+    filterWrap.hidden = state.projects.length === 0;
+    const opts = [
+      new Option('Todos os projetos', 'all'),
+      ...state.projects.map(p => new Option(p.name, `p:${p.id}`)),
+      new Option('Só conversas soltas', 'loose'),
+    ];
+    filterSel.replaceChildren(...opts);
+    filterSel.value = state.sideFilter;
+    $('#side-filter-clear').hidden = state.sideFilter === 'all';
+  }
+  const matchesFilter = c => {
+    if (state.sideFilter === 'all') return true;
+    if (state.sideFilter === 'loose') return !c.project_id;
+    return c.project_id === filterProjectId;
+  };
+
+  const activeConvs = state.conversations.filter(c => !c.archived);
+  const archivedConvs = state.conversations.filter(c => c.archived && matchesFilter(c));
+  const pinnedConvs = activeConvs.filter(c => c.pinned && matchesFilter(c));
+
+  const pinnedSec = $('#pinned-section');
+  if (pinnedSec) {
+    pinnedSec.hidden = pinnedConvs.length === 0;
+    pinnedSec.classList.toggle('open', state.pinnedOpen);
+    $('#pinned-count').textContent = String(pinnedConvs.length);
+    $('#pinned-toggle').setAttribute('aria-expanded', String(state.pinnedOpen));
+    const pinnedList = $('#pinned-chats');
+    pinnedList.hidden = !state.pinnedOpen;
+    pinnedList.replaceChildren(...pinnedConvs.map(c => convItem(c, { showProject: state.sideFilter === 'all' })));
+  }
+
+  const projectsSec = $('#projects-section');
   const projects = $('#projects');
   projects.replaceChildren();
-  const activeConvs = state.conversations.filter(c => !c.archived);
-  const archivedConvs = state.conversations.filter(c => c.archived);
-  for (const p of state.projects) {
-    const convs = activeConvs.filter(c => c.project_id === p.id);
+  projectsSec.hidden = state.sideFilter === 'loose';
+  const visibleProjects = filterProjectId != null ? state.projects.filter(p => p.id === filterProjectId) : state.projects;
+  for (const p of visibleProjects) {
+    const allProjConvs = activeConvs.filter(c => c.project_id === p.id);
+    const convs = allProjConvs.filter(c => !c.pinned);
     const attn = projectAttention({
       projectId: p.id,
-      convIds: convs.map(c => c.id),
+      convIds: allProjConvs.map(c => c.id),
       runs: state.runs,
       unread: state.unread,
     });
-    const li = el('li', `project${state.closed.has(p.id) ? ' closed' : ''}`);
+    const isClosed = filterProjectId === p.id ? false : state.closed.has(p.id);
+    const li = el('li', `project${isClosed ? ' closed' : ''}`);
     const row = el('div', `item${attn?.kind === 'needs-perm' ? ' needs-perm' : ''}${attn?.kind === 'running' ? ' running' : ''}`);
     row.title = p.path;
     const dot = attn
@@ -489,20 +539,25 @@ function renderSidebar() {
     };
     const list = el('ul');
     convs.forEach(c => list.append(convItem(c)));
-    if (!convs.length) list.append(el('li', 'empty-note', 'Nenhuma conversa ainda'));
+    if (!convs.length) list.append(el('li', 'empty-note', allProjConvs.length ? 'Fixadas no topo' : 'Nenhuma conversa ainda'));
     li.append(row, list);
     bindConvDropZone(li, p.id);
     projects.append(li);
   }
   if (!state.projects.length) projects.append(el('li', 'empty-note', 'Adicione uma pasta para trabalhar nela'));
 
+  const chatsSec = $('#chats-section');
   const chats = $('#chats');
-  chats.replaceChildren(...activeConvs.filter(c => !c.project_id).map(convItem));
-  if (!chats.children.length) chats.append(el('li', 'empty-note', 'Sem conversas soltas'));
+  chatsSec.hidden = filterProjectId != null;
+  const looseAll = activeConvs.filter(c => !c.project_id);
+  const looseUnpinned = looseAll.filter(c => !c.pinned);
+  chats.replaceChildren(...looseUnpinned.map(c => convItem(c)));
+  if (!chats.children.length) chats.append(el('li', 'empty-note', looseAll.length ? 'Fixadas no topo' : 'Sem conversas soltas'));
   for (const [k, list] of [['chats', chats], ['projects', projects]]) {
-    list.hidden = !state[k + 'Open'];
-    $(`#${k}-section`).classList.toggle('open', state[k + 'Open']);
-    $(`#${k}-toggle`).setAttribute('aria-expanded', String(state[k + 'Open']));
+    const open = k === 'projects' && filterProjectId != null ? true : state[k + 'Open'];
+    list.hidden = !open;
+    $(`#${k}-section`).classList.toggle('open', open);
+    $(`#${k}-toggle`).setAttribute('aria-expanded', String(open));
   }
   bindConvDropZone(chats.closest('.side-section'), null);
 
@@ -514,7 +569,7 @@ function renderSidebar() {
     $('#archived-toggle').setAttribute('aria-expanded', String(state.archivedOpen));
     const archList = $('#archived-chats');
     archList.hidden = !state.archivedOpen;
-    archList.replaceChildren(...archivedConvs.map(convItem));
+    archList.replaceChildren(...archivedConvs.map(c => convItem(c)));
   }
 
   paintIcons($('#sidebar'));
@@ -548,6 +603,21 @@ document.addEventListener('keydown', async e => {
 $('#archived-toggle').onclick = () => {
   state.archivedOpen = !state.archivedOpen;
   store.set('archivedOpen', state.archivedOpen);
+  renderSidebar();
+};
+$('#pinned-toggle').onclick = () => {
+  state.pinnedOpen = !state.pinnedOpen;
+  store.set('pinnedOpen', state.pinnedOpen);
+  renderSidebar();
+};
+$('#side-project-filter').onchange = e => {
+  state.sideFilter = e.target.value;
+  store.set('sideFilter', state.sideFilter);
+  renderSidebar();
+};
+$('#side-filter-clear').onclick = () => {
+  state.sideFilter = 'all';
+  store.set('sideFilter', 'all');
   renderSidebar();
 };
 
@@ -1009,7 +1079,18 @@ function renderUsage() {
       if (g.tips?.length) sec.append(usageTips(g.tips));
       if (g.note) sec.append(el('p', 'usage-note', `${g.note.replace(/^Models within this group:\s*/, 'Dividem a mesma cota: ')}.`));
     }
-    if (!src.error && !src.groups.some(g => g.windows.length)) sec.append(el('p', 'usage-note', 'O CLI não informou janelas de uso.'));
+    if (!src.error && !src.groups.some(g => g.windows.length)) {
+      if (src.formatChanged) {
+        sec.append(el('p', 'usage-note warn', 'O formato do /usage mudou: não reconheci nenhuma janela.'));
+        if (src.sample) {
+          const pre = el('pre', 'usage-sample mono');
+          pre.textContent = src.sample;
+          sec.append(pre);
+        }
+      } else {
+        sec.append(el('p', 'usage-note', 'O CLI não informou janelas de uso.'));
+      }
+    }
     return sec;
   });
   body.replaceChildren(...sections);
@@ -1033,26 +1114,38 @@ function warnLimits() {
   for (const { key, window: w } of limitAlerts(windows, sent)) {
     sent[key] = { resetsAt: w.resetsAt, at: Date.now() };
     const title = `${w.name}: ${label(w.raw)} em ${Math.round(w.used * 100)}%`;
-    const body = `${resetText(w)}.${w.name === 'Claude' ? ' Dá para continuar a conversa no Antigravity.' : ''}`;
+    const otherLabel = w.name === 'Claude' ? 'Antigravity' : 'Claude';
+    const body = `${resetText(w)}. Dá para continuar a conversa no ${otherLabel}.`;
     if (notifier.isFocused()) toast(`${title}. ${body}`, 'warn');
     else notifier.notify({ event: 'limit', title, body, tag: `limit:${key}`, viewing: false });
   }
   store.set('limitAlerts', sent);
 }
 
-// Claude no limite (≥ 95% de uma janela, ou erro de limite no turno) com ele selecionado: oferece seguir no Antigravity.
+// IA atual no limite (≥ 95% de uma janela, ou erro de limite no turno): oferece seguir na outra IA.
 // A troca mantém o contexto: o servidor repassa o histórico da conversa para a outra IA.
 function syncLimitHint(errorText = '') {
   const hint = $('#limit-hint');
-  const hot = (usage?.claude.groups[0]?.windows || []).filter(w => w.used >= 0.95).sort((a, b) => b.used - a.used)[0];
-  const show = $('#ai').value === 'claude' && (hot || errorText) && state.models.some(m => m.id === 'gemini');
+  const cur = $('#ai').value;
+  const other = cur === 'claude' ? 'gemini' : cur === 'gemini' ? 'claude' : null;
+  if (!other || !state.models.some(m => m.id === other)) { hint.hidden = true; return; }
+  const curName = cur === 'claude' ? 'Claude' : 'Antigravity';
+  const otherName = other === 'claude' ? 'Claude' : 'Antigravity';
+  const windows = (usage?.[cur]?.groups || []).flatMap(g => g.windows || []);
+  const hot = windows.filter(w => w.used >= 0.95).sort((a, b) => b.used - a.used)[0];
+  const show = Boolean(hot || errorText);
   hint.hidden = !show;
   if (!show) return;
-  hint.querySelector('span').textContent = hot ? `Claude em ${Math.round(hot.used * 100)}% · ${label(hot.label)} · ${resetText(hot)}` : 'O Claude atingiu o limite do plano.';
+  hint.dataset.targetAi = other;
+  hint.querySelector('span').textContent = hot
+    ? `${curName} em ${Math.round(hot.used * 100)}% · ${label(hot.label)} · ${resetText(hot)}`
+    : `${curName} atingiu o limite do plano.`;
+  $('#limit-switch').textContent = `Continuar no ${otherName}`;
 }
 $('#limit-switch').onclick = () => {
   const ai = $('#ai');
-  ai.value = 'gemini';
+  const target = $('#limit-hint').dataset.targetAi || (ai.value === 'claude' ? 'gemini' : 'claude');
+  ai.value = target;
   ai.dispatchEvent(new Event('change'));
   $('#input').focus();
 };
@@ -1186,8 +1279,194 @@ function setSettingsTab(tab) {
   if (tab === 'import') scanImports();
   if (tab === 'notifications') renderNotifySettings();
   if (tab === 'extensions') loadExtensions(activeExtTab);
+  if (tab === 'profile') loadProfileAndSlashUi();
   if (tab === 'general' || tab === 'browser') loadSettingsUi();
 }
+
+// ---------- perfil compartilhado e comandos / personalizados ----------
+let profileData = { learnings: [], content: '', exists: false, outOfSync: [] };
+let editingSlashCmd = null;
+
+function renderProfileLearnings() {
+  const statusEl = $('#profile-sync-status');
+  const syncBtn = $('#profile-sync-btn');
+  const list = $('#profile-learnings-list');
+  if (!list) return;
+  if (!profileData.exists) {
+    statusEl.textContent = 'perfil.md ainda não existe; adicionar um item cria e sincroniza.';
+    syncBtn.hidden = true;
+  } else if (profileData.outOfSync?.length) {
+    statusEl.textContent = `Defasado em ${profileData.outOfSync.length} arquivo(s) de instrução.`;
+    syncBtn.hidden = false;
+  } else {
+    statusEl.textContent = 'Sincronizado com Claude (CLAUDE.md) e Antigravity (GEMINI.md).';
+    syncBtn.hidden = true;
+  }
+  $('#profile-path-note').textContent = profileData.path || '';
+  $('#profile-raw-text').value = profileData.content || '';
+
+  list.replaceChildren();
+  if (!profileData.learnings.length) {
+    list.append(el('li', 'empty-note', 'Nenhum aprendizado registrado ainda.'));
+    return;
+  }
+  profileData.learnings.forEach((text, idx) => {
+    const li = el('li', 'profile-item');
+    const span = el('span', 'profile-item-text', text);
+    const acts = el('div', 'profile-item-actions');
+    const editBtn = el('button', 'icon-btn');
+    editBtn.type = 'button';
+    editBtn.title = 'Editar aprendizado';
+    editBtn.setAttribute('aria-label', 'Editar aprendizado');
+    editBtn.innerHTML = icon('pencil');
+    editBtn.onclick = async () => {
+      const next = (await ask({ title: 'Editar aprendizado', text: 'Regra curta com o motivo. Salva no perfil.md e sincroniza os dois CLIs.', value: text, ok: 'Salvar' }))?.trim();
+      if (!next || next === text) return;
+      const updated = [...profileData.learnings];
+      updated[idx] = next;
+      await persistLearnings(updated, 'Aprendizado atualizado e sincronizado');
+    };
+    const delBtn = el('button', 'icon-btn');
+    delBtn.type = 'button';
+    delBtn.title = 'Remover aprendizado';
+    delBtn.setAttribute('aria-label', 'Remover aprendizado');
+    delBtn.innerHTML = icon('x');
+    delBtn.onclick = async () => {
+      const updated = profileData.learnings.filter((_, i) => i !== idx);
+      await persistLearnings(updated, 'Aprendizado removido e sincronizado');
+    };
+    acts.append(editBtn, delBtn);
+    li.append(span, acts);
+    list.append(li);
+  });
+}
+
+async function persistLearnings(learnings, okMsg) {
+  try {
+    const res = await postJson('/api/profile/learnings', { learnings });
+    profileData = { ...profileData, exists: true, learnings: res.learnings, content: res.content, outOfSync: res.outOfSync || [] };
+    renderProfileLearnings();
+    toast(okMsg);
+  } catch (err) {
+    toast(`Erro ao salvar perfil: ${err.message}`, 'error');
+  }
+}
+
+function renderCustomSlashCommands() {
+  const list = $('#slash-cmd-list');
+  if (!list) return;
+  const cmds = state.settings?.slashCommands || [];
+  list.replaceChildren();
+  if (!cmds.length) {
+    list.append(el('li', 'empty-note', 'Nenhum comando personalizado salvo ainda.'));
+    return;
+  }
+  for (const c of cmds) {
+    const li = el('li', 'profile-item');
+    const info = el('div', 'profile-cmd-info');
+    info.append(el('strong', 'mono', c.cmd), el('span', 'profile-cmd-desc', c.desc));
+    const acts = el('div', 'profile-item-actions');
+    const editBtn = el('button', 'icon-btn');
+    editBtn.type = 'button';
+    editBtn.title = 'Editar comando';
+    editBtn.setAttribute('aria-label', 'Editar comando');
+    editBtn.innerHTML = icon('pencil');
+    editBtn.onclick = () => {
+      editingSlashCmd = c.cmd;
+      $('#slash-cmd-name').value = c.cmd;
+      $('#slash-cmd-desc').value = c.desc;
+      $('#slash-cmd-template').value = c.template;
+      $('#slash-cmd-cancel').hidden = false;
+      $('#slash-cmd-name').focus();
+    };
+    const delBtn = el('button', 'icon-btn');
+    delBtn.type = 'button';
+    delBtn.title = 'Remover comando';
+    delBtn.setAttribute('aria-label', 'Remover comando');
+    delBtn.innerHTML = icon('x');
+    delBtn.onclick = async () => {
+      const next = (state.settings?.slashCommands || []).filter(x => x.cmd !== c.cmd);
+      const updated = await postJson('/api/settings', { slashCommands: next }, 'PATCH');
+      applySettings(updated);
+      renderCustomSlashCommands();
+      toast(`Comando ${c.cmd} removido`);
+    };
+    acts.append(editBtn, delBtn);
+    li.append(info, acts);
+    list.append(li);
+  }
+}
+
+async function loadProfileAndSlashUi() {
+  try {
+    const [prof, setRes] = await Promise.all([api('/api/profile'), api('/api/settings')]);
+    profileData = prof;
+    applySettings(setRes.settings);
+    renderProfileLearnings();
+    renderCustomSlashCommands();
+  } catch (err) {
+    toast(`Não consegui carregar perfil: ${err.message}`, 'error');
+  }
+}
+
+$('#profile-learning-form').onsubmit = async e => {
+  e.preventDefault();
+  const inp = $('#profile-learning-input');
+  const val = inp.value.trim();
+  if (!val) return;
+  inp.value = '';
+  await persistLearnings([...profileData.learnings, val], 'Aprendizado salvo e sincronizado com Claude e Antigravity');
+};
+$('#profile-sync-btn').onclick = async () => {
+  try {
+    await postJson('/api/profile/sync', {});
+    profileData.outOfSync = [];
+    renderProfileLearnings();
+    toast('Perfil sincronizado com Claude e Antigravity');
+  } catch (err) {
+    toast(`Erro na sincronização: ${err.message}`, 'error');
+  }
+};
+$('#profile-raw-save').onclick = async () => {
+  const content = $('#profile-raw-text').value;
+  if (!content.trim()) { toast('O perfil não pode ficar vazio.', 'warn'); return; }
+  try {
+    const res = await postJson('/api/profile/raw', { content });
+    profileData = { ...profileData, exists: true, learnings: res.learnings, content: res.content, outOfSync: [] };
+    renderProfileLearnings();
+    toast('perfil.md salvo e sincronizado');
+  } catch (err) {
+    toast(`Erro ao salvar perfil.md: ${err.message}`, 'error');
+  }
+};
+function resetSlashForm() {
+  editingSlashCmd = null;
+  $('#slash-cmd-name').value = '';
+  $('#slash-cmd-desc').value = '';
+  $('#slash-cmd-template').value = '';
+  $('#slash-cmd-cancel').hidden = true;
+}
+$('#slash-cmd-cancel').onclick = resetSlashForm;
+$('#slash-cmd-form').onsubmit = async e => {
+  e.preventDefault();
+  const slug = $('#slash-cmd-name').value.trim().replace(/^\/+/, '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  const desc = $('#slash-cmd-desc').value.trim();
+  const template = $('#slash-cmd-template').value;
+  if (!slug) { toast('Digite um nome válido para o comando (letras, números, - ou _).', 'warn'); return; }
+  if (!template.trim()) { toast('Digite o texto do prompt.', 'warn'); return; }
+  const cmd = `/${slug}`;
+  const cur = (state.settings?.slashCommands || []).filter(x => x.cmd !== editingSlashCmd && x.cmd !== cmd);
+  cur.push({ cmd, desc: desc || 'Prompt personalizado', template });
+  try {
+    const updated = await postJson('/api/settings', { slashCommands: cur }, 'PATCH');
+    applySettings(updated);
+    resetSlashForm();
+    renderCustomSlashCommands();
+    toast(`Comando ${cmd} salvo`);
+  } catch (err) {
+    toast(`Erro ao salvar comando: ${err.message}`, 'error');
+  }
+};
 
 // ---------- configurações gerais, navegador e sistema ----------
 const fmtBytes = b => b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : b >= 1024 ? `${Math.round(b / 1024)} KB` : `${b || 0} B`;
@@ -2146,11 +2425,207 @@ function renderHeader() {
   $('#title').disabled = !c;
   const p = projectOf(c ? c.project_id : state.newProjectId);
   $('#where').innerHTML = p ? `<span data-icon="folder"></span><span></span>` : '';
-  if (p) { $('#where').lastChild.textContent = p.path; $('#where').title = p.path; paintIcons($('#where')); }
+  if (p) { $('#where').lastChild.textContent = p.name; $('#where').title = p.path; paintIcons($('#where')); }
   const expBtn = $('#export-md');
   if (expBtn) expBtn.hidden = !(c?.id && c.messages?.length);
+  const compBtn = $('#compact-conv');
+  if (compBtn) compBtn.hidden = !(c?.id && (c.messages?.length || 0) >= 2 && !currentRun());
+  refreshGitChip();
   updateDocumentTitle();
 }
+
+let compacting = false;
+async function compactCurrentConversation() {
+  if (compacting || currentRun() || !state.current?.id) return;
+  if ((state.current.messages?.length || 0) < 2) {
+    toast('A conversa precisa ter pelo menos uma troca para resumir.', 'warn');
+    return;
+  }
+  const btn = $('#compact-conv');
+  const labelSpan = btn?.querySelector('span:last-child');
+  compacting = true;
+  if (btn) btn.disabled = true;
+  if (labelSpan) labelSpan.textContent = 'Resumindo…';
+  try {
+    const res = await postJson(`/api/conversations/${state.current.id}/compact`, {});
+    await loadSidebar();
+    await openConversation(res.id);
+    toast(res.generatedBy === 'fallback'
+      ? 'Nova conversa criada com resumo local. Continue daqui!'
+      : 'Contexto resumido! Continue daqui economizando cota.');
+  } catch (err) {
+    toast(`Não consegui resumir: ${err.message}`, 'error');
+  } finally {
+    compacting = false;
+    if (btn) btn.disabled = false;
+    if (labelSpan) labelSpan.textContent = 'Resumir';
+  }
+}
+$('#compact-conv').onclick = () => compactCurrentConversation();
+
+// ---------- barra de status Git e diff local ----------
+const gitState = { projectId: null, at: 0, seq: 0, data: null, selectedFile: '' };
+
+function activeProjectId() {
+  return state.current ? state.current.project_id : state.newProjectId;
+}
+
+function renderGitChip(data) {
+  const chip = $('#git-chip');
+  if (!chip) return;
+  if (!data?.isRepo) { chip.hidden = true; return; }
+  chip.hidden = false;
+  $('#git-branch').textContent = data.branch;
+  const dirty = $('#git-dirty');
+  if (data.dirtyCount > 0) {
+    dirty.hidden = false;
+    dirty.textContent = String(data.dirtyCount);
+    chip.title = `Branch ${data.branch} · ${data.dirtyCount} ${data.dirtyCount === 1 ? 'alteração' : 'alterações'} (clique para ver diff)`;
+  } else {
+    dirty.hidden = true;
+    chip.title = `Branch ${data.branch} · limpo (clique para ver status)`;
+  }
+  paintIcons(chip);
+}
+
+async function refreshGitChip(force = false) {
+  const pid = activeProjectId();
+  if (!pid) {
+    gitState.projectId = null;
+    gitState.data = null;
+    renderGitChip(null);
+    return;
+  }
+  if (!force && gitState.projectId === pid && Date.now() - gitState.at < 4000) {
+    renderGitChip(gitState.data);
+    return;
+  }
+  const seq = ++gitState.seq;
+  try {
+    const data = await api(`/api/projects/${pid}/git`);
+    if (seq !== gitState.seq) return;
+    gitState.projectId = pid;
+    gitState.at = Date.now();
+    gitState.data = data;
+    renderGitChip(data);
+  } catch {
+    if (seq === gitState.seq) renderGitChip(null);
+  }
+}
+
+function renderUnifiedDiff(container, diffText) {
+  container.replaceChildren();
+  if (!diffText || !diffText.trim()) {
+    container.append(el('span', 'git-empty', 'Nenhuma diferença para exibir.'));
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  for (const line of diffText.split(/\r?\n/)) {
+    const cls = line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff --git') || line.startsWith('index ')
+      ? 'gd-meta'
+      : line.startsWith('@@') ? 'gd-hunk'
+      : line.startsWith('+') ? 'gd-add'
+      : line.startsWith('-') ? 'gd-del'
+      : 'gd-ctx';
+    const row = el('div', `gd-line ${cls}`);
+    row.textContent = line || ' ';
+    frag.append(row);
+  }
+  container.append(frag);
+}
+
+async function loadGitDiff(pid, filePath = '') {
+  gitState.selectedFile = filePath;
+  const head = $('#git-diff-head');
+  const view = $('#git-diff-view');
+  head.textContent = filePath || 'Todas as alterações';
+  view.textContent = 'Carregando diff…';
+  document.querySelectorAll('#git-files .git-file').forEach(b => {
+    b.classList.toggle('active', (b.dataset.file || '') === filePath);
+  });
+  try {
+    const q = filePath ? `?file=${encodeURIComponent(filePath)}` : '';
+    const { diff, truncated } = await api(`/api/projects/${pid}/git/diff${q}`);
+    renderUnifiedDiff(view, diff);
+    if (truncated) head.textContent += ' (truncado)';
+  } catch (err) {
+    view.textContent = `Não foi possível ler o diff: ${err.message}`;
+  }
+}
+
+async function openGitDialog() {
+  const pid = activeProjectId();
+  const proj = projectOf(pid);
+  if (!pid || !proj) return;
+  const dlg = $('#git-dialog');
+  $('#git-dialog-title').textContent = `Git · ${proj.name}`;
+  $('#git-dialog-meta').textContent = 'Consultando…';
+  $('#git-files').replaceChildren();
+  $('#git-diff-head').textContent = '';
+  $('#git-diff-view').textContent = '';
+  $('#git-summary').textContent = '';
+  $('#git-ask-review').hidden = true;
+  $('#git-ask-commit').hidden = true;
+  paintIcons(dlg);
+  if (!dlg.open) dlg.showModal();
+
+  await refreshGitChip(true);
+  const st = gitState.data;
+  if (!st?.isRepo) {
+    $('#git-dialog-meta').textContent = 'Pasta sem repositório Git';
+    $('#git-diff-view').textContent = 'Esta pasta não é um repositório Git.';
+    return;
+  }
+  const syncBits = [st.ahead && `↑${st.ahead}`, st.behind && `↓${st.behind}`].filter(Boolean).join(' ');
+  $('#git-dialog-meta').textContent = `${st.branch}${syncBits ? ` · ${syncBits}` : ''}`;
+
+  const filesWrap = $('#git-files');
+  const allBtn = el('button', 'git-file active');
+  allBtn.type = 'button';
+  allBtn.dataset.file = '';
+  allBtn.append(el('span', 'git-badge', 'ALL'), el('span', 'git-path', `Todas (${st.dirtyCount})`));
+  allBtn.onclick = () => loadGitDiff(pid, '');
+  filesWrap.append(allBtn);
+
+  for (const f of st.files) {
+    const b = el('button', 'git-file');
+    b.type = 'button';
+    b.dataset.file = f.path;
+    b.title = `${f.code.trim() || f.status} · ${f.path}`;
+    const shortCode = f.code === '??' ? '?' : f.code.trim() || 'M';
+    b.append(el('span', `git-badge st-${f.status}`, shortCode), el('span', 'git-path mono', f.path));
+    b.onclick = () => loadGitDiff(pid, f.path);
+    filesWrap.append(b);
+  }
+  if (!st.files.length) {
+    filesWrap.append(el('p', 'git-empty', 'Working tree limpo.'));
+  }
+
+  const parts = [
+    st.staged && `${st.staged} staged`,
+    st.unstaged && `${st.unstaged} modificado${st.unstaged > 1 ? 's' : ''}`,
+    st.untracked && `${st.untracked} novo${st.untracked > 1 ? 's' : ''}`,
+  ].filter(Boolean);
+  $('#git-summary').textContent = parts.length ? parts.join(' · ') : 'Nenhuma alteração pendente.';
+  $('#git-ask-review').hidden = st.dirtyCount === 0;
+  $('#git-ask-commit').hidden = st.dirtyCount === 0;
+  await loadGitDiff(pid, '');
+}
+
+$('#git-chip').onclick = () => openGitDialog();
+$('#git-refresh').onclick = () => openGitDialog();
+$('#git-close').onclick = () => $('#git-dialog').close();
+$('#git-dialog').onclick = e => { if (e.target === $('#git-dialog')) $('#git-dialog').close(); };
+function fillPromptFromGit(text) {
+  $('#git-dialog').close();
+  const input = $('#input');
+  input.value = text;
+  autosize(); saveDraft(); updateComposerStats(); updateComposerActions();
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+$('#git-ask-review').onclick = () => fillPromptFromGit('Revise as alterações atuais do git (git diff) e aponte bugs, riscos ou melhorias antes de commitar.');
+$('#git-ask-commit').onclick = () => fillPromptFromGit('Analise as alterações atuais do git e sugira uma mensagem de commit concisa em português (feat/fix/docs).');
 
 $('#export-md').onclick = async () => {
   if (!state.current?.id) return;
@@ -2295,6 +2770,12 @@ function refreshMessageActions() {
     const wrap = btn.closest('.msg');
     btn.hidden = !hasConv || busy || !wrap?.dataset.msgId;
   });
+  document.querySelectorAll('#messages .msg.assistant .opinion-msg').forEach(btn => {
+    const wrap = btn.closest('.msg.assistant');
+    btn.hidden = !hasConv || busy || !wrap?.dataset.msgId;
+  });
+  const compBtn = $('#compact-conv');
+  if (compBtn) compBtn.hidden = !(hasConv && !busy && (state.current?.messages?.length || 0) >= 2);
   document.querySelectorAll('#messages .msg.assistant .regen-msg').forEach(btn => {
     btn.hidden = true;
   });
@@ -2659,6 +3140,8 @@ function assistantMsg(model, msgId = null) {
   toolsList.hidden = true;
   toolsBox.append(toolsToggle, toolsList);
   const body = el('div', 'body');
+  const opinionBox = el('section', 'second-opinion');
+  opinionBox.hidden = true;
   const footWrap = el('div', 'msg-foot');
   const foot = el('div', 'meta');
   const actions = el('div', 'msg-actions');
@@ -2670,6 +3153,13 @@ function assistantMsg(model, msgId = null) {
     await navigator.clipboard.writeText(text || body.textContent || '');
     toast('Resposta copiada');
   };
+  const otherId = model === 'gemini' ? 'claude' : 'gemini';
+  const otherName = otherId === 'claude' ? 'Claude' : 'Antigravity';
+  const opinionBtn = el('button', 'msg-action opinion-msg');
+  opinionBtn.type = 'button';
+  opinionBtn.title = `Pedir segunda opinião ao ${otherName}`;
+  opinionBtn.innerHTML = `${icon('chat')}<span>2ª opinião</span>`;
+  opinionBtn.hidden = !msgId || !state.current?.id || !!currentRun();
   const forkBtn = el('button', 'msg-action fork-msg');
   forkBtn.type = 'button';
   forkBtn.title = 'Ramificar conversa a partir daqui';
@@ -2682,9 +3172,65 @@ function assistantMsg(model, msgId = null) {
   regenBtn.innerHTML = `${icon('refresh')}<span>Regenerar</span>`;
   regenBtn.hidden = true;
   regenBtn.onclick = () => regenerateLastResponse();
-  actions.append(copyBtn, forkBtn, regenBtn);
+  actions.append(copyBtn, opinionBtn, forkBtn, regenBtn);
   footWrap.append(foot, actions);
-  wrap.append(who, tools, body, footWrap);
+  wrap.append(who, tools, body, opinionBox, footWrap);
+
+  const setSecondOpinion = op => {
+    if (!op?.content) { opinionBox.hidden = true; opinionBox.replaceChildren(); return; }
+    const opModel = op.model || otherId;
+    const opName = state.models.find(m => m.id === opModel)?.name || (opModel === 'claude' ? 'Claude' : 'Antigravity');
+    const head = el('div', 'so-head');
+    const title = el('div', 'so-title');
+    title.innerHTML = `<img src="${aiIcon(opModel)}" alt=""><span></span>`;
+    title.lastChild.textContent = `Segunda opinião · ${opName}`;
+    const headActs = el('div', 'so-actions');
+    const soCopy = el('button', 'btn ghost so-btn', 'Copiar');
+    soCopy.type = 'button';
+    soCopy.onclick = async () => { await navigator.clipboard.writeText(op.content); toast('Segunda opinião copiada'); };
+    const soSwitch = el('button', 'btn ghost so-btn', `Seguir no ${opName}`);
+    soSwitch.type = 'button';
+    soSwitch.onclick = () => {
+      const aiSel = $('#ai');
+      if (state.models.some(m => m.id === opModel)) {
+        aiSel.value = opModel;
+        aiSel.dispatchEvent(new Event('change'));
+        $('#input').focus();
+        toast(`Agora respondendo com ${opName}`);
+      }
+    };
+    const soClose = el('button', 'icon-btn', '');
+    soClose.type = 'button';
+    soClose.title = 'Ocultar segunda opinião';
+    soClose.setAttribute('aria-label', 'Ocultar segunda opinião');
+    soClose.innerHTML = icon('x');
+    soClose.onclick = () => { opinionBox.hidden = true; };
+    headActs.append(soCopy, soSwitch, soClose);
+    head.append(title, headActs);
+    const contentEl = el('div', 'so-body body');
+    contentEl.innerHTML = render(op.content);
+    opinionBox.replaceChildren(head, contentEl);
+    opinionBox.hidden = false;
+  };
+
+  opinionBtn.onclick = async () => {
+    const mid = Number(wrap.dataset.msgId);
+    if (!state.current?.id || !mid || opinionBtn.disabled) return;
+    if (!opinionBox.hidden && opinionBox.childElementCount) { opinionBox.scrollIntoView({ block: 'nearest' }); return; }
+    const span = opinionBtn.querySelector('span');
+    opinionBtn.disabled = true;
+    if (span) span.textContent = `Consultando ${otherName}…`;
+    try {
+      const op = await postJson(`/api/conversations/${state.current.id}/second-opinion`, { messageId: mid });
+      setSecondOpinion(op);
+      opinionBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (err) {
+      toast(`Segunda opinião falhou: ${err.message}`, 'error');
+    } finally {
+      opinionBtn.disabled = false;
+      if (span) span.textContent = '2ª opinião';
+    }
+  };
   $('#messages').append(wrap);
   const rows = new Map();
   let toolsOpen = false;
@@ -2742,6 +3288,12 @@ function assistantMsg(model, msgId = null) {
     // Modelo que o CLI disse ter respondido, tempo e tokens gastos; avisa se não for o escolhido.
     setMeta(m) {
       if (!m) return;
+      if (m.secondOpinion) setSecondOpinion(m.secondOpinion);
+      if (m.compactedFrom && !m.modelId) {
+        foot.textContent = 'Contexto resumido de conversa anterior';
+        foot.classList.remove('warn');
+        return;
+      }
       const parts = [];
       if (m.elapsedMs != null) parts.push(fmtElapsed(m.elapsedMs));
       parts.push(m.modelId || 'modelo não informado');
@@ -3307,6 +3859,7 @@ async function send(queuedPayload = null, targetConv = null) {
       convId: run.convId,
       viewing: viewingEnd,
     });
+    if (run.projectId && run.projectId === activeProjectId()) refreshGitChip(true);
     if (!viewingEnd && notifier.isFocused()) {
       toast(`${modelName} respondeu em "${run.title}"`, '', run.convId != null ? {
         duration: 6000,
@@ -3318,7 +3871,7 @@ async function send(queuedPayload = null, targetConv = null) {
       errored = true;
       a.wrap.classList.add('error');
       a.setText(`${a.text}\n\n**Erro:** ${err.message}`);
-      if (model === 'claude' && /limit|usage/i.test(err.message)) syncLimitHint(err.message);
+      if ((model === 'claude' || model === 'gemini') && /limit|usage|quota|rate.?limit/i.test(err.message)) syncLimitHint(err.message);
       const viewingErr = isViewing();
       if ((!viewingErr || !notifier.isFocused()) && run.convId != null) state.unread.add(run.convId);
       notifier.notify({
@@ -3629,6 +4182,9 @@ const SLASH_COMMANDS = [
   { cmd: '/html', desc: 'Criar artefato HTML interativo com preview', template: 'Crie um artefato em um único bloco ```html title="..." completo e interativo de ' },
   { cmd: '/explicar', desc: 'Explicar código ou conceito direto ao ponto', template: 'Explique de forma direta e prática como funciona ' },
   { cmd: '/commit', desc: 'Gerar mensagem de commit no padrão do repo', template: 'Analise as alterações atuais do git e sugira uma mensagem de commit concisa em português (feat/fix/docs).' },
+  { cmd: '/compactar', desc: 'Resumir conversa e abrir nova com contexto limpo', run: () => compactCurrentConversation() },
+  { cmd: '/git', desc: 'Ver status Git e diff local do projeto', run: () => openGitDialog() },
+  { cmd: '/perfil', desc: 'Editar aprendizados do perfil e comandos /', run: () => { paintIcons($('#settings')); setSettingsTab('profile'); $('#settings').showModal(); } },
   { cmd: '/artefatos', desc: 'Abrir biblioteca de artefatos', run: () => $('#open-artifacts')?.click() },
   { cmd: '/navegador', desc: 'Alternar painel do navegador ao vivo', run: () => $('#browser-toggle')?.click() },
   { cmd: '/exportar', desc: 'Exportar conversa atual em Markdown', run: () => $('#export-md')?.click() },
@@ -3726,11 +4282,13 @@ function updateComposerPopup() {
   const caret = input.selectionStart ?? val.length;
   const before = val.slice(0, caret);
 
-  // 1) Slash commands no início do campo
+  // 1) Slash commands no início do campo (embutidos + personalizados)
   const slashMatch = before.match(/^\/([^\s]*)$/);
   if (slashMatch && caret === val.length) {
     const q = slashMatch[1].toLowerCase();
-    const matched = SLASH_COMMANDS.filter(c => c.cmd.slice(1).includes(q) || c.desc.toLowerCase().includes(q));
+    const custom = state.settings?.slashCommands || [];
+    const allCmds = [...custom, ...SLASH_COMMANDS.filter(b => !custom.some(c => c.cmd === b.cmd))];
+    const matched = allCmds.filter(c => c.cmd.slice(1).includes(q) || c.desc.toLowerCase().includes(q));
     cpState.mode = 'slash';
     cpState.idx = 0;
     cpState.items = matched.map(c => ({ label: c.cmd, sub: c.desc, template: c.template, run: c.run }));

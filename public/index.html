@@ -26,6 +26,19 @@
       <button id="open-artifacts" class="side-btn" type="button"><span data-icon="layers"></span> Artefatos</button>
     </div>
     <nav class="side-scroll">
+      <div id="side-filter" class="side-filter" hidden>
+        <select id="side-project-filter" aria-label="Filtrar barra lateral por projeto"></select>
+        <button id="side-filter-clear" class="icon-btn" type="button" title="Mostrar todos os projetos" aria-label="Mostrar todos os projetos" hidden><span data-icon="x"></span></button>
+      </div>
+      <div id="pinned-section" class="side-section archived-section" hidden>
+        <div class="side-label">
+          <button id="pinned-toggle" class="archived-toggle" type="button" aria-expanded="true" aria-controls="pinned-chats">
+            <span class="archived-chev" data-icon="chevron"></span>
+            <span class="archived-title"><span data-icon="pin"></span> Fixadas <span id="pinned-count" class="archived-count">0</span></span>
+          </button>
+        </div>
+        <ul id="pinned-chats"></ul>
+      </div>
       <div id="projects-section" class="side-section archived-section">
         <div class="side-label">
           <button id="projects-toggle" class="archived-toggle" type="button" aria-expanded="true" aria-controls="projects">
@@ -69,9 +82,18 @@
       <button id="menu" class="icon-btn" type="button" title="Alternar barra lateral (Ctrl+B)" aria-label="Alternar barra lateral" aria-expanded="true" aria-controls="sidebar"><span data-icon="sidebar"></span></button>
       <button id="title" type="button" title="Renomear">Nova conversa</button>
       <span id="where" class="chip"></span>
+      <button id="git-chip" class="chip toggle git-chip" type="button" title="Ver status Git e diff local" hidden>
+        <span data-icon="fork"></span>
+        <span id="git-branch" class="mono"></span>
+        <span id="git-dirty" class="git-dirty" hidden></span>
+      </button>
       <span id="totals" class="chip"></span>
       <span id="allow" class="allow-bar"></span>
       <span class="grow"></span>
+      <button id="compact-conv" class="chip toggle" type="button" title="Resumir conversa e continuar em uma nova com contexto limpo" hidden>
+        <span data-icon="minimize"></span>
+        <span>Resumir</span>
+      </button>
       <button id="export-md" class="chip toggle" type="button" title="Exportar conversa em Markdown" hidden>
         <span data-icon="download"></span>
         <span>Exportar .md</span>
@@ -290,6 +312,33 @@
       <div class="usage-foot"><span id="usage-at"></span><button id="usage-refresh" type="button" class="btn">Atualizar</button></div>
     </form>
   </dialog>
+  <dialog id="git-dialog" aria-labelledby="git-dialog-title">
+    <div class="git-shell">
+      <header class="usage-head">
+        <div class="git-head-info">
+          <h2 id="git-dialog-title">Git</h2>
+          <span id="git-dialog-meta" class="git-meta mono"></span>
+        </div>
+        <div class="git-head-actions">
+          <button id="git-refresh" class="icon-btn" type="button" title="Atualizar status Git" aria-label="Atualizar status Git"><span data-icon="refresh"></span></button>
+          <button id="git-close" class="icon-btn" type="button" aria-label="Fechar"><span data-icon="x"></span></button>
+        </div>
+      </header>
+      <div class="git-body">
+        <aside id="git-files" class="git-files" aria-label="Arquivos alterados"></aside>
+        <section class="git-diff-pane">
+          <div id="git-diff-head" class="git-diff-head mono"></div>
+          <pre id="git-diff-view" class="git-diff-view mono"></pre>
+        </section>
+      </div>
+      <footer class="git-foot">
+        <span id="git-summary" class="usage-note"></span>
+        <span class="grow"></span>
+        <button id="git-ask-review" class="btn" type="button" hidden>Pedir revisão à IA</button>
+        <button id="git-ask-commit" class="btn allow" type="button" hidden>Sugerir commit</button>
+      </footer>
+    </div>
+  </dialog>
   <dialog id="settings" aria-labelledby="settings-title">
     <div class="settings-shell">
       <header class="settings-head">
@@ -298,6 +347,7 @@
       </header>
       <div class="settings-tabs" role="tablist">
         <button class="settings-tab active" type="button" role="tab" data-tab="general" aria-selected="true">Geral</button>
+        <button class="settings-tab" type="button" role="tab" data-tab="profile" aria-selected="false">Perfil e atalhos</button>
         <button class="settings-tab" type="button" role="tab" data-tab="browser" aria-selected="false">Navegador</button>
         <button class="settings-tab" type="button" role="tab" data-tab="notifications" aria-selected="false">Notificações</button>
         <button class="settings-tab" type="button" role="tab" data-tab="extensions" aria-selected="false">Extensões</button>
@@ -349,6 +399,58 @@
             <span class="grow"></span>
             <button id="cfg-save-general" class="btn allow" type="button">Salvar alterações</button>
           </div>
+        </div>
+
+        <div class="settings-panel" data-panel="profile" hidden>
+          <p class="settings-intro">Edite seus aprendizados compartilhados (<code class="mono">~/.aquino/perfil.md</code>) com sincronização automática para Claude e Antigravity, e gerencie seus comandos rápidos com <code class="mono">/</code>.</p>
+
+          <section class="profile-block">
+            <div class="profile-head">
+              <div>
+                <h3>Aprendizados compartilhados</h3>
+                <p id="profile-sync-status" class="import-meta">Verificando sincronização…</p>
+              </div>
+              <button id="profile-sync-btn" class="btn" type="button" hidden>Sincronizar agora</button>
+            </div>
+            <form id="profile-learning-form" class="ext-form">
+              <div class="ext-row">
+                <input id="profile-learning-input" type="text" placeholder="Ex.: Rodar npm test antes de abrir PR (evita quebra silenciosa)" autocomplete="off">
+                <button class="btn allow" type="submit">Adicionar</button>
+              </div>
+            </form>
+            <ul id="profile-learnings-list" class="profile-list"></ul>
+            <details class="profile-raw-wrap">
+              <summary>Editar perfil.md completo</summary>
+              <textarea id="profile-raw-text" class="mono" rows="10" spellcheck="false"></textarea>
+              <div class="cfg-foot">
+                <span id="profile-path-note" class="import-meta mono"></span>
+                <span class="grow"></span>
+                <button id="profile-raw-save" class="btn allow" type="button">Salvar e sincronizar</button>
+              </div>
+            </details>
+          </section>
+
+          <section class="profile-block">
+            <div class="profile-head">
+              <div>
+                <h3>Comandos rápidos (<code class="mono">/</code>)</h3>
+                <p class="import-meta">Aparecem ao digitar <code class="mono">/</code> no campo de mensagem, junto com os comandos embutidos.</p>
+              </div>
+            </div>
+            <form id="slash-cmd-form" class="ext-form">
+              <div class="ext-row">
+                <input id="slash-cmd-name" type="text" class="mono" placeholder="/java-review" autocomplete="off" required>
+                <input id="slash-cmd-desc" type="text" placeholder="Descrição curta" autocomplete="off">
+              </div>
+              <textarea id="slash-cmd-template" rows="3" placeholder="Texto do prompt inserido ao escolher este comando..." required></textarea>
+              <div class="ext-row ext-row-foot">
+                <span class="grow"></span>
+                <button id="slash-cmd-cancel" class="btn ghost" type="button" hidden>Cancelar edição</button>
+                <button class="btn allow" type="submit">Salvar comando</button>
+              </div>
+            </form>
+            <ul id="slash-cmd-list" class="profile-list"></ul>
+          </section>
         </div>
 
         <div class="settings-panel" data-panel="browser" hidden>

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseClaudeUsage, parseAgyUsage, parseResetTime, withPace } from '../src/usage.js';
+import { parseClaudeUsage, parseAgyUsage, parseResetTime, withPace, detectFormatChange } from '../src/usage.js';
 
 const now = new Date(2026, 11, 2, 21, 0);
 
@@ -71,4 +71,12 @@ test('withPace projeta quando a cota acaba antes de renovar', () => {
   assert.equal(withPace({ used: 0.05, windowMs: 5 * h, resetsAt: t + 4.9 * h }, t).runsOutAt, null);
   // sem reset ou sem duração: devolve igual
   assert.equal(withPace({ used: 0.5, windowMs: null, resetsAt: null }, t).runsOutAt, null);
+});
+
+test('detectFormatChange avisa quando o CLI responde texto sem janelas reconhecidas', () => {
+  assert.equal(detectFormatChange([{ windows: [{ used: 0.1 }] }], 'qualquer coisa'), null);
+  assert.equal(detectFormatChange([{ windows: [] }], '   \n  '), null);
+  const res = detectFormatChange([{ windows: [] }], '\nQuota usage v3\nSession 10 / 100\nWeek 40 / 100\nExtra 1\nExtra 2\n');
+  assert.equal(res.formatChanged, true);
+  assert.equal(res.sample, 'Quota usage v3\nSession 10 / 100\nWeek 40 / 100\nExtra 1');
 });

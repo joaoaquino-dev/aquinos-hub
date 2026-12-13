@@ -67,6 +67,7 @@ const s = {
   getMessage: db.prepare('SELECT id, conversation_id, role, content, model, tools, meta, created_at FROM messages WHERE id = ? AND conversation_id = ?'),
   lastUserMessage: db.prepare("SELECT id, conversation_id, role, content, model, tools, meta, created_at FROM messages WHERE conversation_id = ? AND role = 'user' ORDER BY id DESC LIMIT 1"),
   updateMessageContent: db.prepare('UPDATE messages SET content = ? WHERE id = ? AND conversation_id = ?'),
+  updateMessageMeta: db.prepare('UPDATE messages SET meta = ? WHERE id = ? AND conversation_id = ?'),
   deleteMessagesAfter: db.prepare('DELETE FROM messages WHERE conversation_id = ? AND id > ?'),
   clearSessions: db.prepare('UPDATE conversations SET claude_session = NULL, gemini_session = NULL WHERE id = ?'),
   create: db.prepare('INSERT INTO conversations (title, model, project_id) VALUES (?, ?, ?)'),
@@ -137,6 +138,8 @@ export const pinConversation = (id, pinned) => s.pin.run(pinned ? 1 : 0, id).cha
 export const archiveConversation = (id, archived) => s.archive.run(archived ? 1 : 0, id).changes > 0;
 export const moveConversation = (id, projectId = null) => s.move.run(projectId, id).changes > 0;
 export const getMessage = (conversationId, messageId) => s.getMessage.get(messageId, conversationId);
+export const updateMessageMeta = (conversationId, messageId, meta) =>
+  s.updateMessageMeta.run(meta ? JSON.stringify(meta) : null, messageId, conversationId).changes > 0;
 export const setSession = (id, model, session) => s.setSession[model].run(session, id);
 export const clearSessions = id => s.clearSessions.run(id).changes > 0;
 export const addMessage = (id, role, content, model = null, tools = null, meta = null) =>
@@ -193,6 +196,26 @@ export function forkConversation(conversationId, upToMessageId) {
     for (const m of msgs) {
       s.addImportedMessage.run(newId, m.role, m.content, m.model, m.tools, m.meta, m.created_at);
     }
+    db.exec('COMMIT');
+    return { id: newId, title: newTitle, model: conv.model, project_id: conv.project_id };
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+// Cria uma nova conversa limpa a partir do resumo de uma conversa existente (sem sessões de CLI).
+export function createCompactedConversation(sourceConvId, summary) {
+  db.exec('BEGIN');
+  try {
+    const conv = s.get.get(sourceConvId);
+    if (!conv) { db.exec('ROLLBACK'); return null; }
+    const suffix = ' (resumo)';
+    const baseTitle = conv.title.endsWith(suffix) ? conv.title.slice(0, -suffix.length) : conv.title;
+    const newTitle = `${baseTitle.slice(0, 120 - suffix.length)}${suffix}`;
+    const newId = Number(s.create.run(newTitle, conv.model, conv.project_id).lastInsertRowid);
+    s.addMessage.run(newId, 'user', `Continuação resumida da conversa "${conv.title}".`, null, null, null);
+    s.addMessage.run(newId, 'assistant', summary, conv.model, null, JSON.stringify({ compactedFrom: sourceConvId }));
     db.exec('COMMIT');
     return { id: newId, title: newTitle, model: conv.model, project_id: conv.project_id };
   } catch (err) {

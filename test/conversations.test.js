@@ -279,3 +279,20 @@ test('exportação Markdown gera nome seguro e formata mensagens e ferramentas',
   assert.match(md, /- \*\*Read\*\* — `package\.json` \(done\)/);
   assert.match(md, /Olá! Tudo certo\./);
 });
+
+test('createCompactedConversation e updateMessageMeta persistem resumo e segunda opinião', () => {
+  const convId = db.createConversation('Sessão longa', 'claude', null);
+  db.addMessage(convId, 'user', 'Pergunta');
+  const replyId = db.addMessage(convId, 'assistant', 'Resposta', 'claude', null, { modelId: 'sonnet' });
+
+  const ok = db.updateMessageMeta(convId, replyId, { modelId: 'sonnet', secondOpinion: { model: 'gemini', content: 'Concordo.' } });
+  assert.equal(ok, true);
+  assert.equal(db.getMessages(convId)[1].meta.secondOpinion.content, 'Concordo.');
+
+  const compact = db.createCompactedConversation(convId, '## Objetivo\nResumo pronto');
+  assert.equal(compact.title, 'Sessão longa (resumo)');
+  const cMsgs = db.getMessages(compact.id);
+  assert.equal(cMsgs.length, 2);
+  assert.equal(cMsgs[1].meta.compactedFrom, convId);
+  assert.match(cMsgs[1].content, /Resumo pronto/);
+});
