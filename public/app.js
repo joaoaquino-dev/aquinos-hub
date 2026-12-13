@@ -2242,9 +2242,40 @@ function renderHeader() {
   if (p) { $('#where').lastChild.textContent = p.path; $('#where').title = p.path; paintIcons($('#where')); }
   const expBtn = $('#export-md');
   if (expBtn) expBtn.hidden = !(c?.id && c.messages?.length);
+  const compBtn = $('#compact-conv');
+  if (compBtn) compBtn.hidden = !(c?.id && (c.messages?.length || 0) >= 2 && !currentRun());
   refreshGitChip();
   updateDocumentTitle();
 }
+
+let compacting = false;
+async function compactCurrentConversation() {
+  if (compacting || currentRun() || !state.current?.id) return;
+  if ((state.current.messages?.length || 0) < 2) {
+    toast('A conversa precisa ter pelo menos uma troca para resumir.', 'warn');
+    return;
+  }
+  const btn = $('#compact-conv');
+  const labelSpan = btn?.querySelector('span:last-child');
+  compacting = true;
+  if (btn) btn.disabled = true;
+  if (labelSpan) labelSpan.textContent = 'Resumindo…';
+  try {
+    const res = await postJson(`/api/conversations/${state.current.id}/compact`, {});
+    await loadSidebar();
+    await openConversation(res.id);
+    toast(res.generatedBy === 'fallback'
+      ? 'Nova conversa criada com resumo local. Continue daqui!'
+      : 'Contexto resumido! Continue daqui economizando cota.');
+  } catch (err) {
+    toast(`Não consegui resumir: ${err.message}`, 'error');
+  } finally {
+    compacting = false;
+    if (btn) btn.disabled = false;
+    if (labelSpan) labelSpan.textContent = 'Resumir';
+  }
+}
+$('#compact-conv').onclick = () => compactCurrentConversation();
 
 // ---------- barra de status Git e diff local ----------
 const gitState = { projectId: null, at: 0, seq: 0, data: null, selectedFile: '' };
@@ -2553,6 +2584,12 @@ function refreshMessageActions() {
     const wrap = btn.closest('.msg');
     btn.hidden = !hasConv || busy || !wrap?.dataset.msgId;
   });
+  document.querySelectorAll('#messages .msg.assistant .opinion-msg').forEach(btn => {
+    const wrap = btn.closest('.msg.assistant');
+    btn.hidden = !hasConv || busy || !wrap?.dataset.msgId;
+  });
+  const compBtn = $('#compact-conv');
+  if (compBtn) compBtn.hidden = !(hasConv && !busy && (state.current?.messages?.length || 0) >= 2);
   document.querySelectorAll('#messages .msg.assistant .regen-msg').forEach(btn => {
     btn.hidden = true;
   });
@@ -2917,6 +2954,8 @@ function assistantMsg(model, msgId = null) {
   toolsList.hidden = true;
   toolsBox.append(toolsToggle, toolsList);
   const body = el('div', 'body');
+  const opinionBox = el('section', 'second-opinion');
+  opinionBox.hidden = true;
   const footWrap = el('div', 'msg-foot');
   const foot = el('div', 'meta');
   const actions = el('div', 'msg-actions');
@@ -2928,6 +2967,13 @@ function assistantMsg(model, msgId = null) {
     await navigator.clipboard.writeText(text || body.textContent || '');
     toast('Resposta copiada');
   };
+  const otherId = model === 'gemini' ? 'claude' : 'gemini';
+  const otherName = otherId === 'claude' ? 'Claude' : 'Antigravity';
+  const opinionBtn = el('button', 'msg-action opinion-msg');
+  opinionBtn.type = 'button';
+  opinionBtn.title = `Pedir segunda opinião ao ${otherName}`;
+  opinionBtn.innerHTML = `${icon('chat')}<span>2ª opinião</span>`;
+  opinionBtn.hidden = !msgId || !state.current?.id || !!currentRun();
   const forkBtn = el('button', 'msg-action fork-msg');
   forkBtn.type = 'button';
   forkBtn.title = 'Ramificar conversa a partir daqui';
@@ -2940,9 +2986,65 @@ function assistantMsg(model, msgId = null) {
   regenBtn.innerHTML = `${icon('refresh')}<span>Regenerar</span>`;
   regenBtn.hidden = true;
   regenBtn.onclick = () => regenerateLastResponse();
-  actions.append(copyBtn, forkBtn, regenBtn);
+  actions.append(copyBtn, opinionBtn, forkBtn, regenBtn);
   footWrap.append(foot, actions);
-  wrap.append(who, tools, body, footWrap);
+  wrap.append(who, tools, body, opinionBox, footWrap);
+
+  const setSecondOpinion = op => {
+    if (!op?.content) { opinionBox.hidden = true; opinionBox.replaceChildren(); return; }
+    const opModel = op.model || otherId;
+    const opName = state.models.find(m => m.id === opModel)?.name || (opModel === 'claude' ? 'Claude' : 'Antigravity');
+    const head = el('div', 'so-head');
+    const title = el('div', 'so-title');
+    title.innerHTML = `<img src="${aiIcon(opModel)}" alt=""><span></span>`;
+    title.lastChild.textContent = `Segunda opinião · ${opName}`;
+    const headActs = el('div', 'so-actions');
+    const soCopy = el('button', 'btn ghost so-btn', 'Copiar');
+    soCopy.type = 'button';
+    soCopy.onclick = async () => { await navigator.clipboard.writeText(op.content); toast('Segunda opinião copiada'); };
+    const soSwitch = el('button', 'btn ghost so-btn', `Seguir no ${opName}`);
+    soSwitch.type = 'button';
+    soSwitch.onclick = () => {
+      const aiSel = $('#ai');
+      if (state.models.some(m => m.id === opModel)) {
+        aiSel.value = opModel;
+        aiSel.dispatchEvent(new Event('change'));
+        $('#input').focus();
+        toast(`Agora respondendo com ${opName}`);
+      }
+    };
+    const soClose = el('button', 'icon-btn', '');
+    soClose.type = 'button';
+    soClose.title = 'Ocultar segunda opinião';
+    soClose.setAttribute('aria-label', 'Ocultar segunda opinião');
+    soClose.innerHTML = icon('x');
+    soClose.onclick = () => { opinionBox.hidden = true; };
+    headActs.append(soCopy, soSwitch, soClose);
+    head.append(title, headActs);
+    const contentEl = el('div', 'so-body body');
+    contentEl.innerHTML = render(op.content);
+    opinionBox.replaceChildren(head, contentEl);
+    opinionBox.hidden = false;
+  };
+
+  opinionBtn.onclick = async () => {
+    const mid = Number(wrap.dataset.msgId);
+    if (!state.current?.id || !mid || opinionBtn.disabled) return;
+    if (!opinionBox.hidden && opinionBox.childElementCount) { opinionBox.scrollIntoView({ block: 'nearest' }); return; }
+    const span = opinionBtn.querySelector('span');
+    opinionBtn.disabled = true;
+    if (span) span.textContent = `Consultando ${otherName}…`;
+    try {
+      const op = await postJson(`/api/conversations/${state.current.id}/second-opinion`, { messageId: mid });
+      setSecondOpinion(op);
+      opinionBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (err) {
+      toast(`Segunda opinião falhou: ${err.message}`, 'error');
+    } finally {
+      opinionBtn.disabled = false;
+      if (span) span.textContent = '2ª opinião';
+    }
+  };
   $('#messages').append(wrap);
   const rows = new Map();
   let toolsOpen = false;
@@ -3000,6 +3102,12 @@ function assistantMsg(model, msgId = null) {
     // Modelo que o CLI disse ter respondido, tempo e tokens gastos; avisa se não for o escolhido.
     setMeta(m) {
       if (!m) return;
+      if (m.secondOpinion) setSecondOpinion(m.secondOpinion);
+      if (m.compactedFrom && !m.modelId) {
+        foot.textContent = 'Contexto resumido de conversa anterior';
+        foot.classList.remove('warn');
+        return;
+      }
       const parts = [];
       if (m.elapsedMs != null) parts.push(fmtElapsed(m.elapsedMs));
       parts.push(m.modelId || 'modelo não informado');

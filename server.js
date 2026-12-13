@@ -12,6 +12,7 @@ import { getUsage, invalidateUsage } from './src/usage.js';
 import { scanLocalSources, importClaudeCode, importClaudeExport, importAntigravity, importGeminiTakeout } from './src/importer.js';
 import { MODELS, MODES, EFFORTS, isModel, isVariant, isMode, isEffort, run, scopeTitle } from './src/models.js';
 import { fallbackTitle, generateTitle } from './src/titles.js';
+import { compactConversationData, getSecondOpinion } from './src/assistant-aux.js';
 import {
   listConnectors, upsertConnector, toggleConnector, deleteConnector, getMcpForModel,
   listSkills, readSkill, saveSkill, deleteSkill,
@@ -434,6 +435,8 @@ export function createServer() {
     }
     const conv = pathname.match(/^\/api\/conversations\/(\d+)$/);
     const convFork = pathname.match(/^\/api\/conversations\/(\d+)\/fork$/);
+    const convCompact = pathname.match(/^\/api\/conversations\/(\d+)\/compact$/);
+    const convOpinion = pathname.match(/^\/api\/conversations\/(\d+)\/second-opinion$/);
     const proj = pathname.match(/^\/api\/projects\/(\d+)$/);
     const connMatch = pathname.match(/^\/api\/extensions\/connectors\/([^/]+)$/);
     const skillMatch = pathname.match(/^\/api\/extensions\/skills\/([^/]+)$/);
@@ -640,6 +643,46 @@ export function createServer() {
         if (!Number.isInteger(msgId) || msgId <= 0) return json(res, 400, { error: 'mensagem inválida' });
         const forked = db.forkConversation(convId, msgId);
         return forked ? json(res, 200, forked) : json(res, 404, { error: 'conversa ou mensagem não encontrada' });
+      }
+      if (convCompact && method === 'POST') {
+        const convId = Number(convCompact[1]);
+        const c = db.getConversation(convId);
+        if (!c) return json(res, 404, { error: 'conversa não encontrada' });
+        const messages = db.getMessages(convId);
+        if (!messages.length) return json(res, 400, { error: 'conversa sem mensagens' });
+        const project = c.project_id ? db.getProject(c.project_id) : null;
+        try {
+          const { summary, generatedBy } = await compactConversationData({
+            title: c.title,
+            messages,
+            model: c.model,
+            cwd: project?.path || SCRATCH,
+          });
+          const created = db.createCompactedConversation(convId, summary);
+          return json(res, 200, { ...created, summary, generatedBy });
+        } catch (err) {
+          return json(res, 500, { error: err.message });
+        }
+      }
+      if (convOpinion && method === 'POST') {
+        const body = await readJson(req);
+        const convId = Number(convOpinion[1]);
+        const msgId = Number(body.messageId);
+        if (!Number.isInteger(msgId) || msgId <= 0) return json(res, 400, { error: 'mensagem inválida' });
+        const c = db.getConversation(convId);
+        if (!c) return json(res, 404, { error: 'conversa não encontrada' });
+        const messages = db.getMessages(convId);
+        const target = messages.find(m => m.id === msgId);
+        if (!target) return json(res, 404, { error: 'mensagem não encontrada' });
+        const project = c.project_id ? db.getProject(c.project_id) : null;
+        try {
+          const op = await getSecondOpinion({ messages, messageId: msgId, cwd: project?.path || SCRATCH });
+          const nextMeta = { ...(target.meta || {}), secondOpinion: { model: op.model, content: op.content, at: op.at } };
+          db.updateMessageMeta(convId, msgId, nextMeta);
+          return json(res, 200, op);
+        } catch (err) {
+          return json(res, 500, { error: err.message });
+        }
       }
       if (conv && method === 'PATCH') {
         const body = await readJson(req);

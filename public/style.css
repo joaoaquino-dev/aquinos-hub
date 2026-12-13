@@ -1690,7 +1690,20 @@ body.resizing-panel iframe { pointer-events: none; }
 .archived-section.open .archived-chev { transform: rotate(90deg); }
 .item.archived .label { opacity: .82; }
 
-#export-md[hidden] { display: none; }
+#export-md[hidden], #compact-conv[hidden] { display: none; }
+
+.second-opinion {
+  margin-top: 12px; padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px; background: var(--surface);
+}
+.second-opinion[hidden] { display: none; }
+.so-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.so-title { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: var(--text); }
+.so-title img { width: 16px; height: 16px; }
+.so-actions { display: inline-flex; align-items: center; gap: 6px; }
+.so-btn { font-size: 11.5px; padding: 4px 8px; }
+.so-body { font-size: 13.5px; }
 
 .git-chip { max-width: 210px; }
 .git-chip[hidden] { display: none; }
