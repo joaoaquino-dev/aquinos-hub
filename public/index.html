@@ -347,6 +347,7 @@
       </header>
       <div class="settings-tabs" role="tablist">
         <button class="settings-tab active" type="button" role="tab" data-tab="general" aria-selected="true">Geral</button>
+        <button class="settings-tab" type="button" role="tab" data-tab="profile" aria-selected="false">Perfil e atalhos</button>
         <button class="settings-tab" type="button" role="tab" data-tab="browser" aria-selected="false">Navegador</button>
         <button class="settings-tab" type="button" role="tab" data-tab="notifications" aria-selected="false">Notificações</button>
         <button class="settings-tab" type="button" role="tab" data-tab="extensions" aria-selected="false">Extensões</button>
@@ -398,6 +399,58 @@
             <span class="grow"></span>
             <button id="cfg-save-general" class="btn allow" type="button">Salvar alterações</button>
           </div>
+        </div>
+
+        <div class="settings-panel" data-panel="profile" hidden>
+          <p class="settings-intro">Edite seus aprendizados compartilhados (<code class="mono">~/.aquino/perfil.md</code>) com sincronização automática para Claude e Antigravity, e gerencie seus comandos rápidos com <code class="mono">/</code>.</p>
+
+          <section class="profile-block">
+            <div class="profile-head">
+              <div>
+                <h3>Aprendizados compartilhados</h3>
+                <p id="profile-sync-status" class="import-meta">Verificando sincronização…</p>
+              </div>
+              <button id="profile-sync-btn" class="btn" type="button" hidden>Sincronizar agora</button>
+            </div>
+            <form id="profile-learning-form" class="ext-form">
+              <div class="ext-row">
+                <input id="profile-learning-input" type="text" placeholder="Ex.: Rodar npm test antes de abrir PR (evita quebra silenciosa)" autocomplete="off">
+                <button class="btn allow" type="submit">Adicionar</button>
+              </div>
+            </form>
+            <ul id="profile-learnings-list" class="profile-list"></ul>
+            <details class="profile-raw-wrap">
+              <summary>Editar perfil.md completo</summary>
+              <textarea id="profile-raw-text" class="mono" rows="10" spellcheck="false"></textarea>
+              <div class="cfg-foot">
+                <span id="profile-path-note" class="import-meta mono"></span>
+                <span class="grow"></span>
+                <button id="profile-raw-save" class="btn allow" type="button">Salvar e sincronizar</button>
+              </div>
+            </details>
+          </section>
+
+          <section class="profile-block">
+            <div class="profile-head">
+              <div>
+                <h3>Comandos rápidos (<code class="mono">/</code>)</h3>
+                <p class="import-meta">Aparecem ao digitar <code class="mono">/</code> no campo de mensagem, junto com os comandos embutidos.</p>
+              </div>
+            </div>
+            <form id="slash-cmd-form" class="ext-form">
+              <div class="ext-row">
+                <input id="slash-cmd-name" type="text" class="mono" placeholder="/java-review" autocomplete="off" required>
+                <input id="slash-cmd-desc" type="text" placeholder="Descrição curta" autocomplete="off">
+              </div>
+              <textarea id="slash-cmd-template" rows="3" placeholder="Texto do prompt inserido ao escolher este comando..." required></textarea>
+              <div class="ext-row ext-row-foot">
+                <span class="grow"></span>
+                <button id="slash-cmd-cancel" class="btn ghost" type="button" hidden>Cancelar edição</button>
+                <button class="btn allow" type="submit">Salvar comando</button>
+              </div>
+            </form>
+            <ul id="slash-cmd-list" class="profile-list"></ul>
+          </section>
         </div>
 
         <div class="settings-panel" data-panel="browser" hidden>

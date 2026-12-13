@@ -44,11 +44,35 @@ export const DEFAULT_SETTINGS = {
     showTokens: true,
     claudeAiConnectors: false, // conectores da conta claude.ai custam ~15 mil tokens por chamada
   },
+  slashCommands: [],
 };
 
 const pick = (val, allowed, fallback) => (allowed.includes(val) ? val : fallback);
 const bool = (val, fallback) => (typeof val === 'boolean' ? val : fallback);
 const str = (val, fallback, max = 4000) => (typeof val === 'string' ? val.slice(0, max) : fallback);
+
+export function normalizeSlashCommands(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const slug = String(item.cmd || '').trim().replace(/^\/+/, '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    if (!slug || slug.length > 32) continue;
+    const cmd = `/${slug}`;
+    if (seen.has(cmd)) continue;
+    const template = String(item.template || '').slice(0, 4000);
+    if (!template.trim()) continue;
+    seen.add(cmd);
+    out.push({
+      cmd,
+      desc: String(item.desc || '').trim().slice(0, 120) || 'Prompt personalizado',
+      template,
+    });
+    if (out.length >= 50) break;
+  }
+  return out;
+}
 
 export function normalizeSettings(raw = {}) {
   const g = raw?.general || {};
@@ -80,6 +104,7 @@ export function normalizeSettings(raw = {}) {
       showTokens: bool(a.showTokens, DEFAULT_SETTINGS.agent.showTokens),
       claudeAiConnectors: bool(a.claudeAiConnectors, DEFAULT_SETTINGS.agent.claudeAiConnectors),
     },
+    slashCommands: normalizeSlashCommands(raw?.slashCommands),
   };
 }
 
@@ -102,6 +127,7 @@ export async function updateSettings(patch = {}) {
     general: { ...cur.general, ...(patch.general || {}) },
     browser: { ...cur.browser, ...(patch.browser || {}) },
     agent: { ...cur.agent, ...(patch.agent || {}) },
+    slashCommands: patch.slashCommands !== undefined ? patch.slashCommands : cur.slashCommands,
   });
   cached = merged;
   await writeFile(SETTINGS_FILE, JSON.stringify(merged, null, 2), 'utf8');

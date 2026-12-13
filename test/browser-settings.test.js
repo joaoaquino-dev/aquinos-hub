@@ -85,3 +85,16 @@ test('endpoints HTTP de settings, sistema e proteção por token em /api/browser
   });
   assert.equal(unauthMcp.status, 401);
 });
+
+test('normalizeSettings normaliza comandos / personalizados e ignora inválidos', () => {
+  const s = normalizeSettings({
+    slashCommands: [
+      { cmd: 'Java-Review!!', desc: 'Revisar Java', template: 'Revise este código Java:' },
+      { cmd: '/java-review', desc: 'Duplicado', template: 'Ignorado' },
+      { cmd: '/vazio', desc: 'Sem texto', template: '   ' },
+    ],
+  });
+  assert.deepEqual(s.slashCommands, [
+    { cmd: '/java-review', desc: 'Revisar Java', template: 'Revise este código Java:' },
+  ]);
+});

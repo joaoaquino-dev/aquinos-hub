@@ -21,6 +21,7 @@ import {
 import { browser } from './src/browser.js';
 import { createWinNotifier } from './src/win-notify.js';
 import { VIEWPORTS, STREAM_QUALITIES, getSettings, updateSettings, getSystemInfo, clearUploads, clearBrowserCaches } from './src/settings.js';
+import { readProfile, saveLearnings, saveFullProfile, syncProfileNow } from './src/profile.js';
 import { extractArtifactsFromText } from './public/artifacts.js';
 
 const HOST = '127.0.0.1';
@@ -452,6 +453,27 @@ export function createServer() {
       if (method === 'GET' && pathname === '/api/usage') return json(res, 200, await getUsage({ force: searchParams.has('force') }));
       if (method === 'GET' && pathname === '/api/settings') return json(res, 200, { settings: await getSettings(), viewports: VIEWPORTS, qualities: STREAM_QUALITIES });
       if (method === 'PATCH' && pathname === '/api/settings') return json(res, 200, await updateSettings(await readJson(req)));
+      if (method === 'GET' && pathname === '/api/profile') return json(res, 200, readProfile());
+      if (method === 'POST' && pathname === '/api/profile/learnings') {
+        try {
+          const body = await readJson(req);
+          return json(res, 200, saveLearnings(body.learnings));
+        } catch (err) {
+          return json(res, 400, { error: err.message });
+        }
+      }
+      if (method === 'POST' && pathname === '/api/profile/raw') {
+        try {
+          const body = await readJson(req);
+          return json(res, 200, saveFullProfile(body.content));
+        } catch (err) {
+          return json(res, 400, { error: err.message });
+        }
+      }
+      if (method === 'POST' && pathname === '/api/profile/sync') {
+        try { return json(res, 200, syncProfileNow()); }
+        catch (err) { return json(res, 400, { error: err.message }); }
+      }
       if (method === 'GET' && pathname === '/api/system/info') return json(res, 200, await getSystemInfo(browser.getStatus()));
       if (method === 'POST' && pathname === '/api/system/clear-uploads') return json(res, 200, await clearUploads());
       if (method === 'POST' && pathname === '/api/system/clear-cache') return json(res, 200, await clearBrowserCaches());

@@ -1279,8 +1279,194 @@ function setSettingsTab(tab) {
   if (tab === 'import') scanImports();
   if (tab === 'notifications') renderNotifySettings();
   if (tab === 'extensions') loadExtensions(activeExtTab);
+  if (tab === 'profile') loadProfileAndSlashUi();
   if (tab === 'general' || tab === 'browser') loadSettingsUi();
 }
+
+// ---------- perfil compartilhado e comandos / personalizados ----------
+let profileData = { learnings: [], content: '', exists: false, outOfSync: [] };
+let editingSlashCmd = null;
+
+function renderProfileLearnings() {
+  const statusEl = $('#profile-sync-status');
+  const syncBtn = $('#profile-sync-btn');
+  const list = $('#profile-learnings-list');
+  if (!list) return;
+  if (!profileData.exists) {
+    statusEl.textContent = 'perfil.md ainda não existe; adicionar um item cria e sincroniza.';
+    syncBtn.hidden = true;
+  } else if (profileData.outOfSync?.length) {
+    statusEl.textContent = `Defasado em ${profileData.outOfSync.length} arquivo(s) de instrução.`;
+    syncBtn.hidden = false;
+  } else {
+    statusEl.textContent = 'Sincronizado com Claude (CLAUDE.md) e Antigravity (GEMINI.md).';
+    syncBtn.hidden = true;
+  }
+  $('#profile-path-note').textContent = profileData.path || '';
+  $('#profile-raw-text').value = profileData.content || '';
+
+  list.replaceChildren();
+  if (!profileData.learnings.length) {
+    list.append(el('li', 'empty-note', 'Nenhum aprendizado registrado ainda.'));
+    return;
+  }
+  profileData.learnings.forEach((text, idx) => {
+    const li = el('li', 'profile-item');
+    const span = el('span', 'profile-item-text', text);
+    const acts = el('div', 'profile-item-actions');
+    const editBtn = el('button', 'icon-btn');
+    editBtn.type = 'button';
+    editBtn.title = 'Editar aprendizado';
+    editBtn.setAttribute('aria-label', 'Editar aprendizado');
+    editBtn.innerHTML = icon('pencil');
+    editBtn.onclick = async () => {
+      const next = (await ask({ title: 'Editar aprendizado', text: 'Regra curta com o motivo. Salva no perfil.md e sincroniza os dois CLIs.', value: text, ok: 'Salvar' }))?.trim();
+      if (!next || next === text) return;
+      const updated = [...profileData.learnings];
+      updated[idx] = next;
+      await persistLearnings(updated, 'Aprendizado atualizado e sincronizado');
+    };
+    const delBtn = el('button', 'icon-btn');
+    delBtn.type = 'button';
+    delBtn.title = 'Remover aprendizado';
+    delBtn.setAttribute('aria-label', 'Remover aprendizado');
+    delBtn.innerHTML = icon('x');
+    delBtn.onclick = async () => {
+      const updated = profileData.learnings.filter((_, i) => i !== idx);
+      await persistLearnings(updated, 'Aprendizado removido e sincronizado');
+    };
+    acts.append(editBtn, delBtn);
+    li.append(span, acts);
+    list.append(li);
+  });
+}
+
+async function persistLearnings(learnings, okMsg) {
+  try {
+    const res = await postJson('/api/profile/learnings', { learnings });
+    profileData = { ...profileData, exists: true, learnings: res.learnings, content: res.content, outOfSync: res.outOfSync || [] };
+    renderProfileLearnings();
+    toast(okMsg);
+  } catch (err) {
+    toast(`Erro ao salvar perfil: ${err.message}`, 'error');
+  }
+}
+
+function renderCustomSlashCommands() {
+  const list = $('#slash-cmd-list');
+  if (!list) return;
+  const cmds = state.settings?.slashCommands || [];
+  list.replaceChildren();
+  if (!cmds.length) {
+    list.append(el('li', 'empty-note', 'Nenhum comando personalizado salvo ainda.'));
+    return;
+  }
+  for (const c of cmds) {
+    const li = el('li', 'profile-item');
+    const info = el('div', 'profile-cmd-info');
+    info.append(el('strong', 'mono', c.cmd), el('span', 'profile-cmd-desc', c.desc));
+    const acts = el('div', 'profile-item-actions');
+    const editBtn = el('button', 'icon-btn');
+    editBtn.type = 'button';
+    editBtn.title = 'Editar comando';
+    editBtn.setAttribute('aria-label', 'Editar comando');
+    editBtn.innerHTML = icon('pencil');
+    editBtn.onclick = () => {
+      editingSlashCmd = c.cmd;
+      $('#slash-cmd-name').value = c.cmd;
+      $('#slash-cmd-desc').value = c.desc;
+      $('#slash-cmd-template').value = c.template;
+      $('#slash-cmd-cancel').hidden = false;
+      $('#slash-cmd-name').focus();
+    };
+    const delBtn = el('button', 'icon-btn');
+    delBtn.type = 'button';
+    delBtn.title = 'Remover comando';
+    delBtn.setAttribute('aria-label', 'Remover comando');
+    delBtn.innerHTML = icon('x');
+    delBtn.onclick = async () => {
+      const next = (state.settings?.slashCommands || []).filter(x => x.cmd !== c.cmd);
+      const updated = await postJson('/api/settings', { slashCommands: next }, 'PATCH');
+      applySettings(updated);
+      renderCustomSlashCommands();
+      toast(`Comando ${c.cmd} removido`);
+    };
+    acts.append(editBtn, delBtn);
+    li.append(info, acts);
+    list.append(li);
+  }
+}
+
+async function loadProfileAndSlashUi() {
+  try {
+    const [prof, setRes] = await Promise.all([api('/api/profile'), api('/api/settings')]);
+    profileData = prof;
+    applySettings(setRes.settings);
+    renderProfileLearnings();
+    renderCustomSlashCommands();
+  } catch (err) {
+    toast(`Não consegui carregar perfil: ${err.message}`, 'error');
+  }
+}
+
+$('#profile-learning-form').onsubmit = async e => {
+  e.preventDefault();
+  const inp = $('#profile-learning-input');
+  const val = inp.value.trim();
+  if (!val) return;
+  inp.value = '';
+  await persistLearnings([...profileData.learnings, val], 'Aprendizado salvo e sincronizado com Claude e Antigravity');
+};
+$('#profile-sync-btn').onclick = async () => {
+  try {
+    await postJson('/api/profile/sync', {});
+    profileData.outOfSync = [];
+    renderProfileLearnings();
+    toast('Perfil sincronizado com Claude e Antigravity');
+  } catch (err) {
+    toast(`Erro na sincronização: ${err.message}`, 'error');
+  }
+};
+$('#profile-raw-save').onclick = async () => {
+  const content = $('#profile-raw-text').value;
+  if (!content.trim()) { toast('O perfil não pode ficar vazio.', 'warn'); return; }
+  try {
+    const res = await postJson('/api/profile/raw', { content });
+    profileData = { ...profileData, exists: true, learnings: res.learnings, content: res.content, outOfSync: [] };
+    renderProfileLearnings();
+    toast('perfil.md salvo e sincronizado');
+  } catch (err) {
+    toast(`Erro ao salvar perfil.md: ${err.message}`, 'error');
+  }
+};
+function resetSlashForm() {
+  editingSlashCmd = null;
+  $('#slash-cmd-name').value = '';
+  $('#slash-cmd-desc').value = '';
+  $('#slash-cmd-template').value = '';
+  $('#slash-cmd-cancel').hidden = true;
+}
+$('#slash-cmd-cancel').onclick = resetSlashForm;
+$('#slash-cmd-form').onsubmit = async e => {
+  e.preventDefault();
+  const slug = $('#slash-cmd-name').value.trim().replace(/^\/+/, '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  const desc = $('#slash-cmd-desc').value.trim();
+  const template = $('#slash-cmd-template').value;
+  if (!slug) { toast('Digite um nome válido para o comando (letras, números, - ou _).', 'warn'); return; }
+  if (!template.trim()) { toast('Digite o texto do prompt.', 'warn'); return; }
+  const cmd = `/${slug}`;
+  const cur = (state.settings?.slashCommands || []).filter(x => x.cmd !== editingSlashCmd && x.cmd !== cmd);
+  cur.push({ cmd, desc: desc || 'Prompt personalizado', template });
+  try {
+    const updated = await postJson('/api/settings', { slashCommands: cur }, 'PATCH');
+    applySettings(updated);
+    resetSlashForm();
+    renderCustomSlashCommands();
+    toast(`Comando ${cmd} salvo`);
+  } catch (err) {
+    toast(`Erro ao salvar comando: ${err.message}`, 'error');
+  }
+};
 
 // ---------- configurações gerais, navegador e sistema ----------
 const fmtBytes = b => b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : b >= 1024 ? `${Math.round(b / 1024)} KB` : `${b || 0} B`;
@@ -3996,6 +4182,9 @@ const SLASH_COMMANDS = [
   { cmd: '/html', desc: 'Criar artefato HTML interativo com preview', template: 'Crie um artefato em um único bloco ```html title="..." completo e interativo de ' },
   { cmd: '/explicar', desc: 'Explicar código ou conceito direto ao ponto', template: 'Explique de forma direta e prática como funciona ' },
   { cmd: '/commit', desc: 'Gerar mensagem de commit no padrão do repo', template: 'Analise as alterações atuais do git e sugira uma mensagem de commit concisa em português (feat/fix/docs).' },
+  { cmd: '/compactar', desc: 'Resumir conversa e abrir nova com contexto limpo', run: () => compactCurrentConversation() },
+  { cmd: '/git', desc: 'Ver status Git e diff local do projeto', run: () => openGitDialog() },
+  { cmd: '/perfil', desc: 'Editar aprendizados do perfil e comandos /', run: () => { paintIcons($('#settings')); setSettingsTab('profile'); $('#settings').showModal(); } },
   { cmd: '/artefatos', desc: 'Abrir biblioteca de artefatos', run: () => $('#open-artifacts')?.click() },
   { cmd: '/navegador', desc: 'Alternar painel do navegador ao vivo', run: () => $('#browser-toggle')?.click() },
   { cmd: '/exportar', desc: 'Exportar conversa atual em Markdown', run: () => $('#export-md')?.click() },
@@ -4093,11 +4282,13 @@ function updateComposerPopup() {
   const caret = input.selectionStart ?? val.length;
   const before = val.slice(0, caret);
 
-  // 1) Slash commands no início do campo
+  // 1) Slash commands no início do campo (embutidos + personalizados)
   const slashMatch = before.match(/^\/([^\s]*)$/);
   if (slashMatch && caret === val.length) {
     const q = slashMatch[1].toLowerCase();
-    const matched = SLASH_COMMANDS.filter(c => c.cmd.slice(1).includes(q) || c.desc.toLowerCase().includes(q));
+    const custom = state.settings?.slashCommands || [];
+    const allCmds = [...custom, ...SLASH_COMMANDS.filter(b => !custom.some(c => c.cmd === b.cmd))];
+    const matched = allCmds.filter(c => c.cmd.slice(1).includes(q) || c.desc.toLowerCase().includes(q));
     cpState.mode = 'slash';
     cpState.idx = 0;
     cpState.items = matched.map(c => ({ label: c.cmd, sub: c.desc, template: c.template, run: c.run }));
