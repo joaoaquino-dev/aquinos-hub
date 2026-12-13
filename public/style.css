@@ -258,7 +258,6 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
   border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
-  
 }
 .art-count {
   font-size: 11px;
@@ -330,7 +329,7 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
   .msg.user .msg-actions { opacity: .85; }
 }
 .who { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; font-weight: 500; margin-bottom: 6px; }
-.who img { width: 19px; height: 19px; border-radius: 6px; box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }
+.who img { width: 19px; height: 19px; border-radius: 6px; filter: grayscale(1); opacity: .9; }
 .msg.error .body { color: var(--danger); }
 
 /* markdown */
@@ -463,7 +462,6 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
   padding: 7px 11px; border: 1px solid var(--border); border-radius: 10px;
   font-size: 13.5px; color: var(--muted);
   background: var(--surface);
-  
 }
 .tool.running {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
@@ -510,7 +508,6 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
 .activity-drawer[hidden] { display: none; }
 .activity-drawer.running {
   border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
-  
 }
 .activity-bar { display: flex; align-items: center; gap: 4px; padding: 4px 6px 4px 10px; }
 .activity-toggle {
@@ -565,7 +562,6 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
   padding: 6px 14px; border-radius: 9px; border: 1px solid var(--border);
   background: color-mix(in srgb, var(--surface) 90%, transparent);
   font-weight: 500;
-  
 }
 .btn:hover { background: var(--hover); border-color: var(--border-strong); }
 .btn.allow {
@@ -573,7 +569,6 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
   border-color: transparent;
   color: var(--accent-text);
   font-weight: 600;
-  
 }
 .btn.allow:hover { filter: brightness(1.08); transform: translateY(-1px); }
 
@@ -674,7 +669,6 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
 #send:not(:disabled):hover {
   transform: translateY(-1px);
   filter: brightness(1.08);
-  
 }
 #send:disabled { opacity: .35; cursor: default; box-shadow: none; }
 #send.stop { background: var(--text); color: var(--bg); box-shadow: none; }
@@ -797,7 +791,7 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
 .btn:disabled { opacity: .5; cursor: default; }
 .tool.outside .what { color: var(--warn); }
 .tool.outside .what::before { content: "⚠ "; }
-.item .tag img { width: 14px; height: 14px; vertical-align: -2px; opacity: .88; }
+.item .tag img { width: 14px; height: 14px; vertical-align: -2px; opacity: .7; filter: grayscale(1); }
 
 /* ---------- diálogo e avisos ---------- */
 #modal {
@@ -852,20 +846,6 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
 .toast-action:hover { background: var(--hover); border-color: var(--accent); color: var(--accent); }
 .toast.out { opacity: 0; transform: translateY(6px); }
 
-/* ---------- abertura: marcas das IAs com halo orbital ---------- */
-.ai-marks {
-  position: relative;
-  display: flex; justify-content: center; gap: 16px; margin-bottom: 22px;
-  padding: 10px 16px;
-}
-.ai-marks img {
-  width: 50px; height: 50px; border-radius: 14px;
-  border: 1px solid var(--border-strong);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, .38), 0 0 0 1px var(--specular) inset;
-  
-}
-.ai-marks img + img { animation-delay: -2.75s; }
-@keyframes float { 50% { transform: translateY(-7px); } }
 #empty h1 { animation: rise .6s .08s var(--ease) both; }
 #empty p { animation: rise .6s .16s var(--ease) both; }
 
@@ -1450,7 +1430,6 @@ body.resizing-panel iframe { pointer-events: none; }
   position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px;
   border: 2px solid var(--accent); border-radius: 50%; pointer-events: none;
   background: color-mix(in srgb, var(--accent) 25%, transparent);
-  
 }
 .bp-cursor.pop { animation: pop .35s var(--ease); }
 .bp-foot { padding: 8px 12px; border-top: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 75%, transparent); display: grid; gap: 4px; font-size: 12px; color: var(--muted); flex: none; }
