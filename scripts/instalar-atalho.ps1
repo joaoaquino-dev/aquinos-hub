@@ -24,17 +24,45 @@ $g.SmoothingMode = 'AntiAlias'
 $g.PixelOffsetMode = 'HighQuality'
 $g.Clear([System.Drawing.Color]::Transparent)
 
-# Logo (espelha public/icon.svg, viewBox 64 -> 256): tile claro, A preto e cursor em brasa.
-$bgPath = New-RoundedRectPath 0 0 256 256 56
-$g.FillPath((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(236, 236, 238))), $bgPath)
+# Logo (espelha public/icon.svg, viewBox 64 -> 256): bloco escuro chanfrado, A em relevo claro e barra em brasa.
 $k = 4.0
-$aPts = [System.Drawing.PointF[]]@(
-  [System.Drawing.PointF]::new(32 * $k, 12 * $k), [System.Drawing.PointF]::new(51 * $k, 52 * $k), [System.Drawing.PointF]::new(40.5 * $k, 52 * $k),
-  [System.Drawing.PointF]::new(32 * $k, 33.5 * $k), [System.Drawing.PointF]::new(23.5 * $k, 52 * $k), [System.Drawing.PointF]::new(13 * $k, 52 * $k)
+$bgPath = New-RoundedRectPath (2 * $k) (2 * $k) (60 * $k) (60 * $k) (14 * $k)
+$tileBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush (
+  [System.Drawing.PointF]::new(0, 8),
+  [System.Drawing.PointF]::new(0, 248),
+  [System.Drawing.Color]::FromArgb(36, 36, 42),
+  [System.Drawing.Color]::FromArgb(12, 12, 14)
 )
-$g.FillPolygon((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(11, 11, 12))), $aPts)
-$curPath = New-RoundedRectPath (26 * $k) (42 * $k) (12 * $k) (6.5 * $k) (1.5 * $k)
+$g.FillPath($tileBrush, $bgPath)
+$rimBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush (
+  [System.Drawing.PointF]::new(0, 8),
+  [System.Drawing.PointF]::new(0, 248),
+  [System.Drawing.Color]::FromArgb(68, 255, 255, 255),
+  [System.Drawing.Color]::FromArgb(140, 0, 0, 0)
+)
+$rimPen = New-Object System.Drawing.Pen $rimBrush, (1.25 * $k)
+$g.DrawPath($rimPen, $bgPath)
+$innerPath = New-RoundedRectPath (4 * $k) (4 * $k) (56 * $k) (56 * $k) (12 * $k)
+$g.DrawPath((New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(14, 255, 255, 255)), (1 * $k)), $innerPath)
+
+$aPts = [System.Drawing.PointF[]]@(
+  [System.Drawing.PointF]::new(32 * $k, 13 * $k),
+  [System.Drawing.PointF]::new(50 * $k, 50 * $k),
+  [System.Drawing.PointF]::new(40.6 * $k, 50 * $k),
+  [System.Drawing.PointF]::new(32 * $k, 31.4 * $k),
+  [System.Drawing.PointF]::new(23.4 * $k, 50 * $k),
+  [System.Drawing.PointF]::new(14 * $k, 50 * $k)
+)
+$letterBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush (
+  [System.Drawing.PointF]::new(0, 13 * $k),
+  [System.Drawing.PointF]::new(0, 50 * $k),
+  [System.Drawing.Color]::FromArgb(255, 255, 255),
+  [System.Drawing.Color]::FromArgb(207, 207, 214)
+)
+$g.FillPolygon($letterBrush, $aPts)
+$curPath = New-RoundedRectPath (25.5 * $k) (42.5 * $k) (13 * $k) (5.5 * $k) (2 * $k)
 $g.FillPath((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(240, 136, 62))), $curPath)
+$tileBrush.Dispose(); $rimBrush.Dispose(); $rimPen.Dispose(); $letterBrush.Dispose()
 
 # Empacota varios tamanhos (256, 48, 32, 16) no mesmo .ico e tambem salva PNG/ICO em public/ para o modo --app do Chromium
 $public = Join-Path $root 'public'
