@@ -879,6 +879,7 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
 .usage-tips li.usage-note { margin: 0; }
 .usage-note { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
 .usage-note.warn { color: var(--danger); }
+.usage-sample { margin: 6px 0 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--code); color: var(--muted); font-size: 11px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 110px; overflow: auto; }
 .usage-foot { padding-top: 14px; color: var(--muted); font-size: 12px; }
 /* texto em streaming: cada bloco novo aparece suave */
 .body > .fresh { animation: fade .35s ease-out; }

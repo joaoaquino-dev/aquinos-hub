@@ -1009,7 +1009,18 @@ function renderUsage() {
       if (g.tips?.length) sec.append(usageTips(g.tips));
       if (g.note) sec.append(el('p', 'usage-note', `${g.note.replace(/^Models within this group:\s*/, 'Dividem a mesma cota: ')}.`));
     }
-    if (!src.error && !src.groups.some(g => g.windows.length)) sec.append(el('p', 'usage-note', 'O CLI não informou janelas de uso.'));
+    if (!src.error && !src.groups.some(g => g.windows.length)) {
+      if (src.formatChanged) {
+        sec.append(el('p', 'usage-note warn', 'O formato do /usage mudou: não reconheci nenhuma janela.'));
+        if (src.sample) {
+          const pre = el('pre', 'usage-sample mono');
+          pre.textContent = src.sample;
+          sec.append(pre);
+        }
+      } else {
+        sec.append(el('p', 'usage-note', 'O CLI não informou janelas de uso.'));
+      }
+    }
     return sec;
   });
   body.replaceChildren(...sections);
@@ -1033,26 +1044,38 @@ function warnLimits() {
   for (const { key, window: w } of limitAlerts(windows, sent)) {
     sent[key] = { resetsAt: w.resetsAt, at: Date.now() };
     const title = `${w.name}: ${label(w.raw)} em ${Math.round(w.used * 100)}%`;
-    const body = `${resetText(w)}.${w.name === 'Claude' ? ' Dá para continuar a conversa no Antigravity.' : ''}`;
+    const otherLabel = w.name === 'Claude' ? 'Antigravity' : 'Claude';
+    const body = `${resetText(w)}. Dá para continuar a conversa no ${otherLabel}.`;
     if (notifier.isFocused()) toast(`${title}. ${body}`, 'warn');
     else notifier.notify({ event: 'limit', title, body, tag: `limit:${key}`, viewing: false });
   }
   store.set('limitAlerts', sent);
 }
 
-// Claude no limite (≥ 95% de uma janela, ou erro de limite no turno) com ele selecionado: oferece seguir no Antigravity.
+// IA atual no limite (≥ 95% de uma janela, ou erro de limite no turno): oferece seguir na outra IA.
 // A troca mantém o contexto: o servidor repassa o histórico da conversa para a outra IA.
 function syncLimitHint(errorText = '') {
   const hint = $('#limit-hint');
-  const hot = (usage?.claude.groups[0]?.windows || []).filter(w => w.used >= 0.95).sort((a, b) => b.used - a.used)[0];
-  const show = $('#ai').value === 'claude' && (hot || errorText) && state.models.some(m => m.id === 'gemini');
+  const cur = $('#ai').value;
+  const other = cur === 'claude' ? 'gemini' : cur === 'gemini' ? 'claude' : null;
+  if (!other || !state.models.some(m => m.id === other)) { hint.hidden = true; return; }
+  const curName = cur === 'claude' ? 'Claude' : 'Antigravity';
+  const otherName = other === 'claude' ? 'Claude' : 'Antigravity';
+  const windows = (usage?.[cur]?.groups || []).flatMap(g => g.windows || []);
+  const hot = windows.filter(w => w.used >= 0.95).sort((a, b) => b.used - a.used)[0];
+  const show = Boolean(hot || errorText);
   hint.hidden = !show;
   if (!show) return;
-  hint.querySelector('span').textContent = hot ? `Claude em ${Math.round(hot.used * 100)}% · ${label(hot.label)} · ${resetText(hot)}` : 'O Claude atingiu o limite do plano.';
+  hint.dataset.targetAi = other;
+  hint.querySelector('span').textContent = hot
+    ? `${curName} em ${Math.round(hot.used * 100)}% · ${label(hot.label)} · ${resetText(hot)}`
+    : `${curName} atingiu o limite do plano.`;
+  $('#limit-switch').textContent = `Continuar no ${otherName}`;
 }
 $('#limit-switch').onclick = () => {
   const ai = $('#ai');
-  ai.value = 'gemini';
+  const target = $('#limit-hint').dataset.targetAi || (ai.value === 'claude' ? 'gemini' : 'claude');
+  ai.value = target;
   ai.dispatchEvent(new Event('change'));
   $('#input').focus();
 };
@@ -3318,7 +3341,7 @@ async function send(queuedPayload = null, targetConv = null) {
       errored = true;
       a.wrap.classList.add('error');
       a.setText(`${a.text}\n\n**Erro:** ${err.message}`);
-      if (model === 'claude' && /limit|usage/i.test(err.message)) syncLimitHint(err.message);
+      if ((model === 'claude' || model === 'gemini') && /limit|usage|quota|rate.?limit/i.test(err.message)) syncLimitHint(err.message);
       const viewingErr = isViewing();
       if ((!viewingErr || !notifier.isFocused()) && run.convId != null) state.unread.add(run.convId);
       notifier.notify({
