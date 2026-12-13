@@ -24,7 +24,7 @@ test.after(() => {
 
 test('normalizeSettings aplica padrões e rejeita valores inválidos', () => {
   const s = normalizeSettings({ general: { theme: 'invalido', fontSize: 'large', defaultMode: 'turbo' }, browser: { mode: 'window', quality: 'high' } });
-  assert.equal(s.general.theme, 'system');
+  assert.equal(s.general.theme, 'dark');
   assert.equal(s.general.fontSize, 'large');
   assert.equal(s.general.defaultMode, 'turbo');
   assert.equal(s.browser.mode, 'window');

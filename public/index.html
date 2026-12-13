@@ -8,16 +8,11 @@
   <link rel="icon" href="/icon-256.png" type="image/png" sizes="256x256">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="manifest" href="/manifest.json">
-  <meta name="theme-color" content="#07090e">
-  <script>document.documentElement.dataset.theme = localStorage.theme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');</script>
+  <meta name="theme-color" content="#0b0b0c">
+  <script>document.documentElement.dataset.theme = localStorage.theme || 'dark';</script>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <div class="ambient-stage" aria-hidden="true">
-    <div class="aurora aurora-a"></div>
-    <div class="aurora aurora-b"></div>
-    <div class="ambient-grid"></div>
-  </div>
   <aside id="sidebar">
     <div class="side-top">
       <div class="brand"><img src="/icon.svg" alt=""> <span class="brand-name">Aquino <em>Code</em></span></div>
@@ -70,9 +65,11 @@
       </div>
     </nav>
     <div class="side-bottom">
-      <button id="limits" class="limits" type="button" title="Ver uso dos planos">Uso dos planos</button>
-      <button id="open-settings" class="side-btn" type="button"><span data-icon="settings"></span> Configurações</button>
-      <button id="theme" class="side-btn" type="button"><span data-icon="theme"></span> <span id="theme-label">Tema</span></button>
+      <button id="limits" class="limits" type="button" title="Ver uso detalhado dos planos">Uso dos planos</button>
+      <div class="side-foot-row">
+        <button id="open-settings" class="side-btn" type="button"><span data-icon="settings"></span> Configurações</button>
+        <button id="theme" class="icon-btn side-theme-btn" type="button" title="Alternar tema claro/escuro" aria-label="Alternar tema claro/escuro"><span data-icon="theme"></span><span id="theme-label" class="sr-only">Tema</span></button>
+      </div>
     </div>
   </aside>
   <div id="side-backdrop" class="side-backdrop" hidden></div>
@@ -80,24 +77,19 @@
   <main id="main">
     <header id="topbar">
       <button id="menu" class="icon-btn" type="button" title="Alternar barra lateral (Ctrl+B)" aria-label="Alternar barra lateral" aria-expanded="true" aria-controls="sidebar"><span data-icon="sidebar"></span></button>
-      <button id="title" type="button" title="Renomear">Nova conversa</button>
-      <span id="where" class="chip"></span>
+      <div class="topbar-crumb">
+        <span id="where" class="crumb-proj"></span>
+        <span class="crumb-sep" aria-hidden="true">/</span>
+        <button id="title" type="button" title="Renomear conversa">Nova conversa</button>
+      </div>
       <button id="git-chip" class="chip toggle git-chip" type="button" title="Ver status Git e diff local" hidden>
         <span data-icon="fork"></span>
         <span id="git-branch" class="mono"></span>
         <span id="git-dirty" class="git-dirty" hidden></span>
       </button>
+      <span class="grow"></span>
       <span id="totals" class="chip"></span>
       <span id="allow" class="allow-bar"></span>
-      <span class="grow"></span>
-      <button id="compact-conv" class="chip toggle" type="button" title="Resumir conversa e continuar em uma nova com contexto limpo" hidden>
-        <span data-icon="minimize"></span>
-        <span>Resumir</span>
-      </button>
-      <button id="export-md" class="chip toggle" type="button" title="Exportar conversa em Markdown" hidden>
-        <span data-icon="download"></span>
-        <span>Exportar .md</span>
-      </button>
       <button id="artifacts-toggle" class="chip toggle" type="button" title="Abrir painel de artefatos" aria-pressed="false">
         <span data-icon="layers"></span>
         <span>Artefatos</span>
@@ -108,20 +100,29 @@
         <span>Navegador</span>
         <span id="browser-dot" class="bp-dot" hidden></span>
       </button>
+      <div id="topbar-more-wrap" class="topbar-more-wrap" hidden>
+        <button id="topbar-more" class="chip toggle" type="button" title="Mais ações da conversa" aria-label="Mais ações da conversa" aria-haspopup="menu" aria-expanded="false" aria-controls="topbar-more-menu">
+          <span data-icon="more"></span>
+        </button>
+        <div id="topbar-more-menu" class="topbar-more-menu" role="menu" hidden>
+          <button id="compact-conv" class="more-item" type="button" role="menuitem" title="Resumir conversa e continuar em uma nova com contexto limpo" hidden>
+            <span data-icon="minimize"></span>
+            <span>Resumir em nova conversa</span>
+          </button>
+          <button id="export-md" class="more-item" type="button" role="menuitem" title="Exportar conversa em Markdown" hidden>
+            <span data-icon="download"></span>
+            <span>Exportar conversa (.md)</span>
+          </button>
+        </div>
+      </div>
     </header>
 
     <section id="messages" aria-live="polite">
       <div id="empty">
-        <div class="hero-badge"><span class="hero-dot" aria-hidden="true"></span><span class="hero-brand">Aquino Code</span><span class="hero-sep" aria-hidden="true"></span><span class="hero-sub">Workspace local</span></div>
-        <div class="ai-marks" aria-hidden="true"><img src="/ai-claude.svg" alt=""><img src="/ai-gemini.svg" alt=""></div>
         <h1 id="greeting">Olá, João</h1>
-        <p>Converse com o Claude ou o Antigravity. Escolha uma pasta de projeto para eles lerem, editarem arquivos e rodarem comandos, sempre com a sua aprovação.</p>
-        <div id="quick-prompts" class="quick-prompts" aria-label="Sugestões rápidas">
-          <button class="quick-prompt" type="button" data-prompt="Crie uma página HTML interativa e moderna de ">Criar página HTML</button>
-          <button class="quick-prompt" type="button" data-prompt="Revise este código e aponte bugs, melhorias de clareza e performance:\n\n">Revisar código</button>
-          <button class="quick-prompt" type="button" data-prompt="Me explique de forma direta e prática como funciona ">Explicar conceito</button>
-          <button class="quick-prompt" type="button" data-prompt="Monte um plano objetivo passo a passo para ">Montar plano</button>
-        </div>
+        <p>Claude e Antigravity trabalhando na sua pasta, com aprovação a cada ação.</p>
+        <div id="home-projects" hidden></div>
+        <div id="recent" hidden></div>
       </div>
     </section>
 
@@ -155,17 +156,65 @@
       <div id="drop-hint">Solte os arquivos para anexar</div>
       <div id="limit-hint" class="limit-hint" role="status" hidden><span></span><button id="limit-switch" class="btn" type="button">Continuar no Antigravity</button></div>
       <ul id="attachments"></ul>
+      <div id="voice-bar" class="voice-bar" hidden role="status" aria-live="polite">
+        <span class="voice-dot"></span>
+        <span id="voice-status">Ouvindo… fale "vírgula", "ponto final" ou Ctrl+Shift+D para parar</span>
+        <button id="voice-stop" class="voice-stop" type="button">Parar</button>
+      </div>
       <textarea id="input" rows="1" placeholder="Pergunte qualquer coisa..." autocomplete="off"></textarea>
       <div class="composer-bar">
         <label class="icon-btn" title="Anexar arquivos" aria-label="Anexar arquivos"><span data-icon="clip"></span><input id="file" type="file" multiple hidden></label>
-        <button id="mic" class="icon-btn" type="button" title="Ditar por voz" aria-label="Ditar por voz" aria-pressed="false"><span data-icon="mic"></span></button>
-        <select id="project-pick" title="Pasta de trabalho"></select>
+        <button id="mic" class="icon-btn" type="button" title="Ditar por voz (Ctrl+Shift+D)" aria-label="Ditar por voz" aria-pressed="false"><span data-icon="mic"></span></button>
+        <select id="project-pick" title="Pasta de trabalho" hidden></select>
+        <div id="proj-picker" class="composer-picker">
+          <button id="proj-trigger" class="picker-trigger" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="proj-popover" title="Escolher pasta de trabalho">
+            <span data-icon="folder"></span>
+            <span id="proj-trigger-label">Sem pasta</span>
+            <span class="model-trigger-chev" data-icon="chevron"></span>
+          </button>
+          <div id="proj-popover" class="picker-popover picker-left" hidden role="dialog" aria-label="Pasta de trabalho">
+            <div class="mp-head"><span>Pasta de trabalho</span></div>
+            <div id="pp-list" class="pp-list"></div>
+          </div>
+        </div>
         <span id="composer-stats" class="composer-stats" hidden></span>
         <span class="grow"></span>
-        <select id="mode" title="Aprovação de ações"></select>
-        <select id="ai" title="IA"></select>
-        <select id="model" title="Modelo"></select>
-        <select id="effort" title="Raciocínio"></select>
+        <select id="mode" title="Aprovação de ações" hidden></select>
+        <div id="mode-picker" class="composer-picker">
+          <button id="mode-trigger" class="picker-trigger" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="mode-popover" title="Modo de aprovação das ações">
+            <span class="mode-dot" aria-hidden="true"></span>
+            <span id="mode-trigger-label">Pedir aprovação</span>
+            <span class="model-trigger-chev" data-icon="chevron"></span>
+          </button>
+          <div id="mode-popover" class="picker-popover" hidden role="dialog" aria-label="Modo de aprovação">
+            <div class="mp-head"><span>Aprovação de ações</span></div>
+            <div id="mode-list" class="pp-list"></div>
+          </div>
+        </div>
+        <select id="ai" title="IA" hidden></select>
+        <select id="model" title="Modelo" hidden></select>
+        <select id="effort" title="Raciocínio" hidden></select>
+        <div class="model-picker">
+          <button id="model-trigger" class="model-trigger" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="model-popover" title="Escolher IA, modelo e raciocínio (Alt+1 Claude · Alt+2 Antigravity)">
+            <img id="model-trigger-icon" src="/ai-claude.svg" alt="">
+            <span id="model-trigger-label">Claude</span>
+            <span class="model-trigger-chev" data-icon="chevron"></span>
+          </button>
+          <div id="model-popover" class="model-popover" hidden role="dialog" aria-label="Configuração da IA">
+            <div class="mp-sec">
+              <div class="mp-head"><span>Assistente</span><span class="mp-hint">Alt+1 · Alt+2</span></div>
+              <div id="mp-ais" class="mp-grid"></div>
+            </div>
+            <div class="mp-sec">
+              <div class="mp-head"><span>Modelo</span></div>
+              <div id="mp-models" class="mp-pills"></div>
+            </div>
+            <div class="mp-sec">
+              <div class="mp-head"><span>Raciocínio</span></div>
+              <div id="mp-efforts" class="mp-pills"></div>
+            </div>
+          </div>
+        </div>
         <button id="queue-btn" class="btn composer-action" type="button" hidden title="Colocar na fila para enviar ao terminar (Enter)">Na fila</button>
         <button id="steer-btn" class="btn allow composer-action" type="button" hidden title="Enviar agora enquanto a IA executa (Ctrl+Enter)">Enviar agora</button>
         <button id="send" type="submit" aria-label="Enviar"><span data-icon="up"></span></button>
@@ -271,7 +320,9 @@
         <li><span>Nova conversa</span><kbd>Ctrl + Shift + O</kbd></li>
         <li><span>Alternar barra lateral</span><kbd>Ctrl + B</kbd></li>
         <li><span>Biblioteca de artefatos</span><kbd>Ctrl + Shift + A</kbd></li>
-        <li><span>Alternar IA (Claude / Antigravity)</span><kbd>Ctrl + Shift + M</kbd></li>
+        <li><span>Alternar IA (Claude / Antigravity)</span><kbd>Alt + 1 / Alt + 2</kbd></li>
+        <li><span>Próxima IA</span><kbd>Ctrl + Shift + M</kbd></li>
+        <li><span>Ditar por voz</span><kbd>Ctrl + Shift + D</kbd></li>
         <li><span>Buscar nas conversas</span><kbd>Ctrl + K</kbd></li>
         <li><span>Focar campo de mensagem</span><kbd>/</kbd></li>
         <li><span>Histórico de prompts no campo vazio</span><kbd>↑ / ↓</kbd></li>
@@ -285,8 +336,8 @@
       </ul>
     </div>
   </dialog>
-  <dialog id="search" aria-label="Buscar conversas">
-    <input id="search-input" type="search" placeholder="Buscar nas conversas…" autocomplete="off" aria-controls="search-results">
+  <dialog id="search" aria-label="Paleta de comandos e busca">
+    <input id="search-input" type="search" placeholder="Buscar conversas, projetos ou comandos…" autocomplete="off" aria-controls="search-results">
     <ul id="search-results" role="listbox"></ul>
   </dialog>
   <dialog id="artifacts-lib" aria-labelledby="artifacts-lib-title">
@@ -392,6 +443,38 @@
             <span><strong>Conectores da conta claude.ai</strong><small>Gmail, Supabase, Vercel etc. da sua conta. Ligados, custam ~15 mil tokens a mais por chamada. MCPs locais funcionam sempre.</small></span>
             <input id="cfg-claudeAiConnectors" class="switch" type="checkbox">
           </label>
+          <section class="profile-block cfg-sub-block">
+            <div class="profile-head">
+              <div>
+                <h3>Vocabulário do ditado por voz</h3>
+                <p class="import-meta">Corrija palavras ou nomes que o microfone sempre transcreve errado.</p>
+              </div>
+            </div>
+            <div class="ext-row voice-add-row">
+              <input id="cfg-voice-from" type="text" placeholder="O que sai errado (ex.: aqui no code)" maxlength="80" autocomplete="off">
+              <input id="cfg-voice-to" type="text" placeholder="Trocar por (ex.: Aquino Code)" maxlength="80" autocomplete="off">
+              <button id="cfg-voice-add" class="btn" type="button">Adicionar</button>
+            </div>
+            <ul id="cfg-voice-list" class="profile-list"></ul>
+          </section>
+          <section class="profile-block cfg-sub-block">
+            <div class="profile-head">
+              <div>
+                <h3>Acesso remoto pelo celular (Tailscale)</h3>
+                <p id="cfg-remote-status" class="import-meta">Verificando Tailscale…</p>
+              </div>
+              <button id="cfg-remote-refresh" class="btn ghost" type="button">Verificar</button>
+            </div>
+            <label class="notify-row">
+              <span><strong>Permitir acesso pela rede Tailscale</strong><small>Aceita conexões apenas de 127.0.0.1 e da faixa privada do Tailscale (100.64.0.0/10), protegidas por token. Requer reiniciar o Hub.</small></span>
+              <input id="cfg-remote-enabled" class="switch" type="checkbox">
+            </label>
+            <div id="cfg-remote-link-wrap" class="remote-link-wrap" hidden>
+              <input id="cfg-remote-url" type="text" class="mono" readonly>
+              <button id="cfg-remote-copy" class="btn" type="button">Copiar link</button>
+              <button id="cfg-remote-rotate" class="btn ghost" type="button">Novo token</button>
+            </div>
+          </section>
           <section class="cfg-sys" id="cfg-sys-info"></section>
           <div class="cfg-foot">
             <button id="cfg-clear-uploads" class="btn ghost" type="button">Limpar anexos temporários</button>

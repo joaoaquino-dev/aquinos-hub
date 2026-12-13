@@ -4,6 +4,7 @@ import { createQueue } from './queue.js';
 import { exportFilename, formatConversationMarkdown } from './export.js';
 import { normalizeLang, isPreviewable, inferTitle, artifactFilename, buildPreviewSrcdoc } from './artifacts.js';
 import { extractDiffSpec, computeLineDiff } from './diff.js';
+import { dictate } from './voice.js';
 import { parseChoiceMessage, formatChoiceReply } from './choices.js';
 
 const $ = s => document.querySelector(s);
@@ -47,6 +48,7 @@ const ICONS = {
   minimize: '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7"/>',
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   arrowDown: '<path d="M12 5v14M19 12l-7 7-7-7"/>',
+  more: '<circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/>',
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
 const paintIcons = (root = document) => root.querySelectorAll('[data-icon]:empty').forEach(e => { e.innerHTML = icon(e.dataset.icon); });
@@ -144,7 +146,8 @@ if (typeof EventSource !== 'undefined') {
     try {
       const data = JSON.parse(e.data);
       try { window.focus(); } catch {}
-      if (data?.convId != null) openConversation(data.convId);
+      const id = data?.convId != null ? Number(data.convId) : NaN;
+      if (Number.isFinite(id)) openConversation(id);
     } catch {}
   });
 }
@@ -253,10 +256,44 @@ const autoAllowed = (p, id = state.current?.id) => {
   const a = getAllow(id);
   return !p.outside && (a.all || a.tools.includes(toolName(p.name)));
 };
+const MODE_DESC = {
+  default: 'Confirma antes de editar arquivos ou rodar comandos',
+  acceptEdits: 'Aplica edições direto; pede aprovação só para comandos',
+  turbo: 'Executa tudo sem pausar para confirmação',
+  plan: 'Apenas lê e planeja, sem alterar nada',
+};
+function closeComposerPopovers(except = null) {
+  for (const [popSel, trigSel] of [['#model-popover', '#model-trigger'], ['#proj-popover', '#proj-trigger'], ['#mode-popover', '#mode-trigger']]) {
+    const p = $(popSel), t = $(trigSel);
+    if (p && p !== except && !p.hidden) {
+      p.hidden = true;
+      t?.setAttribute('aria-expanded', 'false');
+    }
+  }
+}
 function syncModeUi() {
   const mode = $('#mode');
   if (!mode) return;
-  mode.classList.toggle('turbo', mode.value === 'turbo');
+  const isTurbo = mode.value === 'turbo';
+  mode.classList.toggle('turbo', isTurbo);
+  const trig = $('#mode-trigger');
+  const lbl = $('#mode-trigger-label');
+  if (trig) trig.classList.toggle('turbo', isTurbo);
+  if (lbl) lbl.textContent = mode.options[mode.selectedIndex]?.textContent || 'Pedir aprovação';
+  const list = $('#mode-list');
+  if (list && state.modes?.length) {
+    list.replaceChildren(...state.modes.map(m => {
+      const b = el('button', `pp-item${m.id === mode.value ? ' active' : ''}${m.id === 'turbo' ? ' is-turbo' : ''}`);
+      b.type = 'button';
+      b.append(el('span', 'pp-title', m.name), el('span', 'pp-sub', MODE_DESC[m.id] || ''));
+      b.onclick = () => {
+        mode.value = m.id;
+        mode.dispatchEvent(new Event('change'));
+        closeComposerPopovers();
+      };
+      return b;
+    }));
+  }
   renderAllow();
 }
 function renderAllow() {
@@ -302,7 +339,7 @@ function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
   localStorage.theme = theme;
   $('#theme-label').textContent = theme === 'dark' ? 'Tema claro' : 'Tema escuro';
-  document.querySelector('meta[name=theme-color]').content = theme === 'dark' ? '#0f1115' : '#f7f8fa';
+  document.querySelector('meta[name=theme-color]').content = theme === 'dark' ? '#0b0b0c' : '#f6f6f5';
   if (typeof refreshArtifactPreviewTheme === 'function') refreshArtifactPreviewTheme();
 }
 $('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
@@ -385,7 +422,11 @@ function convItem(c, { showProject = false } = {}) {
   li.innerHTML = `${dot}<span class="label"></span>${projBadge}<span class="tag"></span><span class="actions">${pinBtn}<button class="icon-btn arch" type="button" title="${archTitle}" aria-label="${archTitle}">${icon('archive')}</button><button class="icon-btn ren" type="button" title="Renomear conversa" aria-label="Renomear conversa">${icon('pencil')}</button><button class="icon-btn del" type="button" title="Apagar conversa" aria-label="Apagar conversa">${icon('x')}</button></span>`;
   li.querySelector('.label').textContent = c.title;
   if (projName) li.querySelector('.conv-proj').textContent = projName;
-  li.querySelector('.tag').innerHTML = `<img src="${aiIcon(c.model)}" alt="">`;
+  const aiTag = li.querySelector('.tag');
+  const isGem = c.model === 'gemini';
+  aiTag.className = `tag ai-tag ${isGem ? 'ai-gem' : 'ai-claude'}`;
+  aiTag.title = isGem ? 'Antigravity' : 'Claude';
+  aiTag.innerHTML = `<img src="${aiIcon(c.model)}" alt=""><span>${isGem ? 'AGY' : 'CL'}</span>`;
   li.onclick = () => openConversation(c.id);
   const pinEl = li.querySelector('.pin');
   if (pinEl) {
@@ -551,8 +592,32 @@ function renderSidebar() {
   chatsSec.hidden = filterProjectId != null;
   const looseAll = activeConvs.filter(c => !c.project_id);
   const looseUnpinned = looseAll.filter(c => !c.pinned);
-  chats.replaceChildren(...looseUnpinned.map(c => convItem(c)));
-  if (!chats.children.length) chats.append(el('li', 'empty-note', looseAll.length ? 'Fixadas no topo' : 'Sem conversas soltas'));
+  chats.replaceChildren();
+  if (!looseUnpinned.length) {
+    chats.append(el('li', 'empty-note', looseAll.length ? 'Fixadas no topo' : 'Sem conversas soltas'));
+  } else {
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const dayMs = 86400e3;
+    const bucketOf = c => {
+      const raw = c.updated_at || c.created_at || '';
+      const ts = raw ? new Date(raw.includes('T') ? raw : `${raw.replace(' ', 'T')}Z`).getTime() : 0;
+      if (!ts || Number.isNaN(ts)) return 'Mais antigas';
+      if (ts >= startOfToday) return 'Hoje';
+      if (ts >= startOfToday - dayMs) return 'Ontem';
+      if (ts >= startOfToday - 7 * dayMs) return 'Últimos 7 dias';
+      return 'Mais antigas';
+    };
+    let lastBucket = '';
+    for (const c of looseUnpinned) {
+      const b = bucketOf(c);
+      if (b !== lastBucket) {
+        lastBucket = b;
+        chats.append(el('li', 'side-date-group', b));
+      }
+      chats.append(convItem(c));
+    }
+  }
   for (const [k, list] of [['chats', chats], ['projects', projects]]) {
     const open = k === 'projects' && filterProjectId != null ? true : state[k + 'Open'];
     list.hidden = !open;
@@ -621,8 +686,68 @@ $('#side-filter-clear').onclick = () => {
   renderSidebar();
 };
 
+function renderHomeProjects() {
+  const box = $('#home-projects');
+  if (!box) return;
+  const projs = state.projects.slice(0, 6);
+  box.hidden = !projs.length;
+  if (!projs.length) { box.replaceChildren(); return; }
+  const grid = el('div', 'home-proj-grid');
+  for (const p of projs) {
+    const card = el('button', 'home-proj-card');
+    card.type = 'button';
+    card.title = p.path;
+    const head = el('div', 'home-proj-head');
+    const ico = el('span'); ico.dataset.icon = 'folder';
+    head.append(ico, el('span', 'home-proj-name', p.name));
+    const git = el('div', 'home-proj-git mono', '…');
+    git.dataset.projGit = String(p.id);
+    card.append(head, git);
+    card.onclick = () => {
+      newConversation(p.id);
+      $('#input')?.focus();
+    };
+    grid.append(card);
+  }
+  box.replaceChildren(el('div', 'recent-head', 'Projetos'), grid);
+  paintIcons(box);
+  // Carrega branch/status Git em segundo plano sem travar a abertura
+  for (const p of projs) {
+    api(`/api/projects/${p.id}/git`).then(st => {
+      const slot = box.querySelector(`[data-proj-git="${p.id}"]`);
+      if (!slot) return;
+      if (!st?.isRepo) { slot.textContent = folderBase(p.path); return; }
+      const dirty = st.files?.length || 0;
+      slot.textContent = dirty ? `${st.branch || 'HEAD'} · ${dirty} alt.` : (st.branch || 'HEAD');
+      slot.classList.toggle('is-dirty', dirty > 0);
+    }).catch(() => {
+      const slot = box.querySelector(`[data-proj-git="${p.id}"]`);
+      if (slot) slot.textContent = folderBase(p.path);
+    });
+  }
+}
+
+function renderRecent() {
+  renderHomeProjects();
+  const box = $('#recent');
+  if (!box) return;
+  const items = state.conversations.filter(c => !c.archived).slice(0, 5);
+  box.hidden = !items.length;
+  box.replaceChildren(el('div', 'recent-head', 'Recentes'), ...items.map(c => {
+    const row = el('button', 'recent-row');
+    row.type = 'button';
+    const img = el('img');
+    img.src = aiIcon(c.model);
+    img.alt = '';
+    row.append(img, el('span', 'recent-title', c.title || 'Sem título'), el('span', 'recent-meta', state.projects.find(p => p.id === c.project_id)?.name || 'Solta'));
+    row.onclick = () => openConversation(c.id);
+    return row;
+  }));
+}
+
 async function loadSidebar() {
   [state.projects, state.conversations] = await Promise.all([api('/api/projects'), api('/api/conversations')]);
+  renderRecent();
   if (state.newProjectId && !state.projects.some(p => p.id === state.newProjectId)) state.newProjectId = null;
   renderSidebar();
 }
@@ -896,32 +1021,99 @@ $('#add-project').onclick = async () => {
 // ---------- busca (Ctrl+K) ----------
 {
   const d = $('#search'), input = $('#search-input'), list = $('#search-results');
-  let sel = 0, timer, seq = 0;
-  const items = () => [...list.querySelectorAll('li[data-id]')];
+  let sel = 0, timer, seq = 0, actionsMap = [];
+  const items = () => [...list.querySelectorAll('li[data-idx]')];
   const mark = i => items().forEach((li, j) => li.setAttribute('aria-selected', String(j === i)));
-  const go = id => { d.close(); openConversation(id); };
+  const exec = idx => { const fn = actionsMap[idx]; if (fn) { d.close(); fn(); } };
+
+  function buildCommands() {
+    const curAi = $('#ai')?.value;
+    const cmds = [
+      { title: 'Nova conversa', sub: 'Começar chat limpo', kbd: 'Ctrl+Shift+O', ico: 'plus', run: () => newConversation(state.current ? state.current.project_id : state.newProjectId) },
+      { title: 'Trocar para Claude', sub: curAi === 'claude' ? 'Ativo agora' : 'Alternar assistente', kbd: 'Alt+1', ico: 'code', run: () => { const s = $('#ai'); if (s) { s.value = 'claude'; s.dispatchEvent(new Event('change')); } } },
+      { title: 'Trocar para Antigravity', sub: curAi === 'gemini' ? 'Ativo agora' : 'Alternar assistente', kbd: 'Alt+2', ico: 'code', run: () => { const s = $('#ai'); if (s) { s.value = 'gemini'; s.dispatchEvent(new Event('change')); } } },
+      { title: 'Alternar tema claro / escuro', sub: 'Muda a aparência da interface', kbd: '', ico: 'theme', run: () => $('#theme')?.click() },
+      { title: 'Abrir Configurações', sub: 'Tema, voz, Tailscale e padrões', kbd: '', ico: 'settings', run: () => $('#open-settings')?.click() },
+      { title: 'Ver uso dos planos', sub: 'Cotas do Claude e Antigravity', kbd: '', ico: 'clock', run: () => $('#limits')?.click() },
+      { title: 'Biblioteca de artefatos', sub: 'Ver códigos e previews salvos', kbd: 'Ctrl+Shift+A', ico: 'layers', run: () => $('#open-artifacts')?.click() },
+      { title: 'Navegador ao vivo da IA', sub: 'Abrir ou fechar painel lateral', kbd: '', ico: 'globe', run: () => $('#browser-toggle')?.click() },
+      { title: 'Atalhos de teclado', sub: 'Ver lista completa de atalhos', kbd: '?', ico: 'menu', run: () => { const sd = $('#shortcuts'); if (sd) { paintIcons(sd); sd.showModal(); } } },
+    ];
+    if (state.current?.id && (state.current.messages?.length || 0) >= 2) {
+      cmds.splice(1, 0, { title: 'Resumir conversa atual', sub: 'Continuar em nova conversa com contexto limpo', kbd: '', ico: 'minimize', run: () => compactCurrentConversation() });
+    }
+    if (!$('#git-chip')?.hidden) {
+      cmds.splice(2, 0, { title: 'Ver status Git e diff local', sub: $('#git-branch')?.textContent || 'Repositório atual', kbd: '', ico: 'fork', run: () => $('#git-chip')?.click() });
+    }
+    return cmds;
+  }
+
+  function addSection(title) {
+    const h = el('li', 's-section', title);
+    h.setAttribute('role', 'presentation');
+    list.append(h);
+  }
+  function addRow({ title, sub = '', kbd = '', ico = 'chat', onPick }) {
+    const idx = actionsMap.length;
+    actionsMap.push(onPick);
+    const li = el('li', 's-row');
+    li.dataset.idx = String(idx);
+    li.setAttribute('role', 'option');
+    const ic = el('span', 's-ico'); ic.innerHTML = icon(ico);
+    const body = el('span', 's-body');
+    body.append(el('span', 's-title', title), ...(sub ? [el('span', 's-snippet', sub)] : []));
+    li.append(ic, body, ...(kbd ? [el('kbd', 's-kbd', kbd)] : []));
+    li.onclick = () => exec(idx);
+    list.append(li);
+  }
+
   async function run() {
-    const q = input.value.trim(), my = ++seq;
+    const q = input.value.trim(), ql = q.toLowerCase(), my = ++seq;
     const rows = q ? await api(`/api/search?q=${encodeURIComponent(q)}`).catch(() => []) : [];
-    if (my !== seq) return; // resposta atrasada de uma busca anterior
-    list.replaceChildren(...rows.map(r => {
-      const li = el('li');
-      li.dataset.id = r.id;
-      li.setAttribute('role', 'option');
-      li.append(el('span', 's-title', r.title), ...(r.snippet ? [el('span', 's-snippet', r.snippet)] : []));
-      li.onclick = () => go(r.id);
-      return li;
-    }));
-    if (q && !rows.length) list.append(el('li', 's-empty', 'Nada encontrado'));
+    if (my !== seq) return;
+    list.replaceChildren();
+    actionsMap = [];
+
+    const cmds = buildCommands().filter(c => !ql || c.title.toLowerCase().includes(ql) || c.sub.toLowerCase().includes(ql));
+    if (cmds.length) {
+      addSection('Ações rápidas');
+      for (const c of cmds.slice(0, q ? 5 : 6)) addRow({ title: c.title, sub: c.sub, kbd: c.kbd, ico: c.ico, onPick: c.run });
+    }
+
+    const projs = state.projects.filter(p => !ql || p.name.toLowerCase().includes(ql) || p.path.toLowerCase().includes(ql));
+    if (projs.length && (q || projs.length <= 5)) {
+      addSection('Abrir projeto');
+      for (const p of projs.slice(0, 4)) {
+        addRow({ title: p.name, sub: p.path, ico: 'folder', onPick: () => { newConversation(p.id); $('#input')?.focus(); } });
+      }
+    }
+
+    if (q) {
+      if (rows.length) {
+        addSection('Conversas');
+        for (const r of rows) addRow({ title: r.title, sub: r.snippet || '', ico: 'chat', onPick: () => openConversation(r.id) });
+      }
+    } else {
+      const recent = state.conversations.filter(c => !c.archived).slice(0, 4);
+      if (recent.length) {
+        addSection('Recentes');
+        for (const c of recent) {
+          const pn = state.projects.find(p => p.id === c.project_id)?.name || 'Solta';
+          addRow({ title: c.title || 'Sem título', sub: pn, ico: 'chat', onPick: () => openConversation(c.id) });
+        }
+      }
+    }
+
+    if (!actionsMap.length) list.append(el('li', 's-empty', 'Nada encontrado'));
     sel = 0; mark(0);
   }
-  const open = () => { input.value = ''; list.replaceChildren(); d.showModal(); input.focus(); };
+  const open = () => { input.value = ''; d.showModal(); input.focus(); run(); };
   $('#open-search').onclick = open;
-  input.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 150); };
+  input.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 120); };
   input.onkeydown = e => {
     const n = items().length;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (n) { sel = (sel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; mark(sel); items()[sel].scrollIntoView({ block: 'nearest' }); } }
-    if (e.key === 'Enter' && n) { e.preventDefault(); go(Number(items()[sel].dataset.id)); }
+    if (e.key === 'Enter' && n) { e.preventDefault(); exec(Number(items()[sel].dataset.idx)); }
   };
   d.onclick = e => { if (e.target === d) d.close(); };
   document.addEventListener('keydown', e => {
@@ -962,20 +1154,67 @@ matchMedia('(max-width: 760px)').addEventListener('change', syncSidebarUi);
 // ---------- seletores do composer ----------
 function renderProjectPick() {
   const pick = $('#project-pick');
-  pick.hidden = !!state.current;
+  const wrap = $('#proj-picker');
+  const hide = !!state.current;
+  pick.hidden = true;
+  if (wrap) wrap.hidden = hide;
   pick.replaceChildren(el('option', null, 'Sem pasta'), ...state.projects.map(p => {
-    const o = el('option', null, `📁 ${p.name}`);
+    const o = el('option', null, p.name);
     o.value = p.id;
     return o;
   }));
   pick.firstChild.value = '';
   pick.value = state.newProjectId ?? '';
+
+  const curProj = state.projects.find(p => p.id === state.newProjectId);
+  const lbl = $('#proj-trigger-label');
+  if (lbl) lbl.textContent = curProj ? curProj.name : 'Sem pasta';
+
+  const list = $('#pp-list');
+  if (list) {
+    const opts = [{ id: '', name: 'Sem pasta', path: 'Conversa solta no workspace' }, ...state.projects];
+    const rows = opts.map(p => {
+      const active = String(state.newProjectId ?? '') === String(p.id);
+      const b = el('button', `pp-item${active ? ' active' : ''}`);
+      b.type = 'button';
+      b.append(el('span', 'pp-title', p.name), el('span', 'pp-sub', p.path || ''));
+      b.onclick = () => {
+        pick.value = String(p.id);
+        pick.dispatchEvent(new Event('change'));
+        closeComposerPopovers();
+      };
+      return b;
+    });
+    const addBtn = el('button', 'pp-item pp-add');
+    addBtn.type = 'button';
+    addBtn.innerHTML = `${icon('plus')}<span class="pp-title">Adicionar pasta…</span>`;
+    addBtn.onclick = () => { closeComposerPopovers(); openFolderPicker(); };
+    list.replaceChildren(...rows, addBtn);
+  }
 }
 $('#project-pick').onchange = e => {
   state.newProjectId = e.target.value ? Number(e.target.value) : null;
   store.set('newProjectId', state.newProjectId);
+  renderProjectPick();
   renderHeader();
 };
+
+{
+  for (const [trigSel, popSel] of [['#proj-trigger', '#proj-popover'], ['#mode-trigger', '#mode-popover']]) {
+    const t = $(trigSel), p = $(popSel);
+    if (!t || !p) continue;
+    t.onclick = e => {
+      e.stopPropagation();
+      const willOpen = p.hidden;
+      closeComposerPopovers(p);
+      p.hidden = !willOpen;
+      t.setAttribute('aria-expanded', String(willOpen));
+    };
+    p.onclick = e => e.stopPropagation();
+  }
+  document.addEventListener('click', () => closeComposerPopovers());
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeComposerPopovers(); });
+}
 
 function renderModelPick() {
   const option = (value, text) => { const o = el('option', null, text); o.value = value; return o; };
@@ -988,15 +1227,93 @@ function renderModelPick() {
   // IA → modelos e raciocínio daquela IA (salvos separadamente por IA)
   const ai = $('#ai'), model = $('#model'), effort = $('#effort');
   const effortOpts = [{ id: '', name: 'Raciocínio padrão' }, ...state.efforts];
+  const syncModelPicker = () => {
+    const trig = $('#model-trigger');
+    const pop = $('#model-popover');
+    if (!trig) return;
+    const aiObj = state.models.find(m => m.id === ai.value) || state.models[0];
+    const modOpt = model.options[model.selectedIndex];
+    const effOpt = effort.options[effort.selectedIndex];
+    const modShort = (modOpt?.textContent || '').replace(/^Modelo padrão$/i, 'Padrão').replace(/^Claude\s+/i, '').replace(/^Gemini\s+/i, '');
+    const effShort = effort.value ? (effOpt?.textContent || '').replace(/^Raciocínio\s+/i, '') : '';
+    const iconEl = $('#model-trigger-icon');
+    if (iconEl) iconEl.src = aiIcon(ai.value);
+    const labelEl = $('#model-trigger-label');
+    if (labelEl) {
+      const pieces = [aiObj?.name || ai.value];
+      if (modShort && modShort !== 'Padrão') pieces.push(modShort);
+      if (effShort) pieces.push(effShort);
+      labelEl.textContent = pieces.join(' · ');
+    }
+    if (!pop) return;
+    const aisWrap = $('#mp-ais');
+    const modsWrap = $('#mp-models');
+    const effsWrap = $('#mp-efforts');
+    if (aisWrap) {
+      aisWrap.replaceChildren(...state.models.map((m, idx) => {
+        const b = el('button', `mp-card${m.id === ai.value ? ' active' : ''}`);
+        b.type = 'button';
+        const img = el('img'); img.src = aiIcon(m.id); img.alt = '';
+        b.append(img, el('span', 'mp-card-name', m.name), el('kbd', 'mp-kbd', `Alt+${idx + 1}`));
+        b.onclick = () => {
+          ai.value = m.id;
+          ai.dispatchEvent(new Event('change'));
+        };
+        return b;
+      }));
+    }
+    if (modsWrap) {
+      modsWrap.replaceChildren(...Array.from(model.options).map(o => {
+        const b = el('button', `mp-pill${o.value === model.value ? ' active' : ''}`, o.textContent);
+        b.type = 'button';
+        b.onclick = () => {
+          model.value = o.value;
+          model.dispatchEvent(new Event('change'));
+        };
+        return b;
+      }));
+    }
+    if (effsWrap) {
+      effsWrap.replaceChildren(...Array.from(effort.options).map(o => {
+        const txt = o.value ? o.textContent.replace(/^Raciocínio\s+/i, '') : 'Padrão';
+        const b = el('button', `mp-pill${o.value === effort.value ? ' active' : ''}`, txt);
+        b.type = 'button';
+        b.onclick = () => {
+          effort.value = o.value;
+          effort.dispatchEvent(new Event('change'));
+        };
+        return b;
+      }));
+    }
+  };
+  window.__syncModelPicker = syncModelPicker;
+
   const fillForAi = () => {
     fill(model, state.models.find(m => m.id === ai.value).variants, `model:${ai.value}`, '');
     const defEffort = ai.value === 'gemini' ? 'medium' : (state.settings?.general?.defaultEffort || '');
     fill(effort, effortOpts, `effort:${ai.value}`, defEffort);
+    model.onchange = () => { store.set(`model:${ai.value}`, model.value); syncModelPicker(); };
+    effort.onchange = () => { store.set(`effort:${ai.value}`, effort.value); syncModelPicker(); };
+    syncModelPicker();
   };
   fill(ai, state.models, 'ai', 'claude');
   ai.onchange = () => { store.set('ai', ai.value); fillForAi(); syncLimitHint(); };
   fillForAi();
   syncLimitHint();
+
+  const trig = $('#model-trigger');
+  const pop = $('#model-popover');
+  if (trig && pop) {
+    trig.onclick = e => {
+      e.stopPropagation();
+      const willOpen = pop.hidden;
+      closeComposerPopovers(pop);
+      pop.hidden = !willOpen;
+      trig.setAttribute('aria-expanded', String(willOpen));
+      if (willOpen) syncModelPicker();
+    };
+    pop.onclick = e => e.stopPropagation();
+  }
   const mode = $('#mode');
   mode.replaceChildren(...state.modes.map(m => { const o = el('option', null, m.name); o.value = m.id; return o; }));
   mode.value = store.get('mode', state.settings?.general?.defaultMode || 'default');
@@ -1054,8 +1371,33 @@ function renderUsage() {
   const claude = usage?.claude.groups[0]?.windows || [];
   const gem = usage?.gemini.groups.find(g => /gemini/i.test(g.group))?.windows || [];
   const pct = w => `${Math.round(w.used * 100)}%`;
-  const parts = [claude[0] && `Claude ${pct(claude[0])}`, gem.find(w => w.label.includes('5h')) && `Antigravity ${pct(gem.find(w => w.label.includes('5h')))}`].filter(Boolean);
-  $('#limits').textContent = usage ? (parts.length ? `Uso · ${parts.join(' · ')}` : 'Uso dos planos') : 'Uso dos planos…';
+  const limBtn = $('#limits');
+  if (limBtn) {
+    const gem5h = gem.find(w => w.label.includes('5h')) || gem[0];
+    const bars = [
+      claude[0] && { name: 'Claude', w: claude[0] },
+      gem5h && { name: 'AGY', w: gem5h },
+    ].filter(Boolean);
+    if (!usage) {
+      limBtn.textContent = 'Uso dos planos…';
+    } else if (!bars.length) {
+      limBtn.textContent = 'Uso dos planos';
+    } else {
+      limBtn.replaceChildren(...bars.map(({ name, w }) => {
+        const val = Math.max(0, Math.min(100, Math.round(w.used * 100)));
+        const lvl = w.used >= 0.9 ? 'hot' : w.used >= 0.7 ? 'warm' : '';
+        const item = el('span', 'lim-item');
+        const head = el('span', 'lim-head');
+        head.append(el('span', 'lim-name', name), el('span', `lim-pct ${lvl}`, `${val}%`));
+        const track = el('span', 'lim-track');
+        const fillEl = el('i', `lim-fill ${lvl}`);
+        fillEl.style.width = `${val}%`;
+        track.append(fillEl);
+        item.append(head, track);
+        return item;
+      }));
+    }
+  }
 
   const body = $('#usage-body');
   if (!usage) { body.replaceChildren(el('p', 'usage-note', 'Consultando os CLIs…')); return; }
@@ -1499,6 +1841,8 @@ async function loadSettingsUi() {
     $('#cfg-systemPrompt').value = a.systemPrompt || '';
     $('#cfg-showTokens').checked = a.showTokens !== false;
     $('#cfg-claudeAiConnectors').checked = !!a.claudeAiConnectors;
+    renderVoiceReplacements(state.settings?.voice?.replacements || []);
+    loadRemoteStatus();
 
     $('#cfg-b-enabled').checked = b.enabled !== false;
     $('#cfg-b-autoOpenPanel').checked = b.autoOpenPanel !== false;
@@ -1546,6 +1890,112 @@ $('#cfg-save-general').onclick = async () => {
     toast('Configurações salvas!');
   } catch (err) { toast(err.message, 'error'); }
 };
+
+// ---------- vocabulário editável do ditado por voz ----------
+function renderVoiceReplacements(list = []) {
+  const ul = $('#cfg-voice-list');
+  if (!ul) return;
+  if (!list.length) {
+    ul.replaceChildren(el('li', 'empty-note', 'Nenhuma substituição personalizada ainda.'));
+    return;
+  }
+  ul.replaceChildren(...list.map((item, idx) => {
+    const li = el('li', 'profile-item');
+    const txt = el('span', 'profile-item-text');
+    const fromEl = el('code', 'mono', item.from);
+    const arrow = el('span', 'voice-arrow', ' → ');
+    const toEl = el('strong', '', item.to);
+    txt.append(fromEl, arrow, toEl);
+    const del = el('button', 'icon-btn');
+    del.type = 'button';
+    del.title = 'Remover regra';
+    del.setAttribute('aria-label', 'Remover regra');
+    del.innerHTML = icon('x');
+    del.onclick = async () => {
+      const next = (state.settings?.voice?.replacements || []).filter((_, i) => i !== idx);
+      try {
+        const saved = await postJson('/api/settings', { voice: { replacements: next } }, 'PATCH');
+        applySettings(saved);
+        renderVoiceReplacements(saved.voice?.replacements || []);
+      } catch (err) { toast(err.message, 'error'); }
+    };
+    li.append(txt, del);
+    return li;
+  }));
+}
+
+{
+  const addVoice = async () => {
+    const fromIn = $('#cfg-voice-from'), toIn = $('#cfg-voice-to');
+    const from = fromIn?.value.trim(), to = toIn?.value.trim();
+    if (!from || !to) return toast('Preencha o termo errado e a correção.', 'warn');
+    const cur = state.settings?.voice?.replacements || [];
+    const next = [...cur.filter(r => r.from.toLowerCase() !== from.toLowerCase()), { from, to }];
+    try {
+      const saved = await postJson('/api/settings', { voice: { replacements: next } }, 'PATCH');
+      applySettings(saved);
+      renderVoiceReplacements(saved.voice?.replacements || []);
+      fromIn.value = ''; toIn.value = ''; fromIn.focus();
+      toast('Regra de ditado salva!');
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  const addBtn = $('#cfg-voice-add');
+  if (addBtn) addBtn.onclick = addVoice;
+  $('#cfg-voice-to')?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addVoice(); } });
+}
+
+// ---------- acesso remoto via Tailscale ----------
+async function loadRemoteStatus() {
+  const statusEl = $('#cfg-remote-status');
+  const toggleEl = $('#cfg-remote-enabled');
+  const wrapEl = $('#cfg-remote-link-wrap');
+  const urlEl = $('#cfg-remote-url');
+  if (!statusEl) return;
+  try {
+    const st = await api('/api/remote/status');
+    if (toggleEl) toggleEl.checked = !!st.enabled;
+    if (!st.installed) {
+      statusEl.textContent = 'Tailscale não encontrado neste PC. Instale em tailscale.com para acessar pelo celular.';
+    } else if (!st.running || !st.ip) {
+      statusEl.textContent = 'Tailscale instalado, mas desconectado. Entre na sua conta no Tailscale.';
+    } else {
+      statusEl.textContent = st.active
+        ? `Ativo no Tailscale (${st.ip}${st.dnsName ? ` · ${st.dnsName}` : ''})`
+        : `Tailscale pronto (${st.ip}). ${st.enabled ? 'Reinicie o Hub para ativar.' : 'Desligado.'}`;
+    }
+    if (wrapEl && urlEl) {
+      wrapEl.hidden = !(st.enabled && st.url);
+      if (st.url) urlEl.value = st.url;
+    }
+  } catch {
+    statusEl.textContent = 'Não foi possível verificar o status do Tailscale.';
+  }
+}
+
+$('#cfg-remote-refresh')?.addEventListener('click', () => loadRemoteStatus());
+$('#cfg-remote-enabled')?.addEventListener('change', async e => {
+  try {
+    const st = await postJson('/api/remote/config', { enabled: e.target.checked });
+    loadRemoteStatus();
+    toast(st.enabled ? 'Acesso Tailscale salvo. Reinicie o Hub (Ctrl+R) para aplicar.' : 'Acesso Tailscale desativado. Reinicie o Hub (Ctrl+R).');
+  } catch (err) {
+    e.target.checked = !e.target.checked;
+    toast(err.message, 'error');
+  }
+});
+$('#cfg-remote-copy')?.addEventListener('click', async () => {
+  const v = $('#cfg-remote-url')?.value;
+  if (!v) return;
+  try { await navigator.clipboard.writeText(v); toast('Link copiado! Abra no navegador do celular com Tailscale ligado.'); }
+  catch { toast('Não foi possível copiar automaticamente.', 'warn'); }
+});
+$('#cfg-remote-rotate')?.addEventListener('click', async () => {
+  try {
+    await postJson('/api/remote/config', { rotateToken: true });
+    await loadRemoteStatus();
+    toast('Novo token gerado! Copie o novo link para o celular.');
+  } catch (err) { toast(err.message, 'error'); }
+});
 
 $('#cfg-save-browser').onclick = async () => {
   try {
@@ -2430,6 +2880,8 @@ function renderHeader() {
   if (expBtn) expBtn.hidden = !(c?.id && c.messages?.length);
   const compBtn = $('#compact-conv');
   if (compBtn) compBtn.hidden = !(c?.id && (c.messages?.length || 0) >= 2 && !currentRun());
+  const moreWrap = $('#topbar-more-wrap');
+  if (moreWrap) moreWrap.hidden = Boolean(expBtn?.hidden && compBtn?.hidden);
   refreshGitChip();
   updateDocumentTitle();
 }
@@ -3938,70 +4390,139 @@ $('#composer').onsubmit = e => {
   }
 };
 
-// ---------- ditado por voz (Web Speech API nativa) ----------
+// ---------- ditado por voz (Web Speech API nativa + pós-processamento em voice.js) ----------
 let speechRec = null;
 let dictating = false;
+let dictCleanup = null;
+
+function setMicState(on) {
+  const mic = $('#mic');
+  if (!mic) return;
+  mic.classList.toggle('recording', on);
+  mic.setAttribute('aria-pressed', String(on));
+  mic.title = mic.ariaLabel = on ? 'Parar ditado (Ctrl+Shift+D)' : 'Ditar por voz (Ctrl+Shift+D)';
+  const bar = $('#voice-bar');
+  if (bar) bar.hidden = !on;
+}
 
 function stopDictation() {
   if (!dictating && !speechRec) return;
   dictating = false;
-  try { speechRec?.stop(); } catch {}
+  const rec = speechRec;
   speechRec = null;
-  const mic = $('#mic');
-  if (mic) {
-    mic.classList.remove('recording');
-    mic.setAttribute('aria-pressed', 'false');
-    mic.title = mic.ariaLabel = 'Ditar por voz';
-  }
+  dictCleanup?.();
+  dictCleanup = null;
+  try { rec?.stop(); } catch {}
+  setMicState(false);
+}
+
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+function toggleDictation() {
+  if (!SpeechRec) return;
+  if (dictating) { stopDictation(); return; }
+  const input = $('#input');
+  // O texto é montado como antes + ditado + depois, então o ditado entra no cursor, não só no fim.
+  let before = input.value.slice(0, input.selectionStart ?? input.value.length);
+  let after = input.value.slice(input.selectionEnd ?? input.value.length);
+  let committed = '';
+  let lastWritten = input.value;
+  let quickEnds = 0;
+
+  const voiceReps = () => state.settings?.voice?.replacements || [];
+  const paint = interimText => {
+    const live = interimText ? dictate(before + committed, interimText, voiceReps()) : '';
+    const dictated = committed + live;
+    lastWritten = before + dictated + after;
+    input.value = lastWritten;
+    const pos = (before + dictated).length;
+    input.setSelectionRange(pos, pos);
+    autosize();
+    updateComposerActions();
+  };
+  // Se a pessoa digitar ou mover o cursor durante o ditado, o ponto de inserção é refeito dali.
+  const onUserEdit = () => {
+    if (input.value === lastWritten) return;
+    before = input.value.slice(0, input.selectionStart);
+    after = input.value.slice(input.selectionEnd);
+    committed = '';
+    lastWritten = input.value;
+  };
+  input.addEventListener('input', onUserEdit);
+  dictCleanup = () => input.removeEventListener('input', onUserEdit);
+
+  const begin = () => {
+    const rec = new SpeechRec();
+    rec.lang = 'pt-BR';
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    speechRec = rec;
+    let gotResult = false;
+    const startedAt = Date.now();
+
+    rec.onresult = e => {
+      if (!dictating && input.value !== lastWritten) return;
+      gotResult = true;
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const piece = e.results[i][0]?.transcript || '';
+        if (e.results[i].isFinal) committed += dictate(before + committed, piece, voiceReps());
+        else interim += piece;
+      }
+      paint(interim);
+    };
+    rec.onerror = e => {
+      if (e.error === 'no-speech' || e.error === 'aborted') return;
+      const msg = {
+        'not-allowed': 'Permissão do microfone bloqueada no navegador.',
+        'service-not-allowed': 'Permissão do microfone bloqueada no navegador.',
+        'audio-capture': 'Nenhum microfone encontrado.',
+        network: 'O ditado usa o serviço de voz do navegador e precisa de internet.',
+      }[e.error] || `Ditado por voz: ${e.error}`;
+      toast(msg, 'error');
+      finish();
+    };
+    // O navegador encerra a sessão sozinho (silêncio, limite de tempo). Enquanto o ditado estiver ligado, reabre.
+    rec.onend = () => {
+      if (speechRec !== rec) return;
+      quickEnds = !gotResult && Date.now() - startedAt < 1500 ? quickEnds + 1 : 0;
+      if (!dictating || quickEnds >= 3) { finish(); return; }
+      try { begin(); } catch { finish(); }
+    };
+    rec.start();
+  };
+  const finish = () => {
+    paint('');
+    stopDictation();
+  };
+
+  dictating = true;
+  setMicState(true);
+  try { begin(); input.focus(); }
+  catch (err) { finish(); toast(err.message || 'Não foi possível iniciar o microfone.', 'error'); }
 }
 
 {
-  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   const mic = $('#mic');
-  if (mic && !SpeechRec) {
-    mic.hidden = true;
-  } else if (mic) {
-    mic.onclick = () => {
-      if (dictating) { stopDictation(); return; }
-      const input = $('#input');
-      const rec = new SpeechRec();
-      rec.lang = 'pt-BR';
-      rec.continuous = true;
-      rec.interimResults = true;
-      const baseText = input.value;
-      const sep = baseText && !/\s$/.test(baseText) ? ' ' : '';
-      let finalText = '';
-      speechRec = rec;
-      dictating = true;
-      mic.classList.add('recording');
-      mic.setAttribute('aria-pressed', 'true');
-      mic.title = mic.ariaLabel = 'Parar ditado por voz';
+  if (mic && !SpeechRec) mic.hidden = true;
+  else if (mic) { setMicState(false); mic.onclick = toggleDictation; }
+  const vStop = $('#voice-stop');
+  if (vStop) vStop.onclick = () => stopDictation();
 
-      rec.onresult = e => {
-        let interim = '';
-        for (let i = e.resultIndex; i < e.results.length; i++) {
-          const piece = e.results[i][0]?.transcript || '';
-          if (e.results[i].isFinal) finalText += piece;
-          else interim += piece;
-        }
-        input.value = `${baseText}${sep}${finalText}${interim}`;
-        autosize();
-        updateComposerActions();
-      };
-      rec.onerror = e => {
-        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-          toast('Permissão do microfone bloqueada no navegador.', 'error');
-        } else if (e.error === 'audio-capture') {
-          toast('Nenhum microfone encontrado.', 'error');
-        } else if (e.error !== 'no-speech' && e.error !== 'aborted') {
-          toast(`Ditado por voz: ${e.error}`, 'error');
-        }
-        stopDictation();
-      };
-      rec.onend = () => { if (speechRec === rec) stopDictation(); };
-      try { rec.start(); input.focus(); }
-      catch (err) { stopDictation(); toast(err.message || 'Não foi possível iniciar o microfone.', 'error'); }
+  // Menu de ações secundárias no topo (...)
+  const moreBtn = $('#topbar-more');
+  const moreMenu = $('#topbar-more-menu');
+  if (moreBtn && moreMenu) {
+    const closeMore = () => { moreMenu.hidden = true; moreBtn.setAttribute('aria-expanded', 'false'); };
+    moreBtn.onclick = e => {
+      e.stopPropagation();
+      const willOpen = moreMenu.hidden;
+      moreMenu.hidden = !willOpen;
+      moreBtn.setAttribute('aria-expanded', String(willOpen));
     };
+    moreMenu.onclick = e => { if (e.target.closest('button')) closeMore(); };
+    document.addEventListener('click', () => { if (!moreMenu.hidden) closeMore(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !moreMenu.hidden) closeMore(); });
   }
 }
 
@@ -4019,6 +4540,11 @@ function stopDictation() {
   const anyDialogOpen = () => Boolean(document.querySelector('dialog[open]'));
 
   document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      toggleDictation();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
       e.preventDefault();
       toggleSidebar();
@@ -4027,6 +4553,25 @@ function stopDictation() {
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') {
       e.preventDefault();
       $('#open-artifacts')?.click();
+      return;
+    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === '1' || e.key === '2')) {
+      const targetId = e.key === '1' ? 'claude' : 'gemini';
+      const aiSel = $('#ai');
+      if (aiSel && Array.from(aiSel.options).some(o => o.value === targetId)) {
+        e.preventDefault();
+        if (aiSel.value !== targetId) {
+          aiSel.value = targetId;
+          aiSel.dispatchEvent(new Event('change'));
+        }
+        const trig = $('#model-trigger');
+        if (trig) {
+          trig.classList.remove('flash');
+          void trig.offsetWidth;
+          trig.classList.add('flash');
+        }
+        toast(`IA ativa: ${targetId === 'claude' ? 'Claude' : 'Antigravity'}`);
+      }
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'm') {
@@ -4375,20 +4920,6 @@ const composer = $('#composer');
 composer.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); composer.classList.add('dragging'); } });
 composer.addEventListener('dragleave', e => { if (!composer.contains(e.relatedTarget)) composer.classList.remove('dragging'); });
 composer.addEventListener('drop', e => { e.preventDefault(); composer.classList.remove('dragging'); attach([...e.dataTransfer.files]); });
-
-// Luz especular sutil seguindo o ponteiro no composer e nos cartões (respeita reduced-motion)
-if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-  const bindSpotlight = el => {
-    if (!el) return;
-    el.addEventListener('pointermove', e => {
-      const r = el.getBoundingClientRect();
-      el.style.setProperty('--mx', `${Math.round(e.clientX - r.left)}px`);
-      el.style.setProperty('--my', `${Math.round(e.clientY - r.top)}px`);
-    }, { passive: true });
-  };
-  bindSpotlight(composer);
-  document.querySelectorAll('.import-card').forEach(bindSpotlight);
-}
 
 // Copiar blocos de código e abrir artefatos
 $('#messages').addEventListener('click', async e => {

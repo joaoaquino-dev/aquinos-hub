@@ -8,6 +8,7 @@ export function createWinNotifier({
   platform = process.platform,
   dataDir,
   publicDir,
+  port = 3777,
   scriptPath = join(import.meta.dirname, '..', 'scripts', 'notify-helper.ps1'),
   onClick = () => {},
   spawnFn = spawn,
@@ -20,6 +21,7 @@ export function createWinNotifier({
 
   function resolveIconPath() {
     const candidates = [
+      publicDir && join(publicDir, 'icon-256.png'),
       dataDir && join(dataDir, 'aquinos-hub.ico'),
       publicDir && join(publicDir, 'favicon.ico'),
     ].filter(Boolean);
@@ -39,6 +41,7 @@ export function createWinNotifier({
       '-STA',
       '-File', scriptPath,
       '-ProfileDir', profileDir,
+      '-Port', String(port),
     ];
     if (iconPath) args.push('-IconPath', iconPath);
 
@@ -91,8 +94,8 @@ export function createWinNotifier({
     }
   }
 
-  function notify({ id = null, title = 'Aquino Code', body = '', convId = null } = {}) {
-    return send({ type: 'notify', id, title: String(title || 'Aquino Code'), body: String(body || ''), convId });
+  function notify({ id = null, title = 'Aquino Code', body = '', convId = null, port: targetPort = null } = {}) {
+    return send({ type: 'notify', id, title: String(title || 'Aquino Code'), body: String(body || ''), convId, port: targetPort ?? port });
   }
 
   function focus() {
@@ -115,5 +118,9 @@ export function createWinNotifier({
     }, 600).unref?.();
   }
 
-  return { isSupported, notify, focus, dismiss, close };
+  function warmup() {
+    return Boolean(ensureProcess());
+  }
+
+  return { isSupported, warmup, notify, focus, dismiss, close };
 }

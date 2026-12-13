@@ -21,7 +21,7 @@ export const STREAM_QUALITIES = {
 export const DEFAULT_SETTINGS = {
   general: {
     userName: 'João',
-    theme: 'system', // 'system' | 'dark' | 'light'
+    theme: 'dark', // 'system' | 'dark' | 'light'
     density: 'normal', // 'normal' | 'compact'
     fontSize: 'medium', // 'small' | 'medium' | 'large'
     sendKey: 'enter', // 'enter' | 'ctrl-enter'
@@ -43,6 +43,13 @@ export const DEFAULT_SETTINGS = {
     systemPrompt: '',
     showTokens: true,
     claudeAiConnectors: false, // conectores da conta claude.ai custam ~15 mil tokens por chamada
+  },
+  voice: {
+    replacements: [],
+  },
+  remote: {
+    enabled: false,
+    token: '',
   },
   slashCommands: [],
 };
@@ -74,10 +81,30 @@ export function normalizeSlashCommands(list) {
   return out;
 }
 
+export function normalizeVoiceReplacements(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const from = String(item.from || '').trim().slice(0, 80);
+    const to = String(item.to || '').trim().slice(0, 80);
+    if (!from || !to) continue;
+    const key = from.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ from, to });
+    if (out.length >= 80) break;
+  }
+  return out;
+}
+
 export function normalizeSettings(raw = {}) {
   const g = raw?.general || {};
   const b = raw?.browser || {};
   const a = raw?.agent || {};
+  const v = raw?.voice || {};
+  const r = raw?.remote || {};
   return {
     general: {
       userName: str(g.userName, DEFAULT_SETTINGS.general.userName, 60).trim() || DEFAULT_SETTINGS.general.userName,
@@ -104,6 +131,13 @@ export function normalizeSettings(raw = {}) {
       showTokens: bool(a.showTokens, DEFAULT_SETTINGS.agent.showTokens),
       claudeAiConnectors: bool(a.claudeAiConnectors, DEFAULT_SETTINGS.agent.claudeAiConnectors),
     },
+    voice: {
+      replacements: normalizeVoiceReplacements(v.replacements),
+    },
+    remote: {
+      enabled: bool(r.enabled, DEFAULT_SETTINGS.remote.enabled),
+      token: str(r.token, DEFAULT_SETTINGS.remote.token, 128).trim(),
+    },
     slashCommands: normalizeSlashCommands(raw?.slashCommands),
   };
 }
@@ -127,6 +161,8 @@ export async function updateSettings(patch = {}) {
     general: { ...cur.general, ...(patch.general || {}) },
     browser: { ...cur.browser, ...(patch.browser || {}) },
     agent: { ...cur.agent, ...(patch.agent || {}) },
+    voice: { ...cur.voice, ...(patch.voice || {}) },
+    remote: { ...cur.remote, ...(patch.remote || {}) },
     slashCommands: patch.slashCommands !== undefined ? patch.slashCommands : cur.slashCommands,
   });
   cached = merged;

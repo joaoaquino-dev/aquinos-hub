@@ -1,30 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#131c2b"/>
-      <stop offset="55%" stop-color="#0a0f18"/>
-      <stop offset="100%" stop-color="#070a10"/>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#222227"/>
+      <stop offset="100%" stop-color="#0d0d0f"/>
     </linearGradient>
-    <radialGradient id="glow" cx="28%" cy="22%" r="72%">
-      <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.34"/>
-      <stop offset="60%" stop-color="#6366f1" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#070a10" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="mark" x1="18%" y1="12%" x2="86%" y2="90%">
-      <stop offset="0%" stop-color="#5eead4"/>
-      <stop offset="55%" stop-color="#2dd4bf"/>
-      <stop offset="100%" stop-color="#818cf8"/>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.45"/>
     </linearGradient>
-    <linearGradient id="rim" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#5eead4" stop-opacity="0.55"/>
-      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.1"/>
-      <stop offset="100%" stop-color="#818cf8" stop-opacity="0.4"/>
+    <linearGradient id="letter" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#cfcfd6"/>
     </linearGradient>
   </defs>
-  <rect width="64" height="64" rx="16" fill="url(#bg)"/>
-  <rect width="64" height="64" rx="16" fill="url(#glow)"/>
-  <rect x="1" y="1" width="62" height="62" rx="15" fill="none" stroke="url(#rim)" stroke-width="1.5"/>
-  <path d="M18 46 32 16l14 30" fill="none" stroke="url(#mark)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M23.5 36.5 32 32l8.5 4.5" fill="none" stroke="#e2f8f5" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="32" cy="45.5" r="2.6" fill="#5eead4"/>
+  <rect x="1" y="1" width="62" height="62" rx="15" fill="url(#tile)" stroke="url(#rim)" stroke-width="1.5"/>
+  <rect x="3.5" y="3.5" width="57" height="57" rx="12.5" fill="none" stroke="#ffffff" stroke-opacity="0.04" stroke-width="1"/>
+  <path d="M32 13L50 50H40.6L32 31.4L23.4 50H14L32 13Z" fill="url(#letter)"/>
+  <rect x="25.5" y="42.5" width="13" height="5.5" rx="2" fill="#f0883e"/>
 </svg>

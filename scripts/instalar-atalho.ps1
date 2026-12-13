@@ -24,81 +24,45 @@ $g.SmoothingMode = 'AntiAlias'
 $g.PixelOffsetMode = 'HighQuality'
 $g.Clear([System.Drawing.Color]::Transparent)
 
-$bgPath = New-RoundedRectPath 0 0 256 256 64
-$bgBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush ([System.Drawing.PointF]::new(0, 0)), ([System.Drawing.PointF]::new(256, 256)), ([System.Drawing.Color]::FromArgb(19, 28, 43)), ([System.Drawing.Color]::FromArgb(7, 10, 16))
-$bgBlend = New-Object System.Drawing.Drawing2D.ColorBlend 3
-$bgBlend.Positions = [single[]]@(0.0, 0.55, 1.0)
-$bgBlend.Colors = [System.Drawing.Color[]]@(
-  [System.Drawing.Color]::FromArgb(19, 28, 43),
-  [System.Drawing.Color]::FromArgb(10, 15, 24),
-  [System.Drawing.Color]::FromArgb(7, 10, 16)
+# Logo (espelha public/icon.svg, viewBox 64 -> 256): bloco escuro chanfrado, A em relevo claro e barra em brasa.
+$k = 4.0
+$bgPath = New-RoundedRectPath (2 * $k) (2 * $k) (60 * $k) (60 * $k) (14 * $k)
+$tileBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush (
+  [System.Drawing.PointF]::new(0, 8),
+  [System.Drawing.PointF]::new(0, 248),
+  [System.Drawing.Color]::FromArgb(36, 36, 42),
+  [System.Drawing.Color]::FromArgb(12, 12, 14)
 )
-$bgBrush.InterpolationColors = $bgBlend
-$g.FillPath($bgBrush, $bgPath)
-
-# Glow radial (cx=28%, cy=22%, r=72%) recortado no retangulo arredondado
-$state = $g.Save()
-$g.SetClip($bgPath)
-$glowPath = New-Object System.Drawing.Drawing2D.GraphicsPath
-$cx = 256 * 0.28; $cy = 256 * 0.22; $gr = 256 * 0.72
-$glowPath.AddEllipse([float]($cx - $gr), [float]($cy - $gr), [float]($gr * 2), [float]($gr * 2))
-$glowBrush = New-Object System.Drawing.Drawing2D.PathGradientBrush $glowPath
-$glowBrush.CenterPoint = [System.Drawing.PointF]::new($cx, $cy)
-$glowBlend = New-Object System.Drawing.Drawing2D.ColorBlend 3
-$glowBlend.Positions = [single[]]@(0.0, 0.4, 1.0)
-$glowBlend.Colors = [System.Drawing.Color[]]@(
-  [System.Drawing.Color]::FromArgb(0, 7, 10, 16),
-  [System.Drawing.Color]::FromArgb(36, 99, 102, 241),
-  [System.Drawing.Color]::FromArgb(87, 45, 212, 191)
+$g.FillPath($tileBrush, $bgPath)
+$rimBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush (
+  [System.Drawing.PointF]::new(0, 8),
+  [System.Drawing.PointF]::new(0, 248),
+  [System.Drawing.Color]::FromArgb(68, 255, 255, 255),
+  [System.Drawing.Color]::FromArgb(140, 0, 0, 0)
 )
-$glowBrush.InterpolationColors = $glowBlend
-$g.FillPath($glowBrush, $glowPath)
-$g.Restore($state)
+$rimPen = New-Object System.Drawing.Pen $rimBrush, (1.25 * $k)
+$g.DrawPath($rimPen, $bgPath)
+$innerPath = New-RoundedRectPath (4 * $k) (4 * $k) (56 * $k) (56 * $k) (12 * $k)
+$g.DrawPath((New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(14, 255, 255, 255)), (1 * $k)), $innerPath)
 
-# Borda luminosa (rim)
-$rimPath = New-RoundedRectPath 4 4 248 248 60
-$rimBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush ([System.Drawing.PointF]::new(0, 0)), ([System.Drawing.PointF]::new(256, 256)), ([System.Drawing.Color]::FromArgb(140, 94, 234, 212)), ([System.Drawing.Color]::FromArgb(102, 129, 140, 248))
-$rimBlend = New-Object System.Drawing.Drawing2D.ColorBlend 3
-$rimBlend.Positions = [single[]]@(0.0, 0.5, 1.0)
-$rimBlend.Colors = [System.Drawing.Color[]]@(
-  [System.Drawing.Color]::FromArgb(140, 94, 234, 212),
-  [System.Drawing.Color]::FromArgb(26, 255, 255, 255),
-  [System.Drawing.Color]::FromArgb(102, 129, 140, 248)
+$aPts = [System.Drawing.PointF[]]@(
+  [System.Drawing.PointF]::new(32 * $k, 13 * $k),
+  [System.Drawing.PointF]::new(50 * $k, 50 * $k),
+  [System.Drawing.PointF]::new(40.6 * $k, 50 * $k),
+  [System.Drawing.PointF]::new(32 * $k, 31.4 * $k),
+  [System.Drawing.PointF]::new(23.4 * $k, 50 * $k),
+  [System.Drawing.PointF]::new(14 * $k, 50 * $k)
 )
-$rimBrush.InterpolationColors = $rimBlend
-$rimPen = New-Object System.Drawing.Pen $rimBrush, 6.0
-$g.DrawPath($rimPen, $rimPath)
-
-# Marca principal "A" com gradiente
-$markBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush ([System.Drawing.PointF]::new(46.08, 30.72)), ([System.Drawing.PointF]::new(220.16, 230.4)), ([System.Drawing.Color]::FromArgb(94, 234, 212)), ([System.Drawing.Color]::FromArgb(129, 140, 248))
-$markBlend = New-Object System.Drawing.Drawing2D.ColorBlend 3
-$markBlend.Positions = [single[]]@(0.0, 0.55, 1.0)
-$markBlend.Colors = [System.Drawing.Color[]]@(
-  [System.Drawing.Color]::FromArgb(94, 234, 212),
-  [System.Drawing.Color]::FromArgb(45, 212, 191),
-  [System.Drawing.Color]::FromArgb(129, 140, 248)
+$letterBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush (
+  [System.Drawing.PointF]::new(0, 13 * $k),
+  [System.Drawing.PointF]::new(0, 50 * $k),
+  [System.Drawing.Color]::FromArgb(255, 255, 255),
+  [System.Drawing.Color]::FromArgb(207, 207, 214)
 )
-$markBrush.InterpolationColors = $markBlend
-$markPen = New-Object System.Drawing.Pen $markBrush, 20.8
-$markPen.StartCap = $markPen.EndCap = 'Round'; $markPen.LineJoin = 'Round'
-$g.DrawLines($markPen, [System.Drawing.PointF[]]@(
-  [System.Drawing.PointF]::new(72, 184),
-  [System.Drawing.PointF]::new(128, 64),
-  [System.Drawing.PointF]::new(184, 184)
-))
-
-# Chevron interno
-$crossPen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(226, 248, 245)), 14.4
-$crossPen.StartCap = $crossPen.EndCap = 'Round'; $crossPen.LineJoin = 'Round'
-$g.DrawLines($crossPen, [System.Drawing.PointF[]]@(
-  [System.Drawing.PointF]::new(94, 146),
-  [System.Drawing.PointF]::new(128, 128),
-  [System.Drawing.PointF]::new(162, 146)
-))
-
-# Ponto inferior
-$dotBrush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(94, 234, 212))
-$g.FillEllipse($dotBrush, 117.6, 171.6, 20.8, 20.8)
+$g.FillPolygon($letterBrush, $aPts)
+$curPath = New-RoundedRectPath (25.5 * $k) (42.5 * $k) (13 * $k) (5.5 * $k) (2 * $k)
+$g.FillPath((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(240, 136, 62))), $curPath)
+$tileBrush.Dispose(); $rimBrush.Dispose(); $rimPen.Dispose(); $letterBrush.Dispose()
 
 # Empacota varios tamanhos (256, 48, 32, 16) no mesmo .ico e tambem salva PNG/ICO em public/ para o modo --app do Chromium
 $public = Join-Path $root 'public'
