@@ -26,6 +26,19 @@
       <button id="open-artifacts" class="side-btn" type="button"><span data-icon="layers"></span> Artefatos</button>
     </div>
     <nav class="side-scroll">
+      <div id="side-filter" class="side-filter" hidden>
+        <select id="side-project-filter" aria-label="Filtrar barra lateral por projeto"></select>
+        <button id="side-filter-clear" class="icon-btn" type="button" title="Mostrar todos os projetos" aria-label="Mostrar todos os projetos" hidden><span data-icon="x"></span></button>
+      </div>
+      <div id="pinned-section" class="side-section archived-section" hidden>
+        <div class="side-label">
+          <button id="pinned-toggle" class="archived-toggle" type="button" aria-expanded="true" aria-controls="pinned-chats">
+            <span class="archived-chev" data-icon="chevron"></span>
+            <span class="archived-title"><span data-icon="pin"></span> Fixadas <span id="pinned-count" class="archived-count">0</span></span>
+          </button>
+        </div>
+        <ul id="pinned-chats"></ul>
+      </div>
       <div id="projects-section" class="side-section archived-section">
         <div class="side-label">
           <button id="projects-toggle" class="archived-toggle" type="button" aria-expanded="true" aria-controls="projects">

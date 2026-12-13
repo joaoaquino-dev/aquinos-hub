@@ -77,6 +77,8 @@ const state = {
   newProjectId: store.get('newProjectId', null), // pasta escolhida para a próxima conversa nova
   closed: new Set(store.get('closedProjects', [])),
   archivedOpen: store.get('archivedOpen', false),
+  pinnedOpen: store.get('pinnedOpen', true),
+  sideFilter: store.get('sideFilter', 'all'),
   chatsOpen: store.get('chatsOpen', true),
   projectsOpen: store.get('projectsOpen', true),
   attachments: [],         // [{name, path?, loading}]
@@ -354,7 +356,7 @@ function bindConvDropZone(zone, targetProjectId) {
   };
 }
 
-function convItem(c) {
+function convItem(c, { showProject = false } = {}) {
   const run = state.runs.get(c.id);
   const unread = !run && state.unread.has(c.id);
   const archived = !!c.archived;
@@ -378,8 +380,11 @@ function convItem(c) {
     : unread ? '<span class="dot unread" title="Nova resposta"></span>' : '';
   const pinBtn = archived ? '' : `<button class="icon-btn pin${c.pinned ? ' on' : ''}" type="button" title="${c.pinned ? 'Desafixar' : 'Fixar no topo'}" aria-label="${c.pinned ? 'Desafixar' : 'Fixar no topo'}">${icon('pin')}</button>`;
   const archTitle = archived ? 'Desarquivar conversa' : 'Arquivar conversa';
-  li.innerHTML = `${dot}<span class="label"></span><span class="tag"></span><span class="actions">${pinBtn}<button class="icon-btn arch" type="button" title="${archTitle}" aria-label="${archTitle}">${icon('archive')}</button><button class="icon-btn ren" type="button" title="Renomear conversa" aria-label="Renomear conversa">${icon('pencil')}</button><button class="icon-btn del" type="button" title="Apagar conversa" aria-label="Apagar conversa">${icon('x')}</button></span>`;
+  const projName = showProject && c.project_id ? state.projects.find(p => p.id === c.project_id)?.name : '';
+  const projBadge = projName ? '<span class="conv-proj"></span>' : '';
+  li.innerHTML = `${dot}<span class="label"></span>${projBadge}<span class="tag"></span><span class="actions">${pinBtn}<button class="icon-btn arch" type="button" title="${archTitle}" aria-label="${archTitle}">${icon('archive')}</button><button class="icon-btn ren" type="button" title="Renomear conversa" aria-label="Renomear conversa">${icon('pencil')}</button><button class="icon-btn del" type="button" title="Apagar conversa" aria-label="Apagar conversa">${icon('x')}</button></span>`;
   li.querySelector('.label').textContent = c.title;
+  if (projName) li.querySelector('.conv-proj').textContent = projName;
   li.querySelector('.tag').innerHTML = `<img src="${aiIcon(c.model)}" alt="">`;
   li.onclick = () => openConversation(c.id);
   const pinEl = li.querySelector('.pin');
@@ -424,19 +429,64 @@ function convItem(c) {
 }
 
 function renderSidebar() {
+  let filterProjectId = null;
+  if (typeof state.sideFilter === 'string' && state.sideFilter.startsWith('p:')) {
+    const id = Number(state.sideFilter.slice(2));
+    if (state.projects.some(p => p.id === id)) filterProjectId = id;
+    else { state.sideFilter = 'all'; store.set('sideFilter', 'all'); }
+  } else if (state.sideFilter !== 'all' && state.sideFilter !== 'loose') {
+    state.sideFilter = 'all';
+  }
+  const filterWrap = $('#side-filter');
+  const filterSel = $('#side-project-filter');
+  if (filterWrap && filterSel) {
+    filterWrap.hidden = state.projects.length === 0;
+    const opts = [
+      new Option('Todos os projetos', 'all'),
+      ...state.projects.map(p => new Option(p.name, `p:${p.id}`)),
+      new Option('Só conversas soltas', 'loose'),
+    ];
+    filterSel.replaceChildren(...opts);
+    filterSel.value = state.sideFilter;
+    $('#side-filter-clear').hidden = state.sideFilter === 'all';
+  }
+  const matchesFilter = c => {
+    if (state.sideFilter === 'all') return true;
+    if (state.sideFilter === 'loose') return !c.project_id;
+    return c.project_id === filterProjectId;
+  };
+
+  const activeConvs = state.conversations.filter(c => !c.archived);
+  const archivedConvs = state.conversations.filter(c => c.archived && matchesFilter(c));
+  const pinnedConvs = activeConvs.filter(c => c.pinned && matchesFilter(c));
+
+  const pinnedSec = $('#pinned-section');
+  if (pinnedSec) {
+    pinnedSec.hidden = pinnedConvs.length === 0;
+    pinnedSec.classList.toggle('open', state.pinnedOpen);
+    $('#pinned-count').textContent = String(pinnedConvs.length);
+    $('#pinned-toggle').setAttribute('aria-expanded', String(state.pinnedOpen));
+    const pinnedList = $('#pinned-chats');
+    pinnedList.hidden = !state.pinnedOpen;
+    pinnedList.replaceChildren(...pinnedConvs.map(c => convItem(c, { showProject: state.sideFilter === 'all' })));
+  }
+
+  const projectsSec = $('#projects-section');
   const projects = $('#projects');
   projects.replaceChildren();
-  const activeConvs = state.conversations.filter(c => !c.archived);
-  const archivedConvs = state.conversations.filter(c => c.archived);
-  for (const p of state.projects) {
-    const convs = activeConvs.filter(c => c.project_id === p.id);
+  projectsSec.hidden = state.sideFilter === 'loose';
+  const visibleProjects = filterProjectId != null ? state.projects.filter(p => p.id === filterProjectId) : state.projects;
+  for (const p of visibleProjects) {
+    const allProjConvs = activeConvs.filter(c => c.project_id === p.id);
+    const convs = allProjConvs.filter(c => !c.pinned);
     const attn = projectAttention({
       projectId: p.id,
-      convIds: convs.map(c => c.id),
+      convIds: allProjConvs.map(c => c.id),
       runs: state.runs,
       unread: state.unread,
     });
-    const li = el('li', `project${state.closed.has(p.id) ? ' closed' : ''}`);
+    const isClosed = filterProjectId === p.id ? false : state.closed.has(p.id);
+    const li = el('li', `project${isClosed ? ' closed' : ''}`);
     const row = el('div', `item${attn?.kind === 'needs-perm' ? ' needs-perm' : ''}${attn?.kind === 'running' ? ' running' : ''}`);
     row.title = p.path;
     const dot = attn
@@ -489,20 +539,25 @@ function renderSidebar() {
     };
     const list = el('ul');
     convs.forEach(c => list.append(convItem(c)));
-    if (!convs.length) list.append(el('li', 'empty-note', 'Nenhuma conversa ainda'));
+    if (!convs.length) list.append(el('li', 'empty-note', allProjConvs.length ? 'Fixadas no topo' : 'Nenhuma conversa ainda'));
     li.append(row, list);
     bindConvDropZone(li, p.id);
     projects.append(li);
   }
   if (!state.projects.length) projects.append(el('li', 'empty-note', 'Adicione uma pasta para trabalhar nela'));
 
+  const chatsSec = $('#chats-section');
   const chats = $('#chats');
-  chats.replaceChildren(...activeConvs.filter(c => !c.project_id).map(convItem));
-  if (!chats.children.length) chats.append(el('li', 'empty-note', 'Sem conversas soltas'));
+  chatsSec.hidden = filterProjectId != null;
+  const looseAll = activeConvs.filter(c => !c.project_id);
+  const looseUnpinned = looseAll.filter(c => !c.pinned);
+  chats.replaceChildren(...looseUnpinned.map(c => convItem(c)));
+  if (!chats.children.length) chats.append(el('li', 'empty-note', looseAll.length ? 'Fixadas no topo' : 'Sem conversas soltas'));
   for (const [k, list] of [['chats', chats], ['projects', projects]]) {
-    list.hidden = !state[k + 'Open'];
-    $(`#${k}-section`).classList.toggle('open', state[k + 'Open']);
-    $(`#${k}-toggle`).setAttribute('aria-expanded', String(state[k + 'Open']));
+    const open = k === 'projects' && filterProjectId != null ? true : state[k + 'Open'];
+    list.hidden = !open;
+    $(`#${k}-section`).classList.toggle('open', open);
+    $(`#${k}-toggle`).setAttribute('aria-expanded', String(open));
   }
   bindConvDropZone(chats.closest('.side-section'), null);
 
@@ -514,7 +569,7 @@ function renderSidebar() {
     $('#archived-toggle').setAttribute('aria-expanded', String(state.archivedOpen));
     const archList = $('#archived-chats');
     archList.hidden = !state.archivedOpen;
-    archList.replaceChildren(...archivedConvs.map(convItem));
+    archList.replaceChildren(...archivedConvs.map(c => convItem(c)));
   }
 
   paintIcons($('#sidebar'));
@@ -548,6 +603,21 @@ document.addEventListener('keydown', async e => {
 $('#archived-toggle').onclick = () => {
   state.archivedOpen = !state.archivedOpen;
   store.set('archivedOpen', state.archivedOpen);
+  renderSidebar();
+};
+$('#pinned-toggle').onclick = () => {
+  state.pinnedOpen = !state.pinnedOpen;
+  store.set('pinnedOpen', state.pinnedOpen);
+  renderSidebar();
+};
+$('#side-project-filter').onchange = e => {
+  state.sideFilter = e.target.value;
+  store.set('sideFilter', state.sideFilter);
+  renderSidebar();
+};
+$('#side-filter-clear').onclick = () => {
+  state.sideFilter = 'all';
+  store.set('sideFilter', 'all');
   renderSidebar();
 };
 
