@@ -139,7 +139,7 @@ try {
   while (Get-HubBrowser) {
     Start-Sleep -Seconds 2
     if (Test-Hub) { $falhas = 0 } else { $falhas++ }
-    if ($falhas -ge 2) { Start-HubServer; $falhas = 0 }
+    if ($falhas -ge 4) { Start-HubServer; $falhas = 0 }
   }
 
   # So derruba o servidor que o atalho subiu; um `npm start` aberto no terminal fica em paz.
