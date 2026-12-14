@@ -32,6 +32,14 @@ db.exec(`
     model TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
+  CREATE TABLE IF NOT EXISTS duels (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+    prompt TEXT NOT NULL,
+    winner_model TEXT NOT NULL,
+    loser_model TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
 `);
 // Bancos de versões anteriores
 const addColumn = (table, col, type) => {
@@ -45,6 +53,8 @@ addColumn('conversations', 'source', 'TEXT');
 addColumn('conversations', 'source_id', 'TEXT');
 addColumn('conversations', 'pinned', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('conversations', 'archived', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('conversations', 'parent_id', 'INTEGER REFERENCES conversations(id) ON DELETE SET NULL');
+addColumn('conversations', 'parent_message_id', 'INTEGER');
 addColumn('messages', 'tools', 'TEXT'); // JSON: ações que o agente fez naquela resposta
 addColumn('messages', 'meta', 'TEXT'); // JSON: modelo que respondeu e tokens gastos
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_source ON conversations(source, source_id) WHERE source IS NOT NULL AND source_id IS NOT NULL');
@@ -67,8 +77,18 @@ const s = {
   lastMessagesOfConv: db.prepare(`SELECT id, role, content, model, tools, meta, created_at
     FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 4`),
   removeProject: db.prepare('DELETE FROM projects WHERE id = ?'),
-  list: db.prepare('SELECT id, title, model, project_id, pinned, archived, updated_at FROM conversations ORDER BY pinned DESC, updated_at DESC, id DESC'),
+  list: db.prepare('SELECT id, title, model, project_id, pinned, archived, parent_id, updated_at FROM conversations ORDER BY pinned DESC, updated_at DESC, id DESC'),
   get: db.prepare('SELECT * FROM conversations WHERE id = ?'),
+  childrenOf: db.prepare('SELECT id, title, model, parent_id, parent_message_id, updated_at FROM conversations WHERE parent_id = ? ORDER BY id'),
+  recordDuel: db.prepare('INSERT INTO duels (project_id, prompt, winner_model, loser_model) VALUES (?, ?, ?, ?)'),
+  duelStats: db.prepare('SELECT winner_model, COUNT(*) AS wins FROM duels GROUP BY winner_model'),
+  recentDuels: db.prepare('SELECT id, project_id, prompt, winner_model, loser_model, created_at FROM duels ORDER BY id DESC LIMIT 10'),
+  projectToolMessages: db.prepare(`SELECT m.id, m.conversation_id, m.model, m.tools, c.title,
+      (SELECT u.content FROM messages u WHERE u.conversation_id = m.conversation_id AND u.role = 'user' AND u.id < m.id ORDER BY u.id DESC LIMIT 1) AS prompt
+    FROM messages m
+    JOIN conversations c ON c.id = m.conversation_id
+    WHERE c.project_id = ? AND m.role = 'assistant' AND m.tools IS NOT NULL
+    ORDER BY m.id DESC LIMIT 80`),
   bySource: db.prepare('SELECT id FROM conversations WHERE source = ? AND source_id = ?'),
   byClaudeSession: db.prepare('SELECT id FROM conversations WHERE claude_session = ?'),
   byGeminiSession: db.prepare('SELECT id FROM conversations WHERE gemini_session = ?'),
@@ -195,6 +215,92 @@ export const addMessage = (id, role, content, model = null, tools = null, meta =
   Number(s.addMessage.run(id, role, content, model, tools?.length ? JSON.stringify(tools) : null, meta ? JSON.stringify(meta) : null).lastInsertRowid);
 export const deleteConversation = id => s.remove.run(id).changes > 0;
 
+export function recordDuel({ projectId = null, prompt, winnerModel, loserModel }) {
+  return Number(s.recordDuel.run(projectId, String(prompt || '').slice(0, 1000), winnerModel, loserModel).lastInsertRowid);
+}
+
+export function getDuelStats() {
+  const rows = s.duelStats.all();
+  const wins = { claude: 0, gemini: 0 };
+  let total = 0;
+  for (const r of rows) {
+    if (r.winner_model === 'claude' || r.winner_model === 'gemini') wins[r.winner_model] = Number(r.wins);
+    total += Number(r.wins);
+  }
+  return { total, wins, recent: s.recentDuels.all() };
+}
+
+export function getConversationTree(convId) {
+  let root = s.get.get(convId);
+  if (!root) return null;
+  const seen = new Set([root.id]);
+  while (root.parent_id && !seen.has(root.parent_id)) {
+    const up = s.get.get(root.parent_id);
+    if (!up) break;
+    seen.add(up.id);
+    root = up;
+  }
+  const nodes = [];
+  const queue = [{ id: root.id, depth: 0 }];
+  const visited = new Set();
+  while (queue.length && nodes.length < 40) {
+    const { id, depth } = queue.shift();
+    if (visited.has(id)) continue;
+    visited.add(id);
+    const c = s.get.get(id);
+    if (!c) continue;
+    nodes.push({
+      id: c.id,
+      title: c.title,
+      model: c.model,
+      parentId: c.parent_id || null,
+      updatedAt: c.updated_at,
+      depth,
+      current: c.id === convId,
+    });
+    for (const ch of s.childrenOf.all(c.id)) {
+      queue.push({ id: ch.id, depth: depth + 1 });
+    }
+  }
+  return { rootId: root.id, currentId: convId, nodes };
+}
+
+export function findAgentEditsForFile(projectId, relPath) {
+  if (!projectId || !relPath) return [];
+  const norm = String(relPath).replaceAll('\\', '/').toLowerCase();
+  const rows = s.projectToolMessages.all(projectId);
+  const out = [];
+  for (const r of rows) {
+    let tools = [];
+    try { tools = JSON.parse(r.tools); } catch { continue; }
+    const snippets = [];
+    for (const t of tools) {
+      const inp = t?.input || {};
+      const fp = String(inp.file_path || inp.path || inp.Path || inp.TargetFile || '').replaceAll('\\', '/').toLowerCase();
+      if (!fp || (!fp.endsWith(norm) && fp !== norm)) continue;
+      if (typeof inp.new_string === 'string') snippets.push(inp.new_string);
+      if (typeof inp.Replacement === 'string') snippets.push(inp.Replacement);
+      if (typeof inp.content === 'string') snippets.push(inp.content);
+      if (typeof inp.Content === 'string') snippets.push(inp.Content);
+      const list = Array.isArray(inp.edits) ? inp.edits : Array.isArray(inp.Edits) ? inp.Edits : [];
+      for (const ed of list) {
+        if (typeof ed?.new_string === 'string') snippets.push(ed.new_string);
+        if (typeof ed?.Replacement === 'string') snippets.push(ed.Replacement);
+      }
+    }
+    if (snippets.length) {
+      out.push({
+        model: r.model || 'claude',
+        convId: r.conversation_id,
+        title: r.title,
+        prompt: String(r.prompt || '').replace(/\s+/g, ' ').trim().slice(0, 140),
+        snippets,
+      });
+    }
+  }
+  return out;
+}
+
 // Rebobina a conversa para editar uma mensagem do usuário: atualiza o texto, apaga tudo depois e zera as sessões dos CLIs.
 export function rewindForEdit(conversationId, messageId, content) {
   db.exec('BEGIN');
@@ -241,6 +347,7 @@ export function forkConversation(conversationId, upToMessageId) {
     const baseTitle = conv.title.endsWith(suffix) ? conv.title.slice(0, -suffix.length) : conv.title;
     const newTitle = `${baseTitle.slice(0, 120 - suffix.length)}${suffix}`;
     const newId = Number(s.create.run(newTitle, conv.model, conv.project_id).lastInsertRowid);
+    db.prepare('UPDATE conversations SET parent_id = ?, parent_message_id = ? WHERE id = ?').run(conversationId, upToMessageId, newId);
     const msgs = s.messages.all(conversationId).filter(m => m.id <= upToMessageId);
     for (const m of msgs) {
       s.addImportedMessage.run(newId, m.role, m.content, m.model, m.tools, m.meta, m.created_at);

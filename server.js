@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url';
 import * as db from './src/db.js';
 import { listFolders, listProjectFiles } from './src/fs.js';
 import { getGitStatus, getGitDiff, createCheckpoint, restoreCheckpoint } from './src/git.js';
+import { createReplayRecorder, listReplays, readReplay, exportReplayHtml } from './src/replay.js';
+import { getRepoTree, getSessionChanges, revertProjectFile, getFileProvenance } from './src/radar.js';
+import { runBlindDuel, pickDuelWinner, cancelDuel } from './src/duel.js';
 import { getUsage, invalidateUsage } from './src/usage.js';
 import { scanLocalSources, importClaudeCode, importClaudeExport, importAntigravity, importGeminiTakeout } from './src/importer.js';
 import { MODELS, MODES, EFFORTS, isModel, isVariant, isMode, isEffort, run, scopeTitle } from './src/models.js';
@@ -178,15 +181,31 @@ async function streamTurn({
   runEntry.attachClient(res, 0);
 
   let hasCheckpoint = false;
+  let checkpointObj = null;
   if (projectId && mode !== 'plan' && userMessageId) {
     const cp = await createCheckpoint(cwd).catch(() => null);
     if (cp) {
       hasCheckpoint = true;
+      checkpointObj = cp;
       const existingMsg = db.getMessage(id, userMessageId);
       const prevMeta = existingMsg?.meta ? JSON.parse(existingMsg.meta) : {};
       db.updateMessageMeta(id, userMessageId, { ...prevMeta, checkpoint: cp });
     }
   }
+
+  const recorder = createReplayRecorder({
+    conversationId: id,
+    runId,
+    model,
+    title: initialTitle,
+    prompt: rawMessage,
+    checkpoint: checkpointObj,
+  });
+  const origEmit = runEntry.emit;
+  runEntry.emit = (ev, data) => {
+    recorder.record(ev, data);
+    origEmit(ev, data);
+  };
 
   runEntry.emit('start', {
     conversationId: id,
@@ -260,13 +279,16 @@ async function streamTurn({
         runEntry.emit('title', { conversationId: id, title: smartTitle });
       }
     }
-    runEntry.emit('end', { conversationId: id, assistantMessageId });
+    runEntry.emit('end', { conversationId: id, assistantMessageId, replayId: recorder.id });
+    recorder.finish('done');
     runEntry.finish('done');
   } catch (err) {
     if (!runEntry.abort.signal.aborted) {
       runEntry.emit('error', { message: err.message });
+      recorder.finish('error');
       runEntry.finish('error');
     } else {
+      recorder.finish('aborted');
       runEntry.finish('aborted');
     }
   } finally {
@@ -844,6 +866,108 @@ export function createServer() {
         } catch (err) {
           return json(res, 400, { error: err.message });
         }
+      }
+      const projRadar = pathname.match(/^\/api\/projects\/(\d+)\/radar$/);
+      if (projRadar && method === 'GET') {
+        const p = db.getProject(Number(projRadar[1]));
+        if (!p) return json(res, 404, { error: 'projeto não encontrado' });
+        return json(res, 200, await getRepoTree(p.path));
+      }
+      const projChanges = pathname.match(/^\/api\/projects\/(\d+)\/changes$/);
+      if (projChanges && method === 'GET') {
+        const p = db.getProject(Number(projChanges[1]));
+        if (!p) return json(res, 404, { error: 'projeto não encontrado' });
+        return json(res, 200, await getSessionChanges(p.path));
+      }
+      const projRevert = pathname.match(/^\/api\/projects\/(\d+)\/revert$/);
+      if (projRevert && method === 'POST') {
+        const p = db.getProject(Number(projRevert[1]));
+        if (!p) return json(res, 404, { error: 'projeto não encontrado' });
+        const { file } = await readJson(req);
+        const r = await revertProjectFile(p.path, file);
+        return r.ok ? json(res, 200, r) : json(res, 400, { error: r.error });
+      }
+      const projProv = pathname.match(/^\/api\/projects\/(\d+)\/provenance$/);
+      if (projProv && method === 'GET') {
+        const p = db.getProject(Number(projProv[1]));
+        if (!p) return json(res, 404, { error: 'projeto não encontrado' });
+        const file = searchParams.get('file') || '';
+        if (!file) return json(res, 400, { error: 'arquivo obrigatório' });
+        try {
+          const agentEdits = db.findAgentEditsForFile(p.id, file);
+          const lines = await getFileProvenance(p.path, file, agentEdits);
+          return json(res, 200, { file, lines });
+        } catch (err) {
+          return json(res, 400, { error: err.message });
+        }
+      }
+      const convTree = pathname.match(/^\/api\/conversations\/(\d+)\/tree$/);
+      if (convTree && method === 'GET') {
+        const tree = db.getConversationTree(Number(convTree[1]));
+        return tree ? json(res, 200, tree) : json(res, 404, { error: 'conversa não encontrada' });
+      }
+      if (method === 'GET' && pathname === '/api/replays') {
+        const cid = searchParams.has('conversationId') ? Number(searchParams.get('conversationId')) : null;
+        return json(res, 200, listReplays(Number.isFinite(cid) ? cid : null));
+      }
+      const replayHtml = pathname.match(/^\/api\/replays\/([a-z0-9_-]+)\/html$/i);
+      if (replayHtml && method === 'GET') {
+        const rep = readReplay(replayHtml[1]);
+        if (!rep) return json(res, 404, { error: 'replay não encontrado' });
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Disposition': `attachment; filename="replay-${rep.id}.html"`,
+        });
+        return res.end(exportReplayHtml(rep));
+      }
+      const replayGet = pathname.match(/^\/api\/replays\/([a-z0-9_-]+)$/i);
+      if (replayGet && method === 'GET') {
+        const rep = readReplay(replayGet[1]);
+        return rep ? json(res, 200, rep) : json(res, 404, { error: 'replay não encontrado' });
+      }
+      if (method === 'GET' && pathname === '/api/duels/stats') {
+        return json(res, 200, db.getDuelStats());
+      }
+      if (method === 'POST' && pathname === '/api/duels/start') {
+        const body = await readJson(req);
+        const projId = Number(body.projectId);
+        const prompt = String(body.prompt || '').trim();
+        const p = db.getProject(projId);
+        if (!p) return json(res, 404, { error: 'projeto não encontrado' });
+        if (!prompt) return json(res, 400, { error: 'informe a tarefa do duelo' });
+        try {
+          const result = await runBlindDuel({
+            projectId: p.id,
+            cwd: p.path,
+            prompt,
+            checkCmd: p.check_cmd || '',
+            runModel: run,
+          });
+          return json(res, 200, result);
+        } catch (err) {
+          return json(res, 400, { error: err.message });
+        }
+      }
+      const duelPick = pathname.match(/^\/api\/duels\/([0-9a-f-]{36})\/pick$/i);
+      if (duelPick && method === 'POST') {
+        const { choice } = await readJson(req);
+        try {
+          const resPick = await pickDuelWinner(duelPick[1], choice);
+          db.recordDuel({
+            projectId: resPick.projectId,
+            prompt: resPick.prompt,
+            winnerModel: resPick.winnerModel,
+            loserModel: resPick.loserModel,
+          });
+          return json(res, 200, { ...resPick, stats: db.getDuelStats() });
+        } catch (err) {
+          return json(res, 400, { error: err.message });
+        }
+      }
+      const duelCancel = pathname.match(/^\/api\/duels\/([0-9a-f-]{36})\/cancel$/i);
+      if (duelCancel && method === 'POST') {
+        await cancelDuel(duelCancel[1]);
+        return json(res, 200, { ok: true });
       }
       const uploadImg = pathname.match(/^\/api\/uploads\/([0-9a-f-]{36})\/([^/]+)$/i);
       if (uploadImg && method === 'GET') {
