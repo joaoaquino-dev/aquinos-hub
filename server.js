@@ -216,6 +216,7 @@ async function streamTurn({
     const sysPrompt = cfg.agent.systemPrompt?.trim();
     const projPrompt = projectInstructions?.trim();
     const prefixParts = [];
+    if (!session) prefixParts.push(`[Regras do Aquino Code]\n${HUB_GUARD}`);
     if (!session && sysPrompt) prefixParts.push(`[Instruções do usuário]\n${sysPrompt}`);
     if (!session && projPrompt) prefixParts.push(`[Instruções do projeto]\n${projPrompt}`);
     const finalMessage = prefixParts.length ? `${prefixParts.join('\n\n')}\n\n${text}` : text;
@@ -1029,6 +1030,9 @@ export function createServer() {
 
 const RESTART_CODE = 75;
 
+// O servidor do Aquino Code é um processo node.exe: matar node por nome derruba o app e todas as conversas.
+const HUB_GUARD = 'Nunca encerre processos por nome (taskkill /IM node.exe, Stop-Process -Name node, pkill node), pois isso derruba o Aquino Code. Encerre só pelo PID do processo que você mesmo iniciou (taskkill /PID <pid> /F).';
+
 // Mata os CLIs em execução (taskkill da árvore é assíncrono, daí a espera) antes de sair, para não deixar órfãos.
 function exitClean(code) {
   winNotifier.close();
@@ -1046,6 +1050,9 @@ if (isMain && !process.send) {
   process.on('SIGINT', () => {}); // o filho recebe o Ctrl+C e encerra sozinho
 } else if (isMain) {
   process.on('disconnect', () => exitClean(0));
+  // Registra a causa no server.err.log; erro assíncrono solto não deve derrubar as conversas em andamento.
+  process.on('unhandledRejection', err => console.error(`[${new Date().toISOString()}] unhandledRejection:`, err));
+  process.on('uncaughtException', err => { console.error(`[${new Date().toISOString()}] uncaughtException:`, err); exitClean(1); });
   const startupSettings = await getSettings();
   remoteActive = Boolean(startupSettings.remote?.enabled && startupSettings.remote?.token);
   const listenHost = remoteActive ? '0.0.0.0' : HOST;
