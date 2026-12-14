@@ -75,7 +75,7 @@ test('createCheckpoint e restoreCheckpoint preservam e restauram alterações', 
     writeFileSync(join(dir, 'a.txt'), 'v3\n');
     const restored = await restoreCheckpoint(dir, cp);
     assert.equal(restored.ok, true);
-    assert.equal(readFileSync(join(dir, 'a.txt'), 'utf8'), 'v2\n');
+    assert.equal(readFileSync(join(dir, 'a.txt'), 'utf8').replace(/\r\n/g, '\n'), 'v2\n');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
