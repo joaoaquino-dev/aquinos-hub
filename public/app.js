@@ -3,7 +3,7 @@ import { DEFAULT_PREFS, normalizePrefs, previewText, formatTabTitle, projectAtte
 import { createQueue } from './queue.js';
 import { exportFilename, formatConversationMarkdown } from './export.js';
 import { normalizeLang, isPreviewable, inferTitle, artifactFilename, buildPreviewSrcdoc } from './artifacts.js';
-import { extractDiffSpec, computeLineDiff } from './diff.js';
+import { extractDiffSpec, computeLineDiff, buildLineHunks, applySelectedLineHunks } from './diff.js';
 import { dictate } from './voice.js';
 import { parseChoiceMessage, formatChoiceReply } from './choices.js';
 
@@ -263,13 +263,50 @@ const MODE_DESC = {
   plan: 'Apenas lê e planeja, sem alterar nada',
 };
 function closeComposerPopovers(except = null) {
-  for (const [popSel, trigSel] of [['#model-popover', '#model-trigger'], ['#proj-popover', '#proj-trigger'], ['#mode-popover', '#mode-trigger']]) {
+  let closed = false;
+  for (const [popSel, trigSel] of [
+    ['#model-popover', '#model-trigger'],
+    ['#proj-popover', '#proj-trigger'],
+    ['#mode-popover', '#mode-trigger'],
+    ['#topbar-more-menu', '#topbar-more'],
+  ]) {
     const p = $(popSel), t = $(trigSel);
     if (p && p !== except && !p.hidden) {
       p.hidden = true;
       t?.setAttribute('aria-expanded', 'false');
+      closed = true;
     }
   }
+  return closed;
+}
+
+function focusPopoverFirst(pop) {
+  if (!pop || pop.hidden) return;
+  const target = pop.querySelector('button.active:not([hidden]):not(:disabled), button:not([hidden]):not(:disabled)');
+  target?.focus();
+}
+
+function bindPopoverKeyboard(pop, trigger) {
+  if (!pop) return;
+  pop.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeComposerPopovers();
+      trigger?.focus();
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const items = [...pop.querySelectorAll('button:not([hidden]):not(:disabled)')];
+      if (!items.length) return;
+      e.preventDefault();
+      const idx = items.indexOf(document.activeElement);
+      const next = e.key === 'ArrowDown'
+        ? (idx < 0 ? 0 : (idx + 1) % items.length)
+        : (idx <= 0 ? items.length - 1 : idx - 1);
+      items[next]?.focus();
+    }
+  });
 }
 function syncModeUi() {
   const mode = $('#mode');
@@ -339,7 +376,7 @@ function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
   localStorage.theme = theme;
   $('#theme-label').textContent = theme === 'dark' ? 'Tema claro' : 'Tema escuro';
-  document.querySelector('meta[name=theme-color]').content = theme === 'dark' ? '#0b0b0c' : '#f6f6f5';
+  document.querySelector('meta[name=theme-color]').content = theme === 'dark' ? '#070708' : '#e6e6e8';
   if (typeof refreshArtifactPreviewTheme === 'function') refreshArtifactPreviewTheme();
 }
 $('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
@@ -461,7 +498,7 @@ function convItem(c, { showProject = false } = {}) {
   li.querySelector('.del').onclick = async e => {
     e.stopPropagation();
     if (!await ask({ title: 'Apagar conversa?', text: `"${c.title}" some do Aquino Code.`, ok: 'Apagar', danger: true })) return;
-    state.runs.get(c.id)?.abort.abort();
+    stopRun(state.runs.get(c.id));
     await api(`/api/conversations/${c.id}`, { method: 'DELETE' });
     if (state.current?.id === c.id) newConversation(state.current.project_id);
     await loadSidebar();
@@ -534,8 +571,10 @@ function renderSidebar() {
       ? `<span class="dot${attn.kind === 'unread' ? ' unread' : ''}" title="${attn.title}"></span>`
       : '';
     const hasInst = Boolean(p.instructions?.trim());
+    const hasCheck = Boolean(p.check_cmd?.trim());
     row.innerHTML = `<span data-icon="folder"></span><span class="label"></span>${dot}<span class="actions">
       <button class="icon-btn new" type="button" title="Nova conversa neste projeto" aria-label="Nova conversa neste projeto">${icon('plus')}</button>
+      <button class="icon-btn chk${hasCheck ? ' on' : ''}" type="button" title="${hasCheck ? `Checagem: ${p.check_cmd}` : 'Configurar comando de checagem (ex.: npm test)'}" aria-label="Comando de checagem do projeto">${icon('check')}</button>
       <button class="icon-btn inst${hasInst ? ' on' : ''}" type="button" title="${hasInst ? 'Instruções do projeto (ativas)' : 'Instruções do projeto'}" aria-label="Instruções do projeto">${icon('docs')}</button>
       <button class="icon-btn ren" type="button" title="Renomear projeto" aria-label="Renomear projeto">${icon('pencil')}</button>
       <button class="icon-btn del" type="button" title="Remover projeto da lista" aria-label="Remover projeto da lista">${icon('x')}</button></span>`;
@@ -546,6 +585,22 @@ function renderSidebar() {
       li.classList.toggle('closed');
     };
     row.querySelector('.new').onclick = e => { e.stopPropagation(); newConversation(p.id); };
+    row.querySelector('.chk').onclick = async e => {
+      e.stopPropagation();
+      const checkCmd = await ask({
+        title: `Checagem · ${p.name}`,
+        text: 'Comando executado ao clicar em "Checar" no topo (ex.: npm test, mvn test). Deixe vazio para remover.',
+        value: p.check_cmd || '',
+        ok: 'Salvar comando',
+        allowEmpty: true,
+        placeholder: 'npm test',
+      });
+      if (checkCmd === null) return;
+      await postJson(`/api/projects/${p.id}`, { checkCmd }, 'PATCH');
+      await loadSidebar();
+      renderHeader();
+      toast(checkCmd.trim() ? 'Comando de checagem salvo' : 'Comando de checagem removido');
+    };
     row.querySelector('.inst').onclick = async e => {
       e.stopPropagation();
       const instructions = await ask({
@@ -573,7 +628,7 @@ function renderSidebar() {
     row.querySelector('.del').onclick = async e => {
       e.stopPropagation();
       if (!await ask({ title: `Remover "${p.name}" do Aquino Code?`, text: 'As conversas desse projeto no Aquino Code serão apagadas. Os arquivos da pasta não são tocados.', ok: 'Remover', danger: true })) return;
-      for (const run of state.runs.values()) if (run.projectId === p.id) run.abort.abort();
+      for (const run of state.runs.values()) if (run.projectId === p.id) stopRun(run);
       await api(`/api/projects/${p.id}`, { method: 'DELETE' });
       if (state.current?.project_id === p.id || state.newProjectId === p.id) newConversation(null);
       await loadSidebar();
@@ -686,7 +741,64 @@ $('#side-filter-clear').onclick = () => {
   renderSidebar();
 };
 
+function fmtRelTime(iso) {
+  if (!iso) return '';
+  const ts = Date.parse(String(iso).includes('T') ? iso : `${iso}Z`);
+  if (!Number.isFinite(ts)) return '';
+  const mins = Math.max(0, Math.round((Date.now() - ts) / 60000));
+  if (mins < 1) return 'agora';
+  if (mins < 60) return `${mins} min`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  return `${Math.round(hrs / 24)}d`;
+}
+
+function renderHomeResume() {
+  const box = $('#home-resume');
+  if (!box) return;
+  api('/api/projects/resume').then(map => {
+    const entries = state.projects
+      .map(p => ({ p, r: map?.[p.id] }))
+      .filter(x => x.r)
+      .sort((a, b) => String(b.r.updatedAt || '').localeCompare(String(a.r.updatedAt || '')))
+      .slice(0, 3);
+    box.hidden = !entries.length;
+    if (!entries.length) { box.replaceChildren(); return; }
+    const grid = el('div', 'home-resume-grid');
+    for (const { p, r } of entries) {
+      const card = el('div', 'home-resume-card');
+      const head = el('div', 'hr-head');
+      head.append(el('span', 'hr-proj', p.name), el('span', 'hr-time', fmtRelTime(r.updatedAt)));
+      const title = el('div', 'hr-title', r.title || 'Conversa recente');
+      const summary = el('div', 'hr-summary', r.lastSummary || r.lastPrompt || 'Retomar conversa');
+      card.append(head, title, summary);
+      if (r.touchedFiles?.length) {
+        const files = el('div', 'hr-files');
+        for (const f of r.touchedFiles.slice(0, 3)) {
+          const short = String(f).split(/[\\/]/).pop() || f;
+          const chip = el('span', 'hr-file-chip', short);
+          chip.title = f;
+          files.append(chip);
+        }
+        card.append(files);
+      }
+      const foot = el('div', 'hr-foot');
+      const aiBadge = el('span', 'hr-time', r.model === 'gemini' ? 'Antigravity' : 'Claude');
+      const go = el('button', 'hr-go', 'Continuar');
+      go.type = 'button';
+      go.onclick = () => openConversation(r.conversationId);
+      foot.append(aiBadge, go);
+      card.append(foot);
+      grid.append(card);
+    }
+    box.replaceChildren(el('div', 'recent-head', 'Onde parei'), grid);
+  }).catch(() => {
+    box.hidden = true;
+  });
+}
+
 function renderHomeProjects() {
+  renderHomeResume();
   const box = $('#home-projects');
   if (!box) return;
   const projs = state.projects.slice(0, 6);
@@ -1209,11 +1321,14 @@ $('#project-pick').onchange = e => {
       closeComposerPopovers(p);
       p.hidden = !willOpen;
       t.setAttribute('aria-expanded', String(willOpen));
+      if (willOpen) focusPopoverFirst(p);
     };
     p.onclick = e => e.stopPropagation();
+    bindPopoverKeyboard(p, t);
   }
+  bindPopoverKeyboard($('#model-popover'), $('#model-trigger'));
+  bindPopoverKeyboard($('#topbar-more-menu'), $('#topbar-more'));
   document.addEventListener('click', () => closeComposerPopovers());
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeComposerPopovers(); });
 }
 
 function renderModelPick() {
@@ -1310,7 +1425,7 @@ function renderModelPick() {
       closeComposerPopovers(pop);
       pop.hidden = !willOpen;
       trig.setAttribute('aria-expanded', String(willOpen));
-      if (willOpen) syncModelPicker();
+      if (willOpen) { syncModelPicker(); focusPopoverFirst(pop); }
     };
     pop.onclick = e => e.stopPropagation();
   }
@@ -1321,7 +1436,7 @@ function renderModelPick() {
   mode.onchange = () => {
     store.set('mode', mode.value);
     syncModeUi();
-    if (mode.value === 'turbo') toast('Modo Turbo ativo — todas as ações rodam sem pedir aprovação', 'warn');
+    if (mode.value === 'turbo') toast('Modo Turbo ativo: todas as ações rodam sem pedir aprovação', 'warn');
   };
   syncModeUi();
 }
@@ -1552,7 +1667,7 @@ function renderImportResult(res) {
     for (const issue of res.issues) {
       const li = el('li');
       const code = el('code', 'mono', issue.item);
-      li.append(code, ` — ${issue.reason}`);
+      li.append(code, `: ${issue.reason}`);
       ul.append(li);
     }
     det.append(ul);
@@ -2120,7 +2235,7 @@ function renderBrowserState(st) {
   if (log && Array.isArray(st.history)) {
     log.replaceChildren(...st.history.slice(0, 15).map(h => {
       const li = el('li');
-      li.textContent = `${h.byAi ? 'IA' : 'Você'} · ${h.label}${h.detail ? ` — ${h.detail}` : ''}`;
+      li.textContent = `${h.byAi ? 'IA' : 'Você'} · ${h.label}${h.detail ? `: ${h.detail}` : ''}`;
       return li;
     }));
   }
@@ -2882,9 +2997,75 @@ function renderHeader() {
   if (compBtn) compBtn.hidden = !(c?.id && (c.messages?.length || 0) >= 2 && !currentRun());
   const moreWrap = $('#topbar-more-wrap');
   if (moreWrap) moreWrap.hidden = Boolean(expBtn?.hidden && compBtn?.hidden);
+  const checkBtn = $('#check-btn');
+  if (checkBtn) {
+    const hasCheck = Boolean(p?.check_cmd?.trim());
+    checkBtn.hidden = !hasCheck;
+    if (hasCheck) checkBtn.title = `Rodar checagem: ${p.check_cmd}`;
+  }
   refreshGitChip();
   updateDocumentTitle();
 }
+
+let runningCheck = false;
+async function runProjectCheck() {
+  const pid = activeProjectId();
+  const p = projectOf(pid);
+  if (!p?.check_cmd?.trim() || runningCheck) return;
+  const btn = $('#check-btn');
+  const lbl = $('#check-btn-label');
+  const box = $('#check-result');
+  runningCheck = true;
+  if (btn) { btn.disabled = true; btn.classList.add('running'); }
+  if (lbl) lbl.textContent = 'Checando…';
+  try {
+    const res = await postJson(`/api/projects/${pid}/check`, {});
+    if (!box) return;
+    box.hidden = false;
+    box.className = `check-result ${res.ok ? 'ok' : 'fail'}`;
+    const head = el('div', 'check-head');
+    head.append(
+      el('span', 'check-badge', res.ok ? `Passou (${fmtElapsed(res.durationMs)})` : `Falhou · código ${res.code} (${fmtElapsed(res.durationMs)})`),
+      el('span', 'check-cmd', res.command),
+    );
+    const closeBtn = el('button', 'icon-btn');
+    closeBtn.type = 'button';
+    closeBtn.title = closeBtn.ariaLabel = 'Fechar resultado';
+    closeBtn.innerHTML = icon('x');
+    closeBtn.onclick = () => { box.hidden = true; updateScrollBottomBtn(); };
+    head.append(closeBtn);
+    box.replaceChildren(head);
+    if (res.output) box.append(el('pre', 'check-log', res.output));
+    if (!res.ok) {
+      const actions = el('div', 'check-actions');
+      const sendErr = el('button', 'btn allow', 'Enviar falhas para a IA');
+      sendErr.type = 'button';
+      sendErr.onclick = () => {
+        const prompt = `A checagem \`${res.command}\` falhou (código ${res.code}). Corrija a causa raiz:\n\n\`\`\`\n${(res.output || '').slice(-4000)}\n\`\`\``;
+        const input = $('#input');
+        if (input) {
+          input.value = prompt;
+          autosize();
+          updateComposerActions();
+          input.focus();
+        }
+        box.hidden = true;
+        updateScrollBottomBtn();
+        if (!currentRun()) send();
+      };
+      actions.append(sendErr);
+      box.append(actions);
+    }
+    updateScrollBottomBtn();
+  } catch (err) {
+    toast(`Erro ao checar: ${err.message}`, 'error');
+  } finally {
+    runningCheck = false;
+    if (btn) { btn.disabled = false; btn.classList.remove('running'); }
+    if (lbl) lbl.textContent = 'Checar';
+  }
+}
+$('#check-btn')?.addEventListener('click', () => runProjectCheck());
 
 let compacting = false;
 async function compactCurrentConversation() {
@@ -2910,7 +3091,7 @@ async function compactCurrentConversation() {
   } finally {
     compacting = false;
     if (btn) btn.disabled = false;
-    if (labelSpan) labelSpan.textContent = 'Resumir';
+    if (labelSpan) labelSpan.textContent = 'Resumir em nova conversa';
   }
 }
 $('#compact-conv').onclick = () => compactCurrentConversation();
@@ -3441,8 +3622,19 @@ function startEditMessage(wrap) {
   const cancelBtn = el('button', 'btn ghost', 'Cancelar');
   const saveBtn = el('button', 'btn allow', 'Salvar e reenviar');
   cancelBtn.type = saveBtn.type = 'button';
+    const msgIdNum = Number(wrap.dataset.msgId);
+    const msgObj = state.current?.messages?.find(m => m.id === msgIdNum);
+    let restoreChk = null;
+    if (state.current?.project_id && msgObj?.meta?.checkpoint) {
+      const row = el('label', 'rewind-restore-row');
+      restoreChk = el('input');
+      restoreChk.type = 'checkbox';
+      row.append(restoreChk, el('span', null, 'Restaurar código do projeto para antes desta mensagem'));
+      box.append(ta, row, actions);
+    } else {
+      box.append(ta, actions);
+    }
   actions.append(cancelBtn, saveBtn);
-  box.append(ta, actions);
   wrap.append(box);
 
   const resize = () => {
@@ -3455,6 +3647,7 @@ function startEditMessage(wrap) {
     const newText = ta.value.trim();
     if (!newText || currentRun() || !state.current?.id) return;
     const messageId = Number(wrap.dataset.msgId);
+    const restoreCode = Boolean(restoreChk?.checked);
     close();
     wrap.dataset.rawText = newText;
     wrap.querySelector('.bubble').textContent = newText + (wrap.dataset.attachSuffix || '');
@@ -3471,6 +3664,7 @@ function startEditMessage(wrap) {
       action: 'edit',
       messageId,
       message: newText,
+      restoreCode,
       model: $('#ai').value,
       variant: $('#model').value,
       effort: $('#effort').value || undefined,
@@ -3571,6 +3765,16 @@ function userMsg(text, msgId = null, attachNames = null, attachPaths = null) {
   return wrap;
 }
 
+function toolCategory(name) {
+  const n = String(name || '').toLowerCase();
+  if (/read|view|list|ls|cat/.test(n)) return 'Ler';
+  if (/edit|write|replace|patch|create|delete|rm/.test(n)) return 'Editar';
+  if (/bash|command|shell|exec|terminal|run/.test(n)) return 'Rodar';
+  if (/grep|glob|search|find/.test(n)) return 'Buscar';
+  if (/browser|web|fetch|http/.test(n)) return 'Web';
+  return 'Ação';
+}
+
 function assistantMsg(model, msgId = null) {
   const wrap = el('div', 'msg assistant');
   if (msgId != null) wrap.dataset.msgId = String(msgId);
@@ -3588,7 +3792,7 @@ function assistantMsg(model, msgId = null) {
   const toolsChev = el('span', 'tools-chev');
   toolsChev.innerHTML = icon('chevron');
   toolsToggle.append(toolsDot, toolsSummary, toolsMeta, toolsChev);
-  const toolsList = el('div', 'tools-list');
+  const toolsList = el('div', 'tools-list tools-timeline');
   toolsList.hidden = true;
   toolsBox.append(toolsToggle, toolsList);
   const body = el('div', 'body');
@@ -3757,9 +3961,18 @@ function assistantMsg(model, msgId = null) {
       if (rows.has(t.id)) return rows.get(t.id);
       if (!toolsBox.isConnected) tools.prepend(toolsBox);
       const friendlyName = toolName(t.name);
-      const wrapRow = el('div', `tool-wrap`);
+      const kindLabel = toolCategory(t.name);
+      const wrapRow = el('div', `tl-item ${status}`);
+      const rail = el('div', 'tl-rail');
+      rail.append(el('span', 'tl-node'));
+      const contentCol = el('div', 'tl-content');
       const row = el('div', `tool ${status}${t.outside ? ' outside' : ''}`);
-      row.append(el('span', 'name', friendlyName), el('span', 'what', t.title || ''), el('span', 'status', STATUS[status]));
+      row.append(
+        el('span', 'tl-kind', kindLabel),
+        el('span', 'name', friendlyName),
+        el('span', 'what', t.title || ''),
+        el('span', 'status', STATUS[status]),
+      );
       row.querySelector('.what').title = t.outside ? `Fora da pasta do projeto: ${t.title}` : t.title || '';
       const detail = el('div', 'tool-detail');
       detail.hidden = true;
@@ -3779,7 +3992,8 @@ function assistantMsg(model, msgId = null) {
       row.onclick = toggleDetail;
       row.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleDetail(); } };
       paintDetail();
-      wrapRow.append(row, detail);
+      contentCol.append(row, detail);
+      wrapRow.append(rail, contentCol);
       toolsList.append(wrapRow);
       entry.paintDetail = paintDetail;
       rows.set(t.id, entry);
@@ -3789,9 +4003,10 @@ function assistantMsg(model, msgId = null) {
     setTool(id, status, output = '') {
       const entry = rows.get(id);
       if (!entry) return;
-      const { row } = entry;
+      const { row, wrap: wrapRow } = entry;
       if (row.classList.contains('denied') && status !== 'denied') return;
       entry.status = status;
+      wrapRow.className = `tl-item ${status}`;
       row.className = `tool ${status}${row.classList.contains('outside') ? ' outside' : ''}${row.classList.contains('expandable') ? ' expandable' : ''}${row.classList.contains('expanded') ? ' expanded' : ''}`;
       row.querySelector('.status').textContent = STATUS[status];
       if (output) entry.output = output;
@@ -3801,15 +4016,94 @@ function assistantMsg(model, msgId = null) {
     finishTools() { for (const [id, entry] of rows) if (entry.row.classList.contains('running')) this.setTool(id, 'stopped'); },
     askPermission(p, modelName, { getConvId = () => state.current?.id, isViewing = () => true, onAnswered } = {}) {
       const card = el('div', `permission${p.outside ? ' outside' : ''}`);
+      card.dataset.permId = p.id;
       card.append(el('div', 'q', `${modelName} quer: ${toolName(p.name)}`));
       if (p.outside) card.append(el('div', 'warn', '⚠ Fora da pasta do projeto. "Permitir tudo" não vale aqui.'));
       if (p.title) card.append(el('div', 'what', p.title));
-      // Prévia colorida do que muda: diff real numa edição ou arquivo novo numa criação
+
+      // Revisão de diff: se houver múltiplos blocos (Edit com >=2 hunks ou MultiEdit), permite aceitar/rejeitar cada bloco (j/k, y/n)
       const diffSpec = extractDiffSpec(p.input);
-      if (diffSpec) card.append(renderDiffElement(diffSpec));
+      let hunkState = null;
+      if (diffSpec && !diffSpec.isWrite) {
+        const isSingleEdit = typeof p.input?.old_string === 'string' && typeof p.input?.new_string === 'string';
+        const isMultiEdit = Array.isArray(p.input?.edits) && p.input.edits.length > 1;
+        const lineHunks = isSingleEdit ? buildLineHunks(p.input.old_string, p.input.new_string).hunks : null;
+        if (isMultiEdit || (lineHunks && lineHunks.length > 1)) {
+          const items = isMultiEdit
+            ? p.input.edits.map((ed, i) => ({
+                index: i,
+                lines: computeLineDiff(ed.old_string || '', ed.new_string || '', 80).lines,
+                added: computeLineDiff(ed.old_string || '', ed.new_string || '', 80).added,
+                removed: computeLineDiff(ed.old_string || '', ed.new_string || '', 80).removed,
+              }))
+            : lineHunks;
+          hunkState = {
+            kind: isMultiEdit ? 'multi' : 'single',
+            accepted: items.map(() => true),
+            activeIdx: 0,
+            cards: [],
+            counterEl: null,
+          };
+          const reviewBox = el('div', 'hunk-review');
+          const bar = el('div', 'hunk-bar');
+          const counter = el('span', null, `${items.length}/${items.length} blocos aceitos`);
+          hunkState.counterEl = counter;
+          const kbdHint = el('span', 'hunk-kbd');
+          kbdHint.innerHTML = '<kbd>j</kbd><kbd>k</kbd> navegar · <kbd>y</kbd><kbd>n</kbd> aceitar/rejeitar';
+          bar.append(counter, kbdHint);
+          reviewBox.append(bar);
+
+          const syncHunkUi = () => {
+            const okCount = hunkState.accepted.filter(Boolean).length;
+            counter.textContent = `${okCount}/${items.length} blocos aceitos`;
+            hunkState.cards.forEach((c, idx) => {
+              c.classList.toggle('active', idx === hunkState.activeIdx);
+              c.classList.toggle('rejected', !hunkState.accepted[idx]);
+              const tBtn = c.querySelector('.hunk-toggle');
+              if (tBtn) tBtn.textContent = hunkState.accepted[idx] ? 'Aceito' : 'Rejeitado';
+            });
+            if (okCount === 0) allow.textContent = 'Negar tudo';
+            else if (okCount === items.length) allow.textContent = 'Permitir';
+            else allow.textContent = `Aplicar ${okCount}/${items.length} blocos`;
+          };
+          hunkState.sync = syncHunkUi;
+
+          items.forEach((hk, idx) => {
+            const hCard = el('div', `hunk-card${idx === 0 ? ' active' : ''}`);
+            const hHead = el('div', 'hunk-head');
+            const label = el('span', null, `Bloco ${idx + 1} (+${hk.added} / -${hk.removed})`);
+            const tog = el('button', 'hunk-toggle', 'Aceito');
+            tog.type = 'button';
+            tog.onclick = e => {
+              e.stopPropagation();
+              hunkState.activeIdx = idx;
+              hunkState.accepted[idx] = !hunkState.accepted[idx];
+              syncHunkUi();
+            };
+            hHead.onclick = () => { hunkState.activeIdx = idx; syncHunkUi(); };
+            hHead.append(label, tog);
+            const linesEl = el('div', 'diff-lines diff-body');
+            for (const line of hk.lines.slice(0, 60)) {
+              const r = el('div', `diff-line ${line.type}`);
+              r.append(el('span', 'diff-sign', line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' '));
+              r.append(el('span', null, line.text));
+              linesEl.append(r);
+            }
+            hCard.append(hHead, linesEl);
+            hunkState.cards.push(hCard);
+            reviewBox.append(hCard);
+          });
+          card.append(reviewBox);
+        } else {
+          card.append(renderDiffElement(diffSpec));
+        }
+      } else if (diffSpec) {
+        card.append(renderDiffElement(diffSpec));
+      }
+
       const det = el('details');
       det.append(el('summary', null, 'Detalhes'), el('pre', null, JSON.stringify(p.input, null, 2)));
-      const buttons = el('div', 'buttons');
+      const buttons = el('div', 'buttons actions');
       const allow = el('button', 'btn allow', 'Permitir');
       const always = el('button', 'btn', `Sempre permitir "${toolName(p.name)}"`);
       const all = el('button', 'btn', 'Permitir tudo nesta conversa');
@@ -3822,18 +4116,69 @@ function assistantMsg(model, msgId = null) {
         scrollDown(true);
         allow.focus();
       }
+
+      const onHunkKey = e => {
+        if (!hunkState || settled || !card.isConnected || anyDialogOpen() || isTypingTarget(e.target)) return;
+        const k = e.key.toLowerCase();
+        if (k === 'j') {
+          e.preventDefault();
+          hunkState.activeIdx = (hunkState.activeIdx + 1) % hunkState.accepted.length;
+          hunkState.sync();
+          hunkState.cards[hunkState.activeIdx]?.scrollIntoView({ block: 'nearest' });
+        } else if (k === 'k') {
+          e.preventDefault();
+          hunkState.activeIdx = (hunkState.activeIdx - 1 + hunkState.accepted.length) % hunkState.accepted.length;
+          hunkState.sync();
+          hunkState.cards[hunkState.activeIdx]?.scrollIntoView({ block: 'nearest' });
+        } else if (k === 'y') {
+          e.preventDefault();
+          hunkState.accepted[hunkState.activeIdx] = true;
+          hunkState.sync();
+        } else if (k === 'n') {
+          e.preventDefault();
+          hunkState.accepted[hunkState.activeIdx] = false;
+          hunkState.sync();
+        }
+      };
+      if (hunkState) document.addEventListener('keydown', onHunkKey);
+
       let settled = false;
+      const cleanup = () => {
+        if (hunkState) document.removeEventListener('keydown', onHunkKey);
+      };
       const answer = async ok => {
         if (settled) return;
         settled = true;
+        cleanup();
         buttons.querySelectorAll('button').forEach(b => { b.disabled = true; });
+        let finalAllow = ok;
+        let updatedInput = undefined;
+        if (ok && hunkState) {
+          const okCount = hunkState.accepted.filter(Boolean).length;
+          if (okCount === 0) {
+            finalAllow = false;
+          } else if (okCount < hunkState.accepted.length) {
+            if (hunkState.kind === 'multi') {
+              updatedInput = { ...p.input, edits: p.input.edits.filter((_, idx) => hunkState.accepted[idx]) };
+            } else {
+              updatedInput = { ...p.input, new_string: applySelectedLineHunks(p.input.old_string, p.input.new_string, hunkState.accepted) };
+            }
+          }
+        }
         try {
-          await postJson('/api/permission', { id: p.id, allow: ok });
-          card.remove(); // a linha da ferramenta já mostra executando/negado
+          await postJson('/api/permission', { id: p.id, allow: finalAllow, ...(updatedInput ? { updatedInput } : {}) });
+          card.remove();
         } catch (err) {
           buttons.replaceWith(el('div', 'answer', err.message));
         }
         card.classList.add('answered');
+        onAnswered?.();
+      };
+      card._markResolvedExternally = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        card.remove();
         onAnswered?.();
       };
       allow.onclick = () => answer(true);
@@ -3995,7 +4340,7 @@ function scrollDown(force) {
   if (force || box.scrollHeight - box.scrollTop - box.clientHeight < 160) box.scrollTop = box.scrollHeight;
 }
 
-// Lê o stream SSE do POST /api/chat
+// Lê o stream SSE (retorna id sequencial para reconexão via Last-Event-ID / ?after=N)
 async function* sse(res) {
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buf = '';
@@ -4006,11 +4351,21 @@ async function* sse(res) {
     const parts = buf.split('\n\n');
     buf = parts.pop();
     for (const part of parts) {
+      const idRaw = part.match(/^id: (.*)$/m)?.[1];
       const event = part.match(/^event: (.*)$/m)?.[1];
       const data = part.match(/^data: (.*)$/m)?.[1];
-      if (event && data) yield { event, data: JSON.parse(data) };
+      if (event && data) yield { id: idRaw ? Number(idRaw) : null, event, data: JSON.parse(data) };
     }
   }
+}
+
+function stopRun(run) {
+  if (!run) return;
+  run.explicitStop = true;
+  if (run.runId) {
+    fetch(`/api/runs/${run.runId}/stop`, { method: 'POST', keepalive: true }).catch(() => {});
+  }
+  run.abort?.abort();
 }
 
 function setBusy(busy) {
@@ -4125,7 +4480,7 @@ async function sendNowWhileRunning(payload) {
   q.unshift(payload);
   run.steerDrain = true;
   renderQueue();
-  run.abort.abort();
+  stopRun(run);
 }
 
 $('#queue-btn').onclick = () => enqueueCurrentDraft();
@@ -4135,7 +4490,7 @@ async function send(queuedPayload = null, targetConv = null) {
   if (!queuedPayload && currentRun()) return;
   const payload = queuedPayload || takeDraftPayload();
   if (!payload) return;
-  const { action = 'chat', messageId = null, message, model, variant, effort, mode, attachments = [], names = [] } = payload;
+  const { action = 'chat', messageId = null, restoreCode = false, message, model, variant, effort, mode, attachments = [], names = [] } = payload;
   const isNew = action === 'chat' && (targetConv ? false : !state.current);
   const startConvId = targetConv ? targetConv.id : (state.current?.id ?? null);
   const startProjectId = targetConv ? targetConv.projectId : (isNew ? state.newProjectId : state.current.project_id);
@@ -4187,114 +4542,144 @@ async function send(queuedPayload = null, targetConv = null) {
   try {
     const endpoint = action === 'edit' ? '/api/chat/edit' : action === 'regenerate' ? '/api/chat/regenerate' : '/api/chat';
     const body = action === 'edit'
-      ? { conversationId: startConvId, messageId, message, model, variant, effort, mode }
+      ? { conversationId: startConvId, messageId, message, restoreCode, model, variant, effort, mode }
       : action === 'regenerate'
         ? { conversationId: startConvId, model, variant, effort, mode }
         : { conversationId: startConvId, projectId: startProjectId, model, variant, effort, mode, message, attachments };
-    const res = await fetch(endpoint, {
+    let res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       signal: abort.signal,
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `erro ${res.status}`);
-    for await (const { event, data } of sse(res)) {
-      if (event === 'start' && data.runId) run.runId = data.runId;
-      if (event === 'start' && data.title) run.title = data.title;
-      if (event === 'start' && data.userMessageId && userWrap) userWrap.dataset.msgId = String(data.userMessageId);
-      if (event === 'start' && run.convId == null) {
-        const pendingQueue = state.queues.get(run.key);
-        if (pendingQueue) { state.queues.delete(run.key); state.queues.set(data.conversationId, pendingQueue); }
-        state.runs.delete(run.key);
-        run.key = data.conversationId;
-        run.convId = data.conversationId;
-        run.projectId = data.projectId;
-        state.runs.set(run.convId, run);
-        const pending = store.get('allow:new', null);
-        if (pending) { store.set(`allow:${data.conversationId}`, pending); localStorage.removeItem('allow:new'); }
-        if (state.viewKey === initialKey) {
-          state.viewKey = null;
-          state.current = { id: data.conversationId, title: run.title, project_id: data.projectId, messages: [] };
-          renderHeader();
-          renderQueue();
-        }
-        loadSidebar();
-      }
-      if (event === 'start' && action === 'chat' && data.userMessageId && state.current?.id === data.conversationId) {
-        (state.current.messages ||= []).push({ id: data.userMessageId, role: 'user', content: message });
-      }
-      if (event === 'start') store.set(`conv:${data.conversationId}`, { ai: model, variant });
-      if (event === 'end' && data.assistantMessageId) {
-        assistantMessageId = data.assistantMessageId;
-        a.wrap.dataset.msgId = String(data.assistantMessageId);
-      }
-      if (event === 'text') a.addText(data.text);
-      if (event === 'model') { Object.assign(meta, { modelId: data.id, mismatch: data.mismatch }); a.setMeta(meta); }
-      if (event === 'usage') { meta.usage = { input: (meta.usage?.input || 0) + data.input, cached: (meta.usage?.cached || 0) + (data.cached || 0), output: (meta.usage?.output || 0) + data.output }; a.setMeta(meta); }
-      if (event === 'limits') loadUsage();
-      if (event === 'title' && data.title) {
-        run.title = data.title;
-        if (state.current?.id === data.conversationId) {
-          state.current.title = data.title;
-          renderHeader();
-        }
-        loadSidebar();
-      }
-      if (event === 'tool') {
-        a.addTool(data);
-        if (!run.activity.some(x => x.id === data.id)) {
-          run.activity.push({ id: data.id, name: data.name, title: data.title || '', input: data.input || null, output: '', status: 'running', startedAt: Date.now(), endedAt: null });
-          if (isViewing()) { state.activityItems = run.activity; renderActivityDrawer(); }
-        }
-      }
-      if (event === 'tool_done') {
-        const st = data.denied ? 'denied' : data.error ? 'error' : 'done';
-        a.setTool(data.id, st, data.output || '');
-        const act = run.activity.find(x => x.id === data.id);
-        if (act) {
-          if (act.status === 'running' || st === 'denied') act.status = st;
-          if (data.output) act.output = data.output;
-          act.endedAt = Date.now();
-          if (isViewing()) renderActivityDrawer();
-        }
-      }
-      if (event === 'permission') {
-        if (autoAllowed(data, run.convId)) postJson('/api/permission', { id: data.id, allow: true }).catch(err => toast(err.message, 'error'));
-        else {
-          run.pendingPerms++;
-          run.permIds.push(data.id);
-          renderSidebar();
-          updateDocumentTitle();
-          const viewing = isViewing();
-          notifier.notify({
-            event: 'permission',
-            title: `${modelName} aguarda aprovação`,
-            body: [toolName(data.name), data.title].filter(Boolean).join(': '),
-            icon: aiIcon(model),
-            tag: `perm:${data.id}`,
-            convId: run.convId,
-            viewing,
-          });
-          a.askPermission(data, modelName, {
-            getConvId: () => run.convId,
-            isViewing,
-            onAnswered: () => {
-              run.pendingPerms = Math.max(0, run.pendingPerms - 1);
-              notifier.dismiss(`perm:${data.id}`);
+    let lastEventId = 0;
+    let finishedStream = false;
+    let reconnectAttempts = 0;
+    while (!finishedStream) {
+      try {
+        for await (const { id: evId, event, data } of sse(res)) {
+          if (evId && evId > lastEventId) lastEventId = evId;
+          if (event === 'start' && data.runId) run.runId = data.runId;
+          if (event === 'start' && data.title) run.title = data.title;
+          if (event === 'start' && data.userMessageId && userWrap) userWrap.dataset.msgId = String(data.userMessageId);
+          if (event === 'start' && run.convId == null) {
+            const pendingQueue = state.queues.get(run.key);
+            if (pendingQueue) { state.queues.delete(run.key); state.queues.set(data.conversationId, pendingQueue); }
+            state.runs.delete(run.key);
+            run.key = data.conversationId;
+            run.convId = data.conversationId;
+            run.projectId = data.projectId;
+            state.runs.set(run.convId, run);
+            const pending = store.get('allow:new', null);
+            if (pending) { store.set(`allow:${data.conversationId}`, pending); localStorage.removeItem('allow:new'); }
+            if (state.viewKey === initialKey) {
+              state.viewKey = null;
+              state.current = { id: data.conversationId, title: run.title, project_id: data.projectId, messages: [] };
+              renderHeader();
+              renderQueue();
+            }
+            loadSidebar();
+          }
+          if (event === 'start' && action === 'chat' && data.userMessageId && state.current?.id === data.conversationId) {
+            (state.current.messages ||= []).push({
+              id: data.userMessageId,
+              role: 'user',
+              content: message,
+              meta: data.hasCheckpoint ? { checkpoint: true } : null,
+            });
+          }
+          if (event === 'start') store.set(`conv:${data.conversationId}`, { ai: model, variant });
+          if (event === 'end') {
+            finishedStream = true;
+            if (data.assistantMessageId) {
+              assistantMessageId = data.assistantMessageId;
+              a.wrap.dataset.msgId = String(data.assistantMessageId);
+            }
+          }
+          if (event === 'aborted') { finishedStream = true; }
+          if (event === 'text') a.addText(data.text);
+          if (event === 'model') { Object.assign(meta, { modelId: data.id, mismatch: data.mismatch }); a.setMeta(meta); }
+          if (event === 'usage') { meta.usage = { input: (meta.usage?.input || 0) + data.input, cached: (meta.usage?.cached || 0) + (data.cached || 0), output: (meta.usage?.output || 0) + data.output }; a.setMeta(meta); }
+          if (event === 'limits') loadUsage();
+          if (event === 'title' && data.title) {
+            run.title = data.title;
+            if (state.current?.id === data.conversationId) {
+              state.current.title = data.title;
+              renderHeader();
+            }
+            loadSidebar();
+          }
+          if (event === 'tool') {
+            a.addTool(data);
+            if (!run.activity.some(x => x.id === data.id)) {
+              run.activity.push({ id: data.id, name: data.name, title: data.title || '', input: data.input || null, output: '', status: 'running', startedAt: Date.now(), endedAt: null });
+              if (isViewing()) { state.activityItems = run.activity; renderActivityDrawer(); }
+            }
+          }
+          if (event === 'tool_done') {
+            const st = data.denied ? 'denied' : data.error ? 'error' : 'done';
+            a.setTool(data.id, st, data.output || '');
+            const act = run.activity.find(x => x.id === data.id);
+            if (act) {
+              if (act.status === 'running' || st === 'denied') act.status = st;
+              if (data.output) act.output = data.output;
+              act.endedAt = Date.now();
+              if (isViewing()) renderActivityDrawer();
+            }
+          }
+          if (event === 'permission_resolved') {
+            const card = a.wrap.querySelector(`.permission[data-perm-id="${CSS.escape(String(data.id))}"]`);
+            card?._markResolvedExternally?.();
+          }
+          if (event === 'permission') {
+            if (autoAllowed(data, run.convId)) postJson('/api/permission', { id: data.id, allow: true }).catch(err => toast(err.message, 'error'));
+            else {
+              run.pendingPerms++;
+              run.permIds.push(data.id);
               renderSidebar();
               updateDocumentTitle();
-            },
-          });
-          if (!viewing) {
-            toast(`"${run.title}" aguarda aprovação`, 'warn', run.convId != null ? {
-              duration: 7000,
-              action: { label: 'Abrir', onClick: () => openConversation(run.convId) },
-            } : {});
+              const viewing = isViewing();
+              notifier.notify({
+                event: 'permission',
+                title: `${modelName} aguarda aprovação`,
+                body: [toolName(data.name), data.title].filter(Boolean).join(': '),
+                icon: aiIcon(model),
+                tag: `perm:${data.id}`,
+                convId: run.convId,
+                viewing,
+              });
+              a.askPermission(data, modelName, {
+                getConvId: () => run.convId,
+                isViewing,
+                onAnswered: () => {
+                  run.pendingPerms = Math.max(0, run.pendingPerms - 1);
+                  notifier.dismiss(`perm:${data.id}`);
+                  renderSidebar();
+                  updateDocumentTitle();
+                },
+              });
+              if (!viewing) {
+                toast(`"${run.title}" aguarda aprovação`, 'warn', run.convId != null ? {
+                  duration: 7000,
+                  action: { label: 'Abrir', onClick: () => openConversation(run.convId) },
+                } : {});
+              }
+            }
           }
+          if (event === 'error') { finishedStream = true; throw new Error(data.message); }
+          if (isViewing()) scrollDown();
         }
+        finishedStream = true;
+      } catch (streamErr) {
+        if (run.explicitStop || abort.signal.aborted || !run.runId || reconnectAttempts >= 5) throw streamErr;
+        reconnectAttempts++;
+        toast(`Conexão oscilou; reconectando (${reconnectAttempts}/5)…`, 'warn');
+        await new Promise(r => setTimeout(r, Math.min(4000, reconnectAttempts * 1000)));
+        if (run.explicitStop || abort.signal.aborted) throw streamErr;
+        res = await fetch(`/api/runs/${run.runId}/stream?after=${lastEventId}`, { signal: abort.signal });
+        if (!res.ok) throw streamErr;
       }
-      if (event === 'error') throw new Error(data.message);
-      if (isViewing()) scrollDown();
     }
     if (!a.text && !a.wrap.querySelector('.tool')) a.setText('(sem resposta)');
     meta.elapsedMs = Date.now() - startedAt;
@@ -4382,9 +4767,9 @@ $('#composer').onsubmit = e => {
   promptHistIdx = -1;
   const run = currentRun();
   if (run) {
-    if (e.submitter === $('#send')) run.abort.abort();
+    if (e.submitter === $('#send')) stopRun(run);
     else if ($('#input').value.trim()) enqueueCurrentDraft();
-    else run.abort.abort();
+    else stopRun(run);
   } else {
     send();
   }
@@ -4596,10 +4981,14 @@ function toggleDictation() {
       return;
     }
     if (e.key === 'Escape' && !anyDialogOpen() && !$('#messages .msg.user.editing')) {
+      if (closeComposerPopovers()) {
+        e.preventDefault();
+        return;
+      }
       const run = currentRun();
       if (run) {
         e.preventDefault();
-        run.abort.abort();
+        stopRun(run);
         toast('Resposta interrompida');
         return;
       }
@@ -4942,8 +5331,17 @@ function updateScrollBottomBtn() {
   if (!box || !btn) return;
   const dist = box.scrollHeight - box.scrollTop - box.clientHeight;
   btn.hidden = dist < 220;
+  if (!btn.hidden) {
+    let bottomOffset = 16;
+    for (const sel of ['#composer', '#activity-drawer', '#queue-box', '#check-result']) {
+      const node = $(sel);
+      if (node && !node.hidden) bottomOffset += node.offsetHeight + 8;
+    }
+    btn.style.setProperty('--scroll-btn-bottom', `${Math.max(108, bottomOffset)}px`);
+  }
 }
 $('#messages')?.addEventListener('scroll', updateScrollBottomBtn, { passive: true });
+window.addEventListener('resize', updateScrollBottomBtn, { passive: true });
 $('#scroll-bottom')?.addEventListener('click', () => {
   const box = $('#messages');
   box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
@@ -4957,6 +5355,106 @@ function greet() {
   const h = new Date().getHours();
   const who = state.settings?.general?.userName || 'João';
   greetingEl.textContent = `${h < 5 || h >= 18 ? 'Boa noite' : h < 12 ? 'Bom dia' : 'Boa tarde'}, ${who}`;
+}
+
+async function attachToActiveServerRuns() {
+  try {
+    const running = await api('/api/runs');
+    if (!Array.isArray(running) || !running.length) return;
+    for (const info of running) {
+      if (state.runs.has(info.conversationId)) continue;
+      const modelName = state.models.find(m => m.id === info.model)?.name || info.model;
+      const viewing = state.current?.id === info.conversationId;
+      const a = assistantMsg(info.model);
+      if (!viewing) a.wrap.remove();
+      a.wrap.querySelector('.body').classList.add('cursor');
+      const abort = new AbortController();
+      const meta = {};
+      const run = {
+        key: info.conversationId,
+        convId: info.conversationId,
+        projectId: info.projectId,
+        title: info.title || 'Conversa em andamento',
+        runId: info.runId,
+        steerDrain: false,
+        abort,
+        assistant: a,
+        meta,
+        pendingPerms: 0,
+        permIds: [],
+        activity: [],
+      };
+      const isViewing = () => state.current?.id === run.convId;
+      state.runs.set(run.convId, run);
+      if (viewing) {
+        state.activityDismissed = false;
+        state.activityItems = run.activity;
+        renderActivityDrawer();
+        setBusy(true);
+      }
+      renderSidebar();
+      (async () => {
+        try {
+          const res = await fetch(`/api/runs/${info.runId}/stream?after=0`, { signal: abort.signal });
+          if (!res.ok) return;
+          for await (const { event, data } of sse(res)) {
+            if (event === 'text') a.addText(data.text);
+            if (event === 'model') { Object.assign(meta, { modelId: data.id, mismatch: data.mismatch }); a.setMeta(meta); }
+            if (event === 'usage') { meta.usage = { input: (meta.usage?.input || 0) + data.input, cached: (meta.usage?.cached || 0) + (data.cached || 0), output: (meta.usage?.output || 0) + data.output }; a.setMeta(meta); }
+            if (event === 'tool') {
+              a.addTool(data);
+              if (!run.activity.some(x => x.id === data.id)) {
+                run.activity.push({ id: data.id, name: data.name, title: data.title || '', input: data.input || null, output: '', status: 'running', startedAt: Date.now(), endedAt: null });
+                if (isViewing()) { state.activityItems = run.activity; renderActivityDrawer(); }
+              }
+            }
+            if (event === 'tool_done') {
+              const st = data.denied ? 'denied' : data.error ? 'error' : 'done';
+              a.setTool(data.id, st, data.output || '');
+              const act = run.activity.find(x => x.id === data.id);
+              if (act) { act.status = st; if (data.output) act.output = data.output; act.endedAt = Date.now(); if (isViewing()) renderActivityDrawer(); }
+            }
+            if (event === 'permission_resolved') {
+              const card = a.wrap.querySelector(`.permission[data-perm-id="${CSS.escape(String(data.id))}"]`);
+              card?._markResolvedExternally?.();
+            }
+            if (event === 'permission') {
+              if (info.pendingPermissions?.some(pp => pp.id === data.id) || !run.permIds.includes(data.id)) {
+                run.pendingPerms++;
+                run.permIds.push(data.id);
+                renderSidebar();
+                a.askPermission(data, modelName, {
+                  getConvId: () => run.convId,
+                  isViewing,
+                  onAnswered: () => {
+                    run.pendingPerms = Math.max(0, run.pendingPerms - 1);
+                    renderSidebar();
+                    updateDocumentTitle();
+                  },
+                });
+              }
+            }
+            if (event === 'end' || event === 'aborted' || event === 'error') break;
+            if (isViewing()) scrollDown();
+          }
+        } catch {} finally {
+          a.wrap.querySelector('.body').classList.remove('cursor');
+          a.finishTools();
+          state.runs.delete(run.convId);
+          if (isViewing()) {
+            setBusy(false);
+            await openConversation(run.convId);
+          }
+          renderSidebar();
+          updateDocumentTitle();
+        }
+      })();
+    }
+  } catch {}
+}
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 
 paintIcons();
@@ -4977,6 +5475,7 @@ try {
     loadDraft();
     renderHeader();
   }
+  await attachToActiveServerRuns();
 } catch (err) {
   $('#messages').append(el('p', 'hint', `Não consegui falar com o servidor: ${err.message}`));
 }
