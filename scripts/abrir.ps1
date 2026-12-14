@@ -105,12 +105,19 @@ try {
     try { (Invoke-WebRequest "$url/api/models" -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200 } catch { $false }
   }
 
-  if (-not (Test-Hub)) {
+  # Sobe o servidor guardando o log da execucao anterior (.prev), para um crash nao apagar a evidencia.
+  function Start-HubServer {
+    foreach ($n in 'server.log', 'server.err.log') {
+      $f = Join-Path $data $n
+      if (Test-Path $f) { Move-Item $f ($f -replace '\.log$', '.prev.log') -Force -ErrorAction SilentlyContinue }
+    }
     $node = Start-Process (Get-Command node).Source -ArgumentList 'server.js' -WorkingDirectory $root -WindowStyle Hidden -PassThru `
       -RedirectStandardOutput (Join-Path $data 'server.log') -RedirectStandardError (Join-Path $data 'server.err.log')
     Set-Content $pidFile $node.Id
     for ($i = 0; $i -lt 50 -and -not (Test-Hub); $i++) { Start-Sleep -Milliseconds 200 }
   }
+
+  if (-not (Test-Hub)) { Start-HubServer }
 
   # Qualquer navegador Chromium abre em modo app (--app); sem nenhum, cai no navegador padrao (e o servidor fica rodando).
   $browser = foreach ($base in $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA) {
@@ -127,7 +134,13 @@ try {
   for ($i = 0; $i -lt 40 -and -not (Set-HubWindowIcon); $i++) { Start-Sleep -Milliseconds 250 }
   Start-Sleep -Seconds 1
   [void](Set-HubWindowIcon)
-  while (Get-HubBrowser) { Start-Sleep -Seconds 2 }
+  # Enquanto a janela existir, se o servidor cair (ex.: taskkill /IM node.exe de um agente), sobe de novo.
+  $falhas = 0
+  while (Get-HubBrowser) {
+    Start-Sleep -Seconds 2
+    if (Test-Hub) { $falhas = 0 } else { $falhas++ }
+    if ($falhas -ge 4) { Start-HubServer; $falhas = 0 }
+  }
 
   # So derruba o servidor que o atalho subiu; um `npm start` aberto no terminal fica em paz.
   if (Test-Path $pidFile) {
