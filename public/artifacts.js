@@ -144,12 +144,12 @@ export function buildPreviewSrcdoc(artifact, theme = 'dark') {
   const lang = normalizeLang(artifact?.lang);
   const code = String(artifact?.code || '');
   const dark = theme !== 'light';
-  const bg = dark ? '#0b0f18' : '#ffffff';
-  const fg = dark ? '#e5ecf6' : '#0f172a';
-  const muted = dark ? '#8b97ad' : '#5b667a';
-  const border = dark ? 'rgba(148,163,184,0.22)' : 'rgba(15,23,42,0.14)';
-  const codeBg = dark ? '#111827' : '#f1f5f9';
-  const accent = dark ? '#2dd4bf' : '#0d9488';
+  const bg = dark ? '#0c0c0e' : '#ffffff';
+  const fg = dark ? '#ededef' : '#141416';
+  const muted = dark ? '#8a8a93' : '#5e5e66';
+  const border = dark ? 'rgba(255,255,255,0.12)' : 'rgba(20,20,22,0.14)';
+  const codeBg = dark ? '#16161a' : '#f4f4f6';
+  const accent = dark ? '#e66d34' : '#c8521c';
 
   if (lang === 'html') {
     if (/<!doctype\s+html|<html[\s>]/i.test(code)) return code;
@@ -171,7 +171,6 @@ ${code}
   }
 
   if (lang === 'svg') {
-    const grid = dark ? 'rgba(148,163,184,0.08)' : 'rgba(15,23,42,0.06)';
     return `<!doctype html>
 <html lang="pt-BR">
 <head>
@@ -180,8 +179,6 @@ ${code}
   html, body {
     margin: 0; height: 100%; display: grid; place-items: center; padding: 20px; box-sizing: border-box;
     background-color: ${bg};
-    background-image: radial-gradient(${grid} 1px, transparent 1px);
-    background-size: 16px 16px;
     color: ${fg};
   }
   svg { max-width: 100%; max-height: 100%; height: auto; }

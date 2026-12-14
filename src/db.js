@@ -6,6 +6,8 @@ export const DATA_DIR = process.env.HUB_DATA || join(import.meta.dirname, '..', 
 mkdirSync(DATA_DIR, { recursive: true });
 const db = new DatabaseSync(join(DATA_DIR, 'hub.db'));
 db.exec(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA busy_timeout = 5000;
   PRAGMA foreign_keys = ON;
   CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY,
@@ -36,6 +38,7 @@ const addColumn = (table, col, type) => {
   if (!db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
 };
 addColumn('projects', 'instructions', "TEXT NOT NULL DEFAULT ''");
+addColumn('projects', 'check_cmd', "TEXT NOT NULL DEFAULT ''");
 addColumn('conversations', 'gemini_session', 'TEXT');
 addColumn('conversations', 'project_id', 'INTEGER REFERENCES projects(id) ON DELETE CASCADE');
 addColumn('conversations', 'source', 'TEXT');
@@ -47,16 +50,22 @@ addColumn('messages', 'meta', 'TEXT'); // JSON: modelo que respondeu e tokens ga
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_source ON conversations(source, source_id) WHERE source IS NOT NULL AND source_id IS NOT NULL');
 
 const s = {
-  projects: db.prepare('SELECT id, name, path, instructions FROM projects ORDER BY name COLLATE NOCASE'),
-  project: db.prepare('SELECT id, name, path, instructions FROM projects WHERE id = ?'),
+  projects: db.prepare('SELECT id, name, path, instructions, check_cmd FROM projects ORDER BY name COLLATE NOCASE'),
+  project: db.prepare('SELECT id, name, path, instructions, check_cmd FROM projects WHERE id = ?'),
   projectByPath: db.prepare(
     process.platform === 'win32'
-      ? 'SELECT id, name, path, instructions FROM projects WHERE path = ? COLLATE NOCASE'
-      : 'SELECT id, name, path, instructions FROM projects WHERE path = ?',
+      ? 'SELECT id, name, path, instructions, check_cmd FROM projects WHERE path = ? COLLATE NOCASE'
+      : 'SELECT id, name, path, instructions, check_cmd FROM projects WHERE path = ?',
   ),
   addProject: db.prepare('INSERT INTO projects (name, path) VALUES (?, ?)'),
   renameProject: db.prepare('UPDATE projects SET name = ? WHERE id = ?'),
   updateProjectInstructions: db.prepare('UPDATE projects SET instructions = ? WHERE id = ?'),
+  updateProjectCheckCmd: db.prepare('UPDATE projects SET check_cmd = ? WHERE id = ?'),
+  lastConvByProject: db.prepare(`SELECT id, title, model, project_id, updated_at
+    FROM conversations WHERE project_id = ? AND archived = 0
+    ORDER BY updated_at DESC, id DESC LIMIT 1`),
+  lastMessagesOfConv: db.prepare(`SELECT id, role, content, model, tools, meta, created_at
+    FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 4`),
   removeProject: db.prepare('DELETE FROM projects WHERE id = ?'),
   list: db.prepare('SELECT id, title, model, project_id, pinned, archived, updated_at FROM conversations ORDER BY pinned DESC, updated_at DESC, id DESC'),
   get: db.prepare('SELECT * FROM conversations WHERE id = ?'),
@@ -114,7 +123,47 @@ export function addProject(name, path) {
 }
 export const renameProject = (id, name) => s.renameProject.run(name, id).changes > 0;
 export const updateProjectInstructions = (id, instructions) => s.updateProjectInstructions.run(instructions, id).changes > 0;
+export const updateProjectCheckCmd = (id, checkCmd) => s.updateProjectCheckCmd.run(String(checkCmd || '').trim(), id).changes > 0;
 export const removeProject = id => s.removeProject.run(id).changes > 0;
+
+export function getProjectsResume() {
+  const result = {};
+  for (const p of s.projects.all()) {
+    const conv = s.lastConvByProject.get(p.id);
+    if (!conv) continue;
+    const msgs = s.lastMessagesOfConv.all(conv.id).map(m => ({
+      ...m,
+      tools: m.tools ? JSON.parse(m.tools) : [],
+      meta: m.meta ? JSON.parse(m.meta) : null,
+    }));
+    const lastUser = msgs.find(m => m.role === 'user');
+    const lastAssistant = msgs.find(m => m.role === 'assistant');
+    const touchedFiles = [];
+    const seen = new Set();
+    for (const m of msgs) {
+      for (const t of (m.tools || [])) {
+        const fp = t?.input?.file_path || t?.input?.path || t?.input?.filePath;
+        if (typeof fp === 'string' && fp.trim() && !seen.has(fp)) {
+          seen.add(fp);
+          touchedFiles.push(fp);
+          if (touchedFiles.length >= 4) break;
+        }
+      }
+      if (touchedFiles.length >= 4) break;
+    }
+    const rawSnippet = (lastAssistant?.content || lastUser?.content || '').replace(/\s+/g, ' ').trim();
+    result[p.id] = {
+      conversationId: conv.id,
+      title: conv.title,
+      model: conv.model,
+      updatedAt: conv.updated_at,
+      lastPrompt: (lastUser?.content || '').replace(/\s+/g, ' ').trim().slice(0, 110),
+      lastSummary: rawSnippet.slice(0, 140),
+      touchedFiles,
+    };
+  }
+  return result;
+}
 
 export const listConversations = () => s.list.all();
 export const listArtifactMessages = () => s.artifactMessages.all();

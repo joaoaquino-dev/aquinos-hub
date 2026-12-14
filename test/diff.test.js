@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { extractDiffSpec, computeLineDiff } from '../public/diff.js';
+import { extractDiffSpec, computeLineDiff, buildLineHunks, applySelectedLineHunks } from '../public/diff.js';
 
 test('extractDiffSpec reconhece Edit, MultiEdit, edit_file e Write', () => {
   const e1 = extractDiffSpec({ file_path: 'a.js', old_string: 'const a = 1;', new_string: 'const a = 2;' });
@@ -36,4 +36,14 @@ test('computeLineDiff respeita maxLines para arquivos grandes', () => {
   assert.equal(d.lines.length, 50);
   assert.equal(d.added, 300);
   assert.equal(d.truncated, true);
+});
+
+test('buildLineHunks e applySelectedLineHunks aplicam apenas hunks aceitos', () => {
+  const before = ['l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'l7', 'l8'].join('\n');
+  const after = ['l1', 'L2', 'l3', 'l4', 'l5', 'l6', 'L7', 'l8'].join('\n');
+  const { hunks } = buildLineHunks(before, after, 1);
+  assert.equal(hunks.length, 2);
+  assert.equal(applySelectedLineHunks(before, after, [true, false]), ['l1', 'L2', 'l3', 'l4', 'l5', 'l6', 'l7', 'l8'].join('\n'));
+  assert.equal(applySelectedLineHunks(before, after, [false, true]), ['l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'L7', 'l8'].join('\n'));
+  assert.equal(applySelectedLineHunks(before, after, [false, false]), before);
 });

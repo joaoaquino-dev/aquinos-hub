@@ -119,7 +119,13 @@ function formatSnapshot(snap) {
   const header = `URL: ${snap.url}\nTítulo: ${snap.title || '(sem título)'}`;
   const els = snap.elements?.length ? `\n\nElementos interativos:\n${snap.elements.join('\n')}` : '\n\n(nenhum elemento interativo encontrado)';
   const text = snap.text ? `\n\nTexto visível:\n${snap.text}` : '';
-  return `${header}${els}${text}`;
+  const cons = snap.consoleErrors?.length
+    ? `\n\nErros/avisos no console (${snap.consoleErrors.length}):\n${snap.consoleErrors.map(e => `- [${e.level}] ${e.text}`).join('\n')}`
+    : '';
+  const net = snap.networkErrors?.length
+    ? `\n\nFalhas de rede (${snap.networkErrors.length}):\n${snap.networkErrors.map(e => `- ${e.method} ${e.status || 'ERR'} ${e.url}${e.error ? ` (${e.error})` : ''}`).join('\n')}`
+    : '';
+  return `${header}${els}${text}${cons}${net}`;
 }
 
 async function handleToolCall(name, args = {}) {

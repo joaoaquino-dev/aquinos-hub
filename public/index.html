@@ -87,6 +87,10 @@
         <span id="git-branch" class="mono"></span>
         <span id="git-dirty" class="git-dirty" hidden></span>
       </button>
+      <button id="check-btn" class="chip toggle check-chip" type="button" title="Rodar comando de checagem do projeto" hidden>
+        <span data-icon="check"></span>
+        <span id="check-btn-label">Checar</span>
+      </button>
       <span class="grow"></span>
       <span id="totals" class="chip"></span>
       <span id="allow" class="allow-bar"></span>
@@ -121,6 +125,7 @@
       <div id="empty">
         <h1 id="greeting">Olá, João</h1>
         <p>Claude e Antigravity trabalhando na sua pasta, com aprovação a cada ação.</p>
+        <div id="home-resume" hidden></div>
         <div id="home-projects" hidden></div>
         <div id="recent" hidden></div>
       </div>
@@ -129,6 +134,8 @@
     <button id="scroll-bottom" class="scroll-bottom" type="button" hidden title="Ir para o final" aria-label="Ir para o final">
       <span data-icon="arrowDown"></span>
     </button>
+
+    <section id="check-result" class="check-result" hidden aria-label="Resultado da checagem do projeto"></section>
 
     <section id="activity-drawer" class="activity-drawer" hidden aria-label="Atividade do agente">
       <div class="activity-bar">

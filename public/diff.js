@@ -92,3 +92,64 @@ export function computeLineDiff(before = '', after = '', maxLines = 180) {
     truncated: out.length > maxLines,
   };
 }
+
+/**
+ * Divide um diff de linhas em blocos (hunks) independentes para revisão parcial.
+ * Cada hunk contém suas linhas (ctx/del/add) e os índices no array completo de diff.
+ */
+export function buildLineHunks(before = '', after = '', context = 2) {
+  const full = computeLineDiff(before, after, 10_000);
+  const lines = full.lines;
+  const segments = [];
+  let i = 0;
+  while (i < lines.length) {
+    if (lines[i].type === 'ctx') {
+      const start = i;
+      while (i < lines.length && lines[i].type === 'ctx') i++;
+      segments.push({ kind: 'ctx', lines: lines.slice(start, i) });
+    } else {
+      const start = i;
+      while (i < lines.length && lines[i].type !== 'ctx') i++;
+      segments.push({ kind: 'change', lines: lines.slice(start, i) });
+    }
+  }
+  const hunks = [];
+  segments.forEach((seg, idx) => {
+    if (seg.kind !== 'change') return;
+    const prevCtx = segments[idx - 1]?.kind === 'ctx' ? segments[idx - 1].lines.slice(-context) : [];
+    const nextCtx = segments[idx + 1]?.kind === 'ctx' ? segments[idx + 1].lines.slice(0, context) : [];
+    const added = seg.lines.filter(l => l.type === 'add').length;
+    const removed = seg.lines.filter(l => l.type === 'del').length;
+    hunks.push({
+      index: hunks.length,
+      segmentIndex: idx,
+      added,
+      removed,
+      lines: [...prevCtx, ...seg.lines, ...nextCtx],
+    });
+  });
+  return { segments, hunks, added: full.added, removed: full.removed };
+}
+
+/**
+ * Reconstrói o texto resultante aplicando apenas os hunks marcados como aceitos.
+ */
+export function applySelectedLineHunks(before = '', after = '', accepted = []) {
+  const { segments, hunks } = buildLineHunks(before, after);
+  if (!hunks.length) return after;
+  const acceptedBySeg = new Map();
+  hunks.forEach((h, idx) => acceptedBySeg.set(h.segmentIndex, accepted[idx] !== false));
+  const out = [];
+  segments.forEach((seg, idx) => {
+    if (seg.kind === 'ctx') {
+      for (const l of seg.lines) out.push(l.text);
+      return;
+    }
+    const keepNew = acceptedBySeg.get(idx) !== false;
+    for (const l of seg.lines) {
+      if (keepNew && l.type === 'add') out.push(l.text);
+      else if (!keepNew && l.type === 'del') out.push(l.text);
+    }
+  });
+  return out.join('\n');
+}

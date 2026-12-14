@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseGitStatus, safeRelativePath, getGitStatus } from '../src/git.js';
+import { parseGitStatus, safeRelativePath, getGitStatus, createCheckpoint, restoreCheckpoint } from '../src/git.js';
 
 test('parseGitStatus lê branch, ahead/behind e arquivos modificados', () => {
   const out = [
@@ -50,4 +53,30 @@ test('getGitStatus reconhece o próprio repositório do projeto', async () => {
   const st = await getGitStatus(process.cwd());
   assert.equal(st.isRepo, true);
   assert.ok(st.branch.length > 0);
+});
+
+test('createCheckpoint e restoreCheckpoint preservam e restauram alterações', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-git-cp-'));
+  try {
+    const git = args => execFileSync('git', args, { cwd: dir, stdio: 'pipe' });
+    git(['init']);
+    git(['config', 'user.email', 'test@local']);
+    git(['config', 'user.name', 'Test']);
+    writeFileSync(join(dir, 'a.txt'), 'v1\n');
+    git(['add', 'a.txt']);
+    git(['commit', '-m', 'init']);
+
+    // Altera para v2 (unstaged), cria checkpoint, depois altera para v3 e restaura para v2
+    writeFileSync(join(dir, 'a.txt'), 'v2\n');
+    const cp = await createCheckpoint(dir);
+    assert.ok(cp?.ref);
+    assert.equal(cp.isStash, true);
+
+    writeFileSync(join(dir, 'a.txt'), 'v3\n');
+    const restored = await restoreCheckpoint(dir, cp);
+    assert.equal(restored.ok, true);
+    assert.equal(readFileSync(join(dir, 'a.txt'), 'utf8').replace(/\r\n/g, '\n'), 'v2\n');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
