@@ -2336,4 +2336,312 @@ select, .side-filter select, .cfg-field select, .ext-form select, #art-select, .
   .permission .actions .btn { min-height: 44px; justify-content: center; touch-action: manipulation; }
   .home-resume-grid { grid-template-columns: 1fr; }
   .scroll-bottom { right: 12px; }
+  #studio-toggle, #split-toggle { display: none !important; }
+}
+
+/* ==========================================================================
+   Studio Pro + UI/UX Autoral (Zed / Linear / Raycast, zero gradiente/vidro)
+   ========================================================================== */
+
+/* 1. Foco de teclado em --signal (só teclado) + sensação tátil de hardware (80ms) */
+:focus-visible { outline: 1.5px solid var(--signal); outline-offset: 2px; }
+.btn, .chip, .side-btn, .picker-trigger, .model-trigger, .hr-go {
+  transition: background-color .12s, border-color .12s, color .12s, transform 80ms cubic-bezier(.2,0,0,1), box-shadow 80ms;
+}
+.btn:active:not(:disabled),
+.chip.toggle:active:not(:disabled),
+.side-btn:active:not(:disabled),
+.picker-trigger:active:not(:disabled),
+.model-trigger:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, .45);
+}
+#totals, .archived-count, .usage-pct, .code-lines-count, .replay-time, .change-stats {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 2. Leitura de conversa longa: coluna 68ch, mensagem do usuário com régua 2px (sem balão) */
+.stage-split {
+  position: relative;
+  flex: 1; min-height: 0;
+  display: flex; overflow: hidden;
+}
+.stage-split > #messages { flex: 1; min-width: 0; }
+#messages .msg { max-width: 68ch; }
+.msg.user { align-items: stretch; }
+.msg.user .bubble {
+  align-self: stretch; max-width: none;
+  background: transparent;
+  border: 0; border-left: 2px solid var(--border-strong);
+  border-radius: 0; padding: 4px 0 4px 14px;
+  box-shadow: none;
+  color: var(--text); font-weight: 500;
+}
+.msg.user:hover .bubble { border-left-color: var(--signal); }
+.msg.user .msg-actions { justify-content: flex-start; padding-left: 14px; }
+
+/* Faixa sticky do turno atual + trilho fino de turnos à direita */
+.sticky-turn {
+  position: relative; z-index: 5;
+  width: calc(100% - 40px); max-width: 68ch; margin: 0 auto;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 12px; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  cursor: pointer;
+}
+.sticky-turn[hidden] { display: none; }
+.sticky-turn:hover { color: var(--text); }
+.sticky-turn::before {
+  content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 8px;
+  border-radius: 50%; background: var(--signal); vertical-align: 1px;
+}
+
+.turn-rail {
+  position: absolute; right: 8px; top: 64px; bottom: 150px; z-index: 6;
+  width: 16px; display: flex; flex-direction: column; justify-content: center; gap: 6px;
+  pointer-events: auto;
+}
+.turn-rail[hidden] { display: none; }
+.turn-tick {
+  width: 10px; height: 3px; margin-left: auto;
+  padding: 0; border: 0; border-radius: 2px;
+  background: var(--border-strong); cursor: pointer;
+  transition: width 120ms, background-color 120ms;
+}
+.turn-tick:hover, .turn-tick.active { width: 16px; background: var(--signal); }
+@media (max-width: 860px) { .turn-rail { display: none; } }
+
+/* 3. Estado vivo sem spinner barato: poço com borda --signal suave + cursor de bloco 2px + respiração 2.4s */
+#composer.streaming #input {
+  box-shadow: var(--shadow-well), inset 0 0 0 1px color-mix(in srgb, var(--signal) 42%, transparent);
+}
+.body.cursor > :last-child::after {
+  content: ""; display: inline-block; width: 2px; height: 1.05em;
+  margin-left: 3px; vertical-align: -2px;
+  background: var(--signal);
+  animation: block-blink 1s steps(2, start) infinite;
+}
+@keyframes block-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+@keyframes breathe { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .42; transform: scale(.86); } }
+.tools-box.running .tools-dot,
+.activity-drawer.running .activity-dot,
+.bp-dot.ai,
+#sidebar .dot:not(.unread) {
+  animation: breathe 2.4s ease-in-out infinite;
+}
+.permission {
+  transition: opacity 180ms cubic-bezier(.2,0,0,1), transform 180ms cubic-bezier(.2,0,0,1);
+}
+.permission.collapsing { opacity: 0; transform: translateY(-4px) scale(.99); }
+.permission .btn kbd {
+  margin-left: 6px; padding: 1px 4px; border-radius: 4px;
+  border: 1px solid currentColor; opacity: .65;
+  font-family: "Cascadia Code", Consolas, monospace; font-size: 10px;
+}
+
+/* 4. Paleta Ctrl+K estilo Raycast (120ms, highlight branco, sub-ações Tab) */
+#search[open] {
+  animation: raycast-in 120ms cubic-bezier(.2,0,0,1) both;
+}
+@keyframes raycast-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+mark.s-match { background: transparent; color: var(--text); font-weight: 700; }
+.s-title { color: var(--muted); }
+.s-row[aria-selected="true"] .s-title { color: var(--text); }
+.s-subactions {
+  display: flex; align-items: center; gap: 6px; padding: 6px 12px;
+  border-top: 1px solid var(--border); background: var(--side); font-size: 11.5px; color: var(--muted);
+}
+.s-subactions .btn { padding: 3px 8px; font-size: 11.5px; }
+
+/* 5. Densidade ajustável na sidebar (28px compacta vs 34px confortável) */
+body.side-compact #sidebar .item { min-height: 28px; padding-top: 3px; padding-bottom: 3px; font-size: 12.5px; }
+body.side-compact #sidebar .proj-row { min-height: 28px; padding-top: 3px; padding-bottom: 3px; }
+#sound-toggle.on { color: var(--signal); border-color: color-mix(in srgb, var(--signal) 45%, var(--border)); }
+
+/* 6. Blocos de código com cara de editor (gutter não selecionável + contagem + recolher) */
+.body pre.code-editor {
+  border-radius: 10px; border: 1px solid var(--border);
+  background: var(--well); box-shadow: var(--shadow-well);
+}
+.code-label { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.code-lines-count { font-size: 11px; color: var(--muted); font-family: "Cascadia Code", Consolas, monospace; }
+.code-body { display: grid; grid-template-columns: auto minmax(0, 1fr); overflow-x: auto; }
+.code-gutter {
+  padding: 12px 10px 12px 12px;
+  border-right: 1px solid var(--border);
+  color: var(--muted); opacity: .52;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 12.5px; line-height: 1.55; text-align: right;
+  user-select: none; -webkit-user-select: none;
+  white-space: pre; font-variant-numeric: tabular-nums;
+}
+.code-body > code { padding: 12px 14px; line-height: 1.55; display: block; overflow-x: auto; }
+.code-editor.folded .code-body { max-height: 120px; overflow: hidden; opacity: .75; }
+
+/* 7. Barra física de contexto (2px no topo do composer) */
+.context-meter {
+  position: relative; height: 2px; margin: 0 12px 6px;
+  border-radius: 2px; background: var(--border); overflow: hidden; cursor: pointer;
+}
+.context-meter[hidden] { display: none; }
+.context-meter > i {
+  display: block; height: 100%; width: 0%;
+  background: var(--muted);
+  transition: width .35s var(--ease), background-color .2s;
+}
+.context-meter.warn > i { background: var(--warn); }
+.context-meter.high > i { background: var(--signal); }
+
+/* 8. Modo Zen (Ctrl+Shift+Z) */
+body.zen-mode #sidebar,
+body.zen-mode #totals,
+body.zen-mode #allow,
+body.zen-mode #studio-toggle,
+body.zen-mode #split-toggle,
+body.zen-mode #artifacts-toggle,
+body.zen-mode #browser-toggle,
+body.zen-mode #git-chip,
+body.zen-mode #check-btn,
+body.zen-mode .hint { display: none !important; }
+body.zen-mode { padding: 0; }
+body.zen-mode #main { border-radius: 0; border: 0; box-shadow: none; }
+
+/* 9. Mesa de Operações (Split View Ctrl+\) */
+.split-pane {
+  width: 46%; min-width: 320px;
+  border-left: 1px solid var(--border);
+  background: var(--side);
+  display: flex; flex-direction: column; min-height: 0;
+}
+.split-pane[hidden] { display: none; }
+.split-head {
+  display: flex; align-items: center; gap: 6px;
+  padding: 8px 10px; border-bottom: 1px solid var(--border); flex: none;
+}
+.split-head select {
+  flex: 1; min-width: 0; padding: 5px 24px 5px 8px;
+  border-radius: 7px; border: 1px solid var(--border);
+  background-color: var(--surface); color: var(--text); font-size: 12.5px;
+}
+.split-messages {
+  flex: 1; overflow-y: auto; padding: 14px 16px;
+  display: flex; flex-direction: column; gap: 14px; font-size: 13.5px;
+}
+.split-msg-user {
+  padding: 4px 0 4px 10px; border-left: 2px solid var(--signal);
+  font-weight: 500; white-space: pre-wrap;
+}
+.split-msg-ai { color: var(--text); line-height: 1.55; }
+
+/* 10. Diálogo Estúdio (Radar, Replay, Duelo, Alterações & Procedência, Forks) */
+#studio-dialog {
+  width: min(1040px, 95vw); max-height: 88vh; padding: 0;
+  border: 1px solid var(--border-strong); border-radius: 16px;
+  background: var(--surface-solid); color: var(--text); box-shadow: var(--shadow-elev);
+}
+#studio-dialog::backdrop { background: rgb(3 6 12 / .68); }
+.studio-shell { display: flex; flex-direction: column; height: min(720px, 86vh); }
+.studio-head {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--side);
+}
+.studio-head h2 { margin: 0; font-size: 14.5px; font-weight: 600; }
+.studio-tabs { display: flex; gap: 4px; flex: 1; flex-wrap: wrap; }
+.studio-tab {
+  padding: 5px 10px; border-radius: 7px; border: 1px solid transparent;
+  background: transparent; color: var(--muted); font-size: 12.5px; cursor: pointer;
+}
+.studio-tab:hover { color: var(--text); background: var(--hover); }
+.studio-tab.active {
+  color: var(--text); background: var(--surface-2); border-color: var(--border-strong);
+  box-shadow: var(--shadow-raise);
+}
+.studio-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; }
+.studio-empty { margin: auto; color: var(--muted); font-size: 13.5px; text-align: center; padding: 28px; }
+
+/* Radar */
+.radar-wrap { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; }
+.radar-legend { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
+.radar-hover { margin-left: auto; color: var(--text); }
+.rl-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; border: 1px solid var(--border-strong); }
+.rl-swatch.read { background: rgba(237,237,239,.22); }
+.rl-swatch.edit { background: var(--signal); border-color: var(--signal); }
+.rl-swatch.claude { background: repeating-linear-gradient(135deg, var(--signal) 0 2px, transparent 2px 5px); }
+.rl-swatch.agy { background: color-mix(in srgb, var(--signal) 60%, transparent); }
+.rl-swatch.collide { border: 1.5px dashed var(--signal); background: transparent; }
+.radar-canvas { flex: 1; width: 100%; min-height: 360px; border: 1px solid var(--border); border-radius: 10px; display: block; }
+
+/* Replay */
+.replay-shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 12px; flex: 1; min-height: 0; }
+.replay-list { display: flex; flex-direction: column; gap: 4px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; padding: 6px; background: var(--side); }
+.replay-item { display: grid; gap: 2px; text-align: left; padding: 7px 9px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--text); cursor: pointer; font-size: 12px; }
+.replay-item span { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.replay-item:hover, .replay-item.active { background: var(--surface-2); border-color: var(--border-strong); }
+.replay-stage { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.replay-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.replay-cols { display: grid; grid-template-columns: 1fr 240px; gap: 10px; flex: 1; min-height: 0; }
+.replay-text, .replay-tools { border: 1px solid var(--border); border-radius: 10px; background: var(--code); padding: 10px; overflow: auto; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.replay-tool { display: grid; gap: 2px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); margin-bottom: 6px; }
+.replay-tool.running { border-color: var(--signal); }
+.replay-controls { display: flex; align-items: center; gap: 8px; }
+.replay-scrub { flex: 1; height: 24px; cursor: pointer; display: block; }
+.replay-time { font-size: 11.5px; color: var(--muted); min-width: 88px; text-align: right; }
+
+/* Duelo Cego */
+.duel-wrap { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; }
+.duel-score { padding: 8px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--side); font-size: 12.5px; color: var(--muted); }
+.duel-form { display: flex; gap: 8px; align-items: stretch; }
+.duel-form textarea { flex: 1; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--border); background: var(--well); color: var(--text); font: inherit; resize: none; }
+.duel-arena { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.duel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; flex: 1; min-height: 0; }
+.duel-card { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border); border-radius: 11px; padding: 10px; background: var(--side); min-height: 0; }
+.duel-card-head { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; }
+.duel-diff { flex: 1; margin: 0; padding: 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--code); overflow: auto; font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Alterações da sessão & Procedência */
+.changes-shell { display: grid; grid-template-columns: 310px minmax(0, 1fr); gap: 12px; flex: 1; min-height: 0; }
+.changes-list { display: flex; flex-direction: column; gap: 4px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; padding: 6px; background: var(--side); }
+.change-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 7px; }
+.change-row:hover { background: var(--hover); }
+.change-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; border: 0; background: none; color: var(--text); font-size: 12px; cursor: pointer; }
+.change-stats { font-size: 11px; color: var(--muted); flex: none; }
+.changes-detail { display: flex; flex-direction: column; min-height: 0; }
+.prov-box { display: flex; flex-direction: column; flex: 1; min-height: 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--code); }
+.prov-head { padding: 7px 10px; border-bottom: 1px solid var(--border); background: var(--side); font-size: 12px; color: var(--muted); }
+.prov-lines { flex: 1; overflow: auto; padding: 6px 0; font-size: 12px; line-height: 1.5; }
+.prov-line { display: grid; grid-template-columns: 20px 38px minmax(0, 1fr); gap: 6px; padding: 0 10px; }
+.prov-line.is-agent { background: color-mix(in srgb, var(--signal) 7%, transparent); }
+.prov-dot { width: 7px; height: 7px; border-radius: 50%; margin: 6px auto 0; border: 1px solid var(--muted); }
+.prov-dot.ai { background: var(--signal); border-color: var(--signal); }
+.prov-dot.clickable { cursor: pointer; }
+.prov-num { color: var(--muted); text-align: right; user-select: none; font-variant-numeric: tabular-nums; }
+.prov-code { white-space: pre; overflow-x: auto; }
+
+/* Grafo de ramificações (fork SVG) */
+.tree-wrap { position: relative; flex: 1; overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); min-height: 260px; }
+.tree-svg { display: block; color: var(--text); }
+.tree-node {
+  position: absolute; width: 170px; height: 40px; padding: 0 10px;
+  display: flex; align-items: center; gap: 7px;
+  border-radius: 9px; border: 1px solid var(--border-strong);
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow-raise);
+  cursor: pointer; font-size: 12px;
+}
+.tree-node.active { border-color: var(--signal); }
+.tree-badge { font-size: 10px; font-weight: 700; color: var(--muted); flex: none; }
+.tree-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tools-box.running .tools-dot,
+  .activity-drawer.running .activity-dot,
+  .bp-dot.ai,
+  #sidebar .dot,
+  .body.cursor > :last-child::after,
+  #search[open] { animation: none !important; }
+  .permission, .btn, .chip, .turn-tick { transition: none !important; }
 }
