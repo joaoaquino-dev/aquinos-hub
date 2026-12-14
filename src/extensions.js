@@ -288,8 +288,11 @@ export function getMcpForModel(model, opts = {}) {
     }
     const { dataDir, claudeMcpRuntimeFile } = getPaths(opts);
     mkdirSync(dataDir, { recursive: true });
-    writeFileSync(claudeMcpRuntimeFile, JSON.stringify({ mcpServers }, null, 2), 'utf8');
-    return { configPath: claudeMcpRuntimeFile, servers: [], count: active.length };
+    const safeRunId = typeof opts.runId === 'string' ? opts.runId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) : '';
+    const configPath = safeRunId ? join(dataDir, `mcp-claude-${safeRunId}.json`) : claudeMcpRuntimeFile;
+    writeFileSync(configPath, JSON.stringify({ mcpServers }, null, 2), 'utf8');
+    const cleanup = safeRunId ? () => { try { rmSync(configPath, { force: true }); } catch {} } : () => {};
+    return { configPath, servers: [], count: active.length, cleanup };
   }
 
   // Formato ACP (agy session/new mcpServers)

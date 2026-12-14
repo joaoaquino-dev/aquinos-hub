@@ -133,3 +133,37 @@ export async function getGitDiff(cwd, filePath = '') {
   const truncated = diff.length > MAX_DIFF_CHARS;
   return { diff: truncated ? `${diff.slice(0, MAX_DIFF_CHARS)}\n… (diff truncado)` : diff, truncated };
 }
+
+const SHA_RE = /^[0-9a-f]{7,40}$/i;
+
+export async function createCheckpoint(cwd) {
+  if (!cwd) return null;
+  try {
+    const head = (await runGit(cwd, ['rev-parse', '--verify', 'HEAD'], 4000)).trim();
+    if (!SHA_RE.test(head)) return null;
+    const stash = (await runGit(cwd, ['stash', 'create'], 5000)).trim();
+    return {
+      head,
+      ref: SHA_RE.test(stash) ? stash : head,
+      isStash: SHA_RE.test(stash),
+      createdAt: new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function restoreCheckpoint(cwd, checkpoint) {
+  if (!cwd || !checkpoint || !SHA_RE.test(String(checkpoint.ref || ''))) {
+    return { ok: false, error: 'checkpoint inválido' };
+  }
+  try {
+    await runGit(cwd, ['checkout', '--', '.'], 8000);
+    if (checkpoint.isStash) {
+      await runGit(cwd, ['stash', 'apply', checkpoint.ref], 8000);
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err.message || 'falha ao restaurar checkpoint' };
+  }
+}

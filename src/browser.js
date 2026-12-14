@@ -134,6 +134,9 @@ class BrowserManager {
     };
     this.lastFrame = null;
     this.aiTimer = null;
+    this.consoleErrors = [];
+    this.networkErrors = [];
+    this._requests = new Map();
   }
 
   subscribe(fn) {
@@ -244,6 +247,7 @@ class BrowserManager {
 
     await this.cdp('Page.enable');
     await this.cdp('Runtime.enable');
+    await this.cdp('Network.enable').catch(() => {});
     await this.cdp('Emulation.setDeviceMetricsOverride', {
       width: vp.width,
       height: vp.height,
@@ -331,7 +335,63 @@ class BrowserManager {
       this._refreshTitle().catch(() => {});
     } else if (method === 'Page.frameNavigated' && !params.frame?.parentId) {
       this.state.url = params.frame.url || this.state.url;
+      this.consoleErrors = [];
+      this.networkErrors = [];
+      this._requests.clear();
       this.broadcast('state', this.getStatus());
+    } else if (method === 'Runtime.consoleAPICalled') {
+      const level = params.type;
+      if (level === 'error' || level === 'warning') {
+        const text = (params.args || [])
+          .map(a => a.value != null ? String(a.value) : (a.description || a.type || ''))
+          .join(' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 240);
+        if (text) {
+          this.consoleErrors.push({ level, text, ts: Date.now() });
+          if (this.consoleErrors.length > 25) this.consoleErrors.shift();
+        }
+      }
+    } else if (method === 'Runtime.exceptionThrown') {
+      const d = params.exceptionDetails || {};
+      const text = (d.exception?.description || d.text || 'Exceção não tratada').replace(/\s+/g, ' ').trim().slice(0, 240);
+      this.consoleErrors.push({ level: 'exception', text, ts: Date.now() });
+      if (this.consoleErrors.length > 25) this.consoleErrors.shift();
+    } else if (method === 'Network.requestWillBeSent') {
+      if (params.requestId && params.request?.url) {
+        this._requests.set(params.requestId, { url: params.request.url, method: params.request.method || 'GET' });
+        if (this._requests.size > 200) {
+          const firstKey = this._requests.keys().next().value;
+          this._requests.delete(firstKey);
+        }
+      }
+    } else if (method === 'Network.responseReceived') {
+      const status = params.response?.status;
+      if (status >= 400) {
+        const reqInfo = this._requests.get(params.requestId);
+        const url = String(params.response?.url || reqInfo?.url || '').slice(0, 180);
+        this.networkErrors.push({
+          method: reqInfo?.method || 'GET',
+          status,
+          url,
+          ts: Date.now(),
+        });
+        if (this.networkErrors.length > 25) this.networkErrors.shift();
+      }
+    } else if (method === 'Network.loadingFailed') {
+      if (!params.canceled) {
+        const reqInfo = this._requests.get(params.requestId);
+        const url = String(reqInfo?.url || '').slice(0, 180);
+        this.networkErrors.push({
+          method: reqInfo?.method || 'GET',
+          status: 0,
+          error: String(params.errorText || 'falha de rede').slice(0, 100),
+          url,
+          ts: Date.now(),
+        });
+        if (this.networkErrors.length > 25) this.networkErrors.shift();
+      }
     }
   }
 
@@ -386,6 +446,9 @@ class BrowserManager {
     this.port = null;
     this.ws = null;
     this.lastFrame = null;
+    this.consoleErrors = [];
+    this.networkErrors = [];
+    this._requests.clear();
     this.state.running = false;
     this.state.loading = false;
     this.state.aiActive = false;
@@ -437,7 +500,11 @@ class BrowserManager {
     this.state.url = val.url || this.state.url;
     this.state.title = val.title || this.state.title;
     this.broadcast('state', this.getStatus());
-    return val;
+    return {
+      ...val,
+      consoleErrors: this.consoleErrors.slice(-15),
+      networkErrors: this.networkErrors.slice(-15),
+    };
   }
 
   async _resolvePoint({ ref, selector, x, y }) {

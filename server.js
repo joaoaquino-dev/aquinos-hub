@@ -7,7 +7,7 @@ import { join, extname, normalize, sep, basename, isAbsolute, resolve } from 'no
 import { fileURLToPath } from 'node:url';
 import * as db from './src/db.js';
 import { listFolders, listProjectFiles } from './src/fs.js';
-import { getGitStatus, getGitDiff } from './src/git.js';
+import { getGitStatus, getGitDiff, createCheckpoint, restoreCheckpoint } from './src/git.js';
 import { getUsage, invalidateUsage } from './src/usage.js';
 import { scanLocalSources, importClaudeCode, importClaudeExport, importAntigravity, importGeminiTakeout } from './src/importer.js';
 import { MODELS, MODES, EFFORTS, isModel, isVariant, isMode, isEffort, run, scopeTitle } from './src/models.js';
@@ -40,8 +40,9 @@ const UPLOADS = join(db.DATA_DIR, 'uploads');
 const SCRATCH = join(db.DATA_DIR, 'workspace'); // pasta das conversas sem projeto
 mkdirSync(SCRATCH, { recursive: true });
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.png': 'image/png', '.json': 'application/json' };
-const pendingPermissions = new Map(); // id → resolve(boolean)
-const activeRuns = new Map();         // runId → { convId, model, inject?: (text) => boolean }
+const pendingPermissions = new Map(); // id → resolve(boolean | { allow, updatedInput })
+const activeRuns = new Map();         // runId → runEntry (rodando no servidor, desacoplado do SSE)
+const recentRuns = new Map();         // runId → runEntry (mantido por 60s após terminar para reconexão SSE)
 const BROWSER_TOKEN = randomUUID();
 const BROWSER_MCP_SCRIPT = join(import.meta.dirname, 'src', 'browser-mcp.js');
 const notifyClients = new Set();
@@ -82,25 +83,123 @@ function validateRunParams({ model, variant, effort, mode = 'default' }) {
   return null;
 }
 
+function createRunEntry({ runId, convId, model, projectId, title }) {
+  const abort = new AbortController();
+  const mine = new Set();
+  const pendingPerms = new Map();
+  const clients = new Set();
+  const events = [];
+  let nextSeq = 1;
+  const entry = {
+    runId,
+    convId,
+    model,
+    projectId,
+    title,
+    startedAt: Date.now(),
+    status: 'running',
+    supportsSteer: model === 'claude',
+    inject: null,
+    abort,
+    mine,
+    pendingPerms,
+    emit(event, data) {
+      const seq = nextSeq++;
+      const payload = { id: seq, event, data };
+      events.push(payload);
+      if (events.length > 2500) events.splice(0, events.length - 2000);
+      const chunk = `id: ${seq}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+      for (const c of clients) {
+        if (!c.res.writableEnded) {
+          try { c.res.write(chunk); } catch {}
+        }
+      }
+    },
+    attachClient(res, afterId = 0) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      for (const ev of events) {
+        if (ev.id > afterId && !res.writableEnded) {
+          res.write(`id: ${ev.id}\nevent: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`);
+        }
+      }
+      if (entry.status !== 'running') {
+        if (!res.writableEnded) res.end();
+        return;
+      }
+      const keepalive = setInterval(() => {
+        if (!res.writableEnded) {
+          try { res.write(': ping\n\n'); } catch {}
+        }
+      }, 25_000);
+      const client = { res, keepalive };
+      clients.add(client);
+      res.on('close', () => {
+        clearInterval(keepalive);
+        clients.delete(client);
+      });
+    },
+    stop() {
+      if (entry.status !== 'running') return false;
+      entry.status = 'aborted';
+      abort.abort();
+      for (const pid of [...mine]) {
+        pendingPermissions.get(pid)?.(false);
+        pendingPermissions.delete(pid);
+        pendingPerms.delete(pid);
+      }
+      entry.emit('aborted', { runId, conversationId: convId });
+      entry.finish('aborted');
+      return true;
+    },
+    finish(finalStatus = 'done') {
+      if (entry.status === 'running') entry.status = finalStatus;
+      activeRuns.delete(runId);
+      recentRuns.set(runId, entry);
+      setTimeout(() => recentRuns.delete(runId), 60_000).unref?.();
+      for (const c of [...clients]) {
+        clearInterval(c.keepalive);
+        if (!c.res.writableEnded) c.res.end();
+        clients.delete(c);
+      }
+    },
+  };
+  return entry;
+}
+
 async function streamTurn({
   res, boundPort, id, projectId, projectInstructions = '', initialTitle, isNew,
   model, variant, effort, mode, cwd, history, text, rawMessage, userMessageId, session, hasUploadFiles,
 }) {
-  // Janela fechada / fetch abortado → mata o CLI e nega o que estiver esperando aprovação.
+  // Execução desacoplada do SSE: queda de rede (Tailscale/reload) não mata o CLI.
+  // Cancelamento real só ocorre via POST /api/runs/:id/stop ou encerramento do servidor.
   const runId = randomUUID();
-  const abort = new AbortController();
-  const mine = new Set();
-  const runEntry = { convId: id, model, inject: null, abort };
+  const runEntry = createRunEntry({ runId, convId: id, model, projectId, title: initialTitle });
   activeRuns.set(runId, runEntry);
-  res.on('close', () => {
-    activeRuns.delete(runId);
-    if (!res.writableFinished) abort.abort();
-    for (const pid of mine) { pendingPermissions.get(pid)?.(false); pendingPermissions.delete(pid); }
+  runEntry.attachClient(res, 0);
+
+  let hasCheckpoint = false;
+  if (projectId && mode !== 'plan' && userMessageId) {
+    const cp = await createCheckpoint(cwd).catch(() => null);
+    if (cp) {
+      hasCheckpoint = true;
+      const existingMsg = db.getMessage(id, userMessageId);
+      const prevMeta = existingMsg?.meta ? JSON.parse(existingMsg.meta) : {};
+      db.updateMessageMeta(id, userMessageId, { ...prevMeta, checkpoint: cp });
+    }
+  }
+
+  runEntry.emit('start', {
+    conversationId: id,
+    model,
+    projectId,
+    title: initialTitle,
+    runId,
+    supportsSteer: model === 'claude',
+    userMessageId,
+    hasCheckpoint,
   });
 
-  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
-  const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-  send('start', { conversationId: id, model, projectId, title: initialTitle, runId, supportsSteer: model === 'claude', userMessageId });
+  let mcpCleanup = null;
   try {
     const cfg = await getSettings();
     const browserRunning = Boolean(browser.getStatus()?.running);
@@ -112,7 +211,8 @@ async function streamTurn({
       args: [BROWSER_MCP_SCRIPT],
       env: { HUB_URL: `http://${HOST}:${boundPort}`, HUB_BROWSER_TOKEN: BROWSER_TOKEN },
     }] : [];
-    const mcp = getMcpForModel(model, { extraServers, message: rawMessage, history });
+    const mcp = getMcpForModel(model, { extraServers, message: rawMessage, history, runId });
+    mcpCleanup = mcp.cleanup || null;
     const sysPrompt = cfg.agent.systemPrompt?.trim();
     const projPrompt = projectInstructions?.trim();
     const prefixParts = [];
@@ -128,36 +228,56 @@ async function streamTurn({
       claudeAiConnectors: cfg.agent.claudeAiConnectors,
       onInjectReady: fn => { runEntry.inject = fn; },
       onEvent: e => {
-        if (e.type === 'limits') invalidateUsage(); // o plano mudou: a próxima consulta busca de novo
+        if (e.type === 'limits') invalidateUsage();
         if (e.type === 'tool') Object.assign(e, scopeTitle(e.title, cwd, e.input));
-        send(e.type, e);
+        runEntry.emit(e.type, e);
       },
       askPermission: e => new Promise(ok => {
         const pid = randomUUID();
-        mine.add(pid);
-        pendingPermissions.set(pid, allow => { mine.delete(pid); ok(allow); });
-        send('permission', { id: pid, toolId: e.id, name: e.name, input: e.input, ...scopeTitle(e.title, cwd, e.input) });
+        const permPayload = { id: pid, runId, toolId: e.id, name: e.name, input: e.input, ...scopeTitle(e.title, cwd, e.input) };
+        runEntry.mine.add(pid);
+        runEntry.pendingPerms.set(pid, permPayload);
+        pendingPermissions.set(pid, decision => {
+          runEntry.mine.delete(pid);
+          runEntry.pendingPerms.delete(pid);
+          const allowed = typeof decision === 'object' && decision !== null ? decision.allow === true : Boolean(decision);
+          runEntry.emit('permission_resolved', { id: pid, allow: allowed });
+          ok(decision);
+        });
+        runEntry.emit('permission', permPayload);
       }),
-      signal: abort.signal,
+      signal: runEntry.abort.signal,
     });
     if (result.sessionId) db.setSession(id, model, result.sessionId);
     const assistantMessageId = db.addMessage(id, 'assistant', result.text, model, result.tools, result.meta);
     db.touchConversation(id, model);
-    if (isNew && !abort.signal.aborted) {
+    if (isNew && !runEntry.abort.signal.aborted) {
       const smartTitle = await generateTitle({ userMessage: rawMessage, assistantReply: result.text, cwd }).catch(() => null);
       const latest = db.getConversation(id);
       if (smartTitle && latest && latest.title === initialTitle) {
         db.renameConversation(id, smartTitle);
-        if (!res.writableEnded) send('title', { conversationId: id, title: smartTitle });
+        runEntry.title = smartTitle;
+        runEntry.emit('title', { conversationId: id, title: smartTitle });
       }
     }
-    send('end', { conversationId: id, assistantMessageId });
+    runEntry.emit('end', { conversationId: id, assistantMessageId });
+    runEntry.finish('done');
   } catch (err) {
-    if (!abort.signal.aborted) send('error', { message: err.message });
+    if (!runEntry.abort.signal.aborted) {
+      runEntry.emit('error', { message: err.message });
+      runEntry.finish('error');
+    } else {
+      runEntry.finish('aborted');
+    }
   } finally {
+    try { mcpCleanup?.(); } catch {}
+    for (const pid of [...runEntry.mine]) {
+      pendingPermissions.delete(pid);
+      runEntry.pendingPerms.delete(pid);
+    }
+    runEntry.mine.clear();
     activeRuns.delete(runId);
   }
-  res.end();
 }
 
 async function chat(req, res, boundPort = PORT) {
@@ -215,6 +335,15 @@ async function editChat(req, res, boundPort = PORT) {
 
   const existing = db.getMessage(id, msgId);
   if (!existing || existing.role !== 'user') return json(res, 404, { error: 'mensagem não encontrada' });
+  if (input.restoreCode === true && conv.project_id && existing.meta) {
+    try {
+      const cp = JSON.parse(existing.meta)?.checkpoint;
+      if (cp) {
+        const restored = await restoreCheckpoint(cwd, cp);
+        if (!restored.ok) return json(res, 409, { error: `Não foi possível restaurar o código: ${restored.error}` });
+      }
+    } catch {}
+  }
   const attachMatch = existing.content.match(ATTACH_BLOCK_RE);
   const cleanNew = message.trim();
   const text = attachMatch ? `${cleanNew}${attachMatch[0]}` : cleanNew;
@@ -247,6 +376,12 @@ async function regenerateChat(req, res, boundPort = PORT) {
 
   const rewound = db.rewindForRegenerate(id);
   if (!rewound) return json(res, 400, { error: 'nenhuma mensagem do usuário para regenerar' });
+  if (input.restoreCode === true && conv.project_id && rewound.message?.meta) {
+    try {
+      const cp = JSON.parse(rewound.message.meta)?.checkpoint;
+      if (cp) await restoreCheckpoint(cwd, cp);
+    } catch {}
+  }
   db.touchConversation(id, model);
 
   return streamTurn({
@@ -640,13 +775,15 @@ export function createServer() {
         return result.ok ? json(res, 200, result.data) : json(res, result.status, { error: result.error });
       }
       if (method === 'GET' && pathname === '/api/projects') return json(res, 200, db.listProjects());
+      if (method === 'GET' && pathname === '/api/projects/resume') return json(res, 200, db.getProjectsResume());
       if (method === 'POST' && pathname === '/api/projects') return await addProject(req, res);
       if (proj && method === 'PATCH') {
         const body = await readJson(req);
         const projId = Number(proj[1]);
         const hasName = Object.hasOwn(body, 'name');
         const hasInst = Object.hasOwn(body, 'instructions');
-        if (!hasName && !hasInst) return json(res, 400, { error: 'nada para atualizar' });
+        const hasCheck = Object.hasOwn(body, 'checkCmd');
+        if (!hasName && !hasInst && !hasCheck) return json(res, 400, { error: 'nada para atualizar' });
         if (hasName) {
           if (typeof body.name !== 'string' || !body.name.trim()) return json(res, 400, { error: 'nome vazio' });
           if (!db.renameProject(projId, body.name.trim().slice(0, 80))) return json(res, 404, { error: 'projeto não encontrado' });
@@ -655,7 +792,36 @@ export function createServer() {
           if (typeof body.instructions !== 'string') return json(res, 400, { error: 'instruções inválidas' });
           if (!db.updateProjectInstructions(projId, body.instructions.trim().slice(0, 20_000))) return json(res, 404, { error: 'projeto não encontrado' });
         }
+        if (hasCheck) {
+          if (typeof body.checkCmd !== 'string') return json(res, 400, { error: 'comando de checagem inválido' });
+          if (!db.updateProjectCheckCmd(projId, body.checkCmd.trim().slice(0, 240))) return json(res, 404, { error: 'projeto não encontrado' });
+        }
         return json(res, 200, db.getProject(projId));
+      }
+      const projCheck = pathname.match(/^\/api\/projects\/(\d+)\/check$/);
+      if (projCheck && method === 'POST') {
+        const p = db.getProject(Number(projCheck[1]));
+        if (!p) return json(res, 404, { error: 'projeto não encontrado' });
+        const cmd = String(p.check_cmd || '').trim();
+        if (!cmd) return json(res, 400, { error: 'nenhum comando de checagem configurado neste projeto' });
+        if (!(await isDir(p.path))) return json(res, 400, { error: `pasta não existe mais: ${p.path}` });
+        const started = Date.now();
+        const bin = process.platform === 'win32' ? (process.env.COMSPEC || 'cmd.exe') : '/bin/sh';
+        const args = process.platform === 'win32' ? ['/d', '/s', '/c', cmd] : ['-lc', cmd];
+        const result = await new Promise(resolveRun => {
+          execFile(bin, args, { cwd: p.path, windowsHide: true, timeout: 60_000, maxBuffer: 2 << 20 }, (err, stdout, stderr) => {
+            const combined = [stdout, stderr].filter(Boolean).join('\n').trim();
+            const truncated = combined.length > 12_000;
+            resolveRun({
+              ok: !err,
+              code: err ? (typeof err.code === 'number' ? err.code : 1) : 0,
+              command: cmd,
+              durationMs: Date.now() - started,
+              output: truncated ? `${combined.slice(-12_000)}\n… (saída truncada)` : combined,
+            });
+          });
+        });
+        return json(res, 200, result);
       }
       const projFiles = pathname.match(/^\/api\/projects\/(\d+)\/files$/);
       if (projFiles && method === 'GET') {
@@ -807,12 +973,43 @@ export function createServer() {
         if (!req.headers['x-file-name']) return json(res, 400, { error: 'falta X-File-Name' });
         return await upload(req, res);
       }
+      if (method === 'GET' && pathname === '/api/runs') {
+        const list = [...activeRuns.values()].map(r => ({
+          runId: r.runId,
+          conversationId: r.convId,
+          model: r.model,
+          projectId: r.projectId,
+          title: r.title,
+          startedAt: r.startedAt,
+          supportsSteer: r.supportsSteer,
+          pendingPermissions: [...r.pendingPerms.values()],
+        }));
+        return json(res, 200, list);
+      }
+      const runStream = pathname.match(/^\/api\/runs\/([0-9a-f-]{36})\/stream$/i);
+      if (runStream && method === 'GET') {
+        const entry = activeRuns.get(runStream[1]) || recentRuns.get(runStream[1]);
+        if (!entry) return json(res, 404, { error: 'execução não encontrada' });
+        const afterId = Number(req.headers['last-event-id'] || searchParams.get('after') || 0) || 0;
+        entry.attachClient(res, afterId);
+        return;
+      }
+      const runStop = pathname.match(/^\/api\/runs\/([0-9a-f-]{36})\/stop$/i);
+      if (runStop && method === 'POST') {
+        const entry = activeRuns.get(runStop[1]);
+        if (!entry) return json(res, 404, { error: 'execução não está mais ativa' });
+        entry.stop();
+        return json(res, 200, { ok: true });
+      }
       if (method === 'POST' && pathname === '/api/permission') {
-        const { id, allow } = await readJson(req);
+        const { id, allow, updatedInput } = await readJson(req);
         const resolveFn = pendingPermissions.get(id);
         if (!resolveFn) return json(res, 404, { error: 'pedido não está mais pendente' });
         pendingPermissions.delete(id);
-        resolveFn(allow === true);
+        const decision = (allow === true && updatedInput && typeof updatedInput === 'object')
+          ? { allow: true, updatedInput }
+          : (allow === true);
+        resolveFn(decision);
         return json(res, 200, { ok: true });
       }
       if (method === 'POST' && pathname === '/api/chat') return await chat(req, res, boundPort);

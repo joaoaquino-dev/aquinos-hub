@@ -238,9 +238,13 @@ async function runClaude({ cwd, session, variant, effort, mode, prompt, addDirs 
     for (const e of claudeEvents(ev)) {
       if (e.type === 'error') { error = e.message; continue; }
       if (e.type !== 'permission') { emit(e); continue; }
-      const allow = await askPermission(e);
-      p.write({ type: 'control_response', response: { subtype: 'success', request_id: e.requestId, response: allow
-        ? { behavior: 'allow', updatedInput: e.input }
+      const decision = await askPermission(e);
+      const allowed = typeof decision === 'object' && decision !== null ? decision.allow === true : Boolean(decision);
+      const updatedInput = (typeof decision === 'object' && decision?.updatedInput && typeof decision.updatedInput === 'object')
+        ? decision.updatedInput
+        : e.input;
+      p.write({ type: 'control_response', response: { subtype: 'success', request_id: e.requestId, response: allowed
+        ? { behavior: 'allow', updatedInput }
         : { behavior: 'deny', message: 'O usuário negou esta ação pelo Aquino Code.' } } });
     }
   }, env);
@@ -281,7 +285,8 @@ async function runGemini({ cwd, session, variant, effort, mode, prompt, mcpServe
     if (msg.method === 'session/update' && !live) return; // session/load reenvia o histórico: ignora
     if (msg.method === 'session/request_permission') {
       const [e] = agyEvents(msg);
-      const allow = await askPermission(e);
+      const decision = await askPermission(e);
+      const allow = typeof decision === 'object' && decision !== null ? decision.allow === true : Boolean(decision);
       const opt = e.options.find(o => o.kind?.startsWith(allow ? 'allow' : 'reject')) || { optionId: allow ? 'allow' : 'deny' };
       return p.write({ jsonrpc: '2.0', id: msg.id, result: { outcome: { outcome: 'selected', optionId: opt.optionId } } });
     }
@@ -347,9 +352,10 @@ export async function run({ model, variant, effort, mode = 'default', history, m
   const ask = async e => {
     if (!tools.has(e.id)) emit({ type: 'tool', id: e.id, name: e.name, title: e.title, input: e.input });
     if (mode === 'turbo') return true;
-    const allow = await askPermission(e);
+    const decision = await askPermission(e);
+    const allow = typeof decision === 'object' && decision !== null ? decision.allow === true : Boolean(decision);
     if (!allow) { tools.get(e.id).status = 'denied'; onEvent({ type: 'tool_done', id: e.id, denied: true }); }
-    return allow;
+    return decision;
   };
   const modeName = MODES.find(m => m.id === mode)?.[model] || 'default';
   const runner = model === 'claude' ? runClaude : runGemini;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -97,4 +97,23 @@ test('parsers de plugins do Claude e Antigravity', () => {
   assert.equal(ap[0].name, 'ponytail');
   assert.equal(ap[0].version, '2.1.0');
   assert.equal(ap[0].enabled, true);
+});
+
+test('getMcpForModel isola mcp-claude por runId e limpa no cleanup', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-ext-run-'));
+  try {
+    const extra = [{ name: 'teste', transport: 'stdio', command: 'node', args: ['-v'] }];
+    const r1 = getMcpForModel('claude', { dataDir: dir, home: dir, extraServers: extra, runId: 'run-aaa' });
+    const r2 = getMcpForModel('claude', { dataDir: dir, home: dir, extraServers: extra, runId: 'run-bbb' });
+    assert.notEqual(r1.configPath, r2.configPath);
+    assert.ok(existsSync(r1.configPath));
+    assert.ok(existsSync(r2.configPath));
+    r1.cleanup();
+    assert.equal(existsSync(r1.configPath), false);
+    assert.equal(existsSync(r2.configPath), true);
+    r2.cleanup();
+    assert.equal(existsSync(r2.configPath), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
