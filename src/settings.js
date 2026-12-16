@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { readFile, writeFile, readdir, stat, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DATA_DIR } from './db.js';
-import { CLAUDE_BIN, GEMINI_BIN } from './models.js';
+import { getCliStatus } from './models.js';
 
 const SETTINGS_FILE = join(DATA_DIR, 'settings.json');
 
@@ -112,7 +112,7 @@ export function normalizeSettings(raw = {}) {
       density: pick(g.density, ['normal', 'compact'], DEFAULT_SETTINGS.general.density),
       fontSize: pick(g.fontSize, ['small', 'medium', 'large'], DEFAULT_SETTINGS.general.fontSize),
       sendKey: pick(g.sendKey, ['enter', 'ctrl-enter'], DEFAULT_SETTINGS.general.sendKey),
-      defaultAi: pick(g.defaultAi, ['claude', 'gemini'], DEFAULT_SETTINGS.general.defaultAi),
+      defaultAi: pick(g.defaultAi, ['claude', 'gemini', 'chatgpt'], DEFAULT_SETTINGS.general.defaultAi),
       defaultMode: pick(g.defaultMode, ['default', 'acceptEdits', 'turbo', 'plan'], DEFAULT_SETTINGS.general.defaultMode),
       defaultEffort: pick(g.defaultEffort, ['low', 'medium', 'high', 'xhigh'], DEFAULT_SETTINGS.general.defaultEffort),
     },
@@ -192,10 +192,7 @@ export async function getSystemInfo(browserStatus) {
     node: process.version,
     platform: process.platform,
     dataDir: DATA_DIR,
-    clis: {
-      claude: { bin: CLAUDE_BIN, found: existsSync(CLAUDE_BIN) || CLAUDE_BIN === 'claude' },
-      gemini: { bin: GEMINI_BIN, found: existsSync(GEMINI_BIN) || GEMINI_BIN === 'agy' },
-    },
+    clis: getCliStatus(),
     browsers: browserStatus?.detected || [],
     storage: {
       dbBytes: dbSize,

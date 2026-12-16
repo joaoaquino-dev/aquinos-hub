@@ -40,10 +40,17 @@ export function render(src) {
       const canPreview = PREVIEW_LANGS.has(rawLang.toLowerCase());
       const openLabel = canPreview ? 'Preview' : 'Artefato';
       const titleAttr = title ? ` data-title="${esc(title)}"` : '';
+      const lineCount = body.length;
+      const collapsible = lineCount > 25;
+      const linesMeta = `<span class="code-lines-count">${lineCount} ${lineCount === 1 ? 'linha' : 'linhas'}</span>`;
       const labelHtml = title
-        ? `<span class="code-label"><span>${esc(rawLang || 'código')}</span><em class="code-title">${esc(title)}</em></span>`
-        : `<span>${esc(rawLang || 'código')}</span>`;
-      out.push(`<pre data-lang="${esc(rawLang)}"${titleAttr}><div class="code-head">${labelHtml}<div class="code-actions"><button class="open-artifact${canPreview ? ' previewable' : ''}" type="button" title="Abrir no painel de artefatos">${openLabel}</button><button class="copy" type="button">Copiar</button></div></div><code>${esc(body.join('\n'))}</code></pre>`);
+        ? `<span class="code-label"><span>${esc(rawLang || 'código')}</span><em class="code-title">${esc(title)}</em>${linesMeta}</span>`
+        : `<span class="code-label"><span>${esc(rawLang || 'código')}</span>${linesMeta}</span>`;
+      const foldBtn = collapsible ? `<button class="fold-code" type="button" aria-expanded="true">Recolher</button>` : '';
+      const gutter = lineCount > 1
+        ? `<span class="code-gutter" aria-hidden="true">${body.map((_, idx) => idx + 1).join('\n')}</span>`
+        : '';
+      out.push(`<pre class="code-editor${collapsible ? ' collapsible' : ''}" data-lang="${esc(rawLang)}"${titleAttr}><div class="code-head">${labelHtml}<div class="code-actions">${foldBtn}<button class="open-artifact${canPreview ? ' previewable' : ''}" type="button" title="Abrir no painel de artefatos">${openLabel}</button><button class="copy" type="button">Copiar</button></div></div><div class="code-body">${gutter}<code>${esc(body.join('\n'))}</code></div></pre>`);
     } else if (!line.trim()) {
       i++;
     } else if (/^#{1,6}\s/.test(line)) {

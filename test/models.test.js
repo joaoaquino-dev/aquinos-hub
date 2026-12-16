@@ -1,18 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MODELS, MODES, isModel, isVariant, isMode, isEffort, buildPrompt, toolTitle, claudeEvents, agyEvents, missedTurns, isMismatch, applyAgyEffort } from '../src/models.js';
+import { MODELS, MODES, isModel, isVariant, isMode, isEffort, buildPrompt, toolTitle, claudeEvents, agyEvents, codexEvents, isCliAvailable, getModelsWithStatus, missedTurns, isMismatch, applyAgyEffort } from '../src/models.js';
 
 test('modelos, versões e modos válidos', () => {
-  assert.deepEqual(MODELS.map(m => m.id), ['claude', 'gemini']);
+  assert.deepEqual(MODELS.map(m => m.id), ['claude', 'gemini', 'chatgpt']);
   assert.ok(isModel('gemini'));
+  assert.ok(isModel('chatgpt'));
   assert.ok(!isModel('gpt'));
   assert.ok(isVariant('claude', 'opus'));
   assert.ok(!isVariant('claude', 'gemini-4-neon'));
   assert.ok(isVariant('gemini', 'gemini-4-neon'));
+  assert.ok(isVariant('chatgpt', 'gpt-5.4'));
   assert.ok(!isVariant('gpt', 'x'));
   assert.ok(isMode('acceptEdits'));
   assert.ok(isMode('turbo'));
-  assert.deepEqual(MODES.find(m => m.id === 'turbo'), { id: 'turbo', name: 'Turbo (permitir tudo)', claude: 'bypassPermissions', gemini: 'auto' });
+  assert.deepEqual(MODES.find(m => m.id === 'turbo'), { id: 'turbo', name: 'Turbo (permitir tudo)', claude: 'bypassPermissions', gemini: 'auto', chatgpt: 'danger-full-access' });
   assert.ok(!isMode('bypassPermissions'));
   assert.ok(isEffort('xhigh'));
   assert.ok(!isEffort('turbo'));
@@ -130,4 +132,22 @@ test('applyAgyEffort: cai de low para medium quando o modelo ignora low', async 
   const actual = await applyAgyEffort(call, 's1', 'low');
   assert.equal(actual, 'medium');
   assert.deepEqual(sent, ['low', 'medium']);
+});
+
+test('codex (ChatGPT): sessão, texto, ferramentas, uso e erro', () => {
+  assert.deepEqual(codexEvents({ type: 'thread.started', thread_id: 't-123' }), [{ type: 'session', id: 't-123' }]);
+  assert.deepEqual(codexEvents({ type: 'item.completed', item: { type: 'agent_message', text: 'oi do codex' } }), [{ type: 'text', text: 'oi do codex' }]);
+  assert.deepEqual(codexEvents({ type: 'item.started', item: { id: 'c1', type: 'command_execution', command: 'npm test' } }),
+    [{ type: 'tool', id: 'c1', name: 'Bash', title: 'npm test', input: { command: 'npm test' } }]);
+  assert.deepEqual(codexEvents({ type: 'item.completed', item: { id: 'c1', type: 'command_execution', exit_code: 0, aggregated_output: 'ok' } }),
+    [{ type: 'tool_done', id: 'c1', error: false, output: 'ok' }]);
+  assert.deepEqual(codexEvents({ type: 'item.completed', item: { id: 'c2', type: 'command_execution', exit_code: 1, aggregated_output: 'falhou' } }),
+    [{ type: 'tool_done', id: 'c2', error: true, output: 'falhou' }]);
+  assert.deepEqual(codexEvents({ type: 'turn.completed', usage: { input_tokens: 100, cached_input_tokens: 40, output_tokens: 25 } }),
+    [{ type: 'usage', input: 60, cached: 40, output: 25 }]);
+  assert.deepEqual(codexEvents({ type: 'turn.failed', error: { message: 'sem login' } }), [{ type: 'error', message: 'sem login' }]);
+  assert.equal(isCliAvailable('C:\\caminho\\inexistente\\codex-nao-existe.exe'), false);
+  const withStatus = getModelsWithStatus();
+  assert.equal(withStatus.length, 3);
+  assert.equal(typeof withStatus.find(m => m.id === 'chatgpt').available, 'boolean');
 });

@@ -15,7 +15,11 @@
 <body>
   <aside id="sidebar">
     <div class="side-top">
-      <div class="brand"><img src="/icon.svg" alt=""> <span class="brand-name">Aquino <em>Code</em></span></div>
+      <div class="brand">
+        <img src="/icon.svg" alt="">
+        <span class="brand-name">Aquino <em>Code</em></span>
+        <button id="side-collapse" class="icon-btn side-collapse-btn" type="button" title="Recolher barra lateral (Ctrl+B)" aria-label="Recolher barra lateral"><span data-icon="sidebar"></span></button>
+      </div>
       <button id="new-chat" class="side-btn primary" type="button"><span data-icon="plus"></span> Nova conversa</button>
       <button id="open-search" class="side-btn" type="button"><span data-icon="search"></span> Buscar <kbd>Ctrl K</kbd></button>
       <button id="open-artifacts" class="side-btn" type="button"><span data-icon="layers"></span> Artefatos</button>
@@ -68,9 +72,12 @@
       <button id="limits" class="limits" type="button" title="Ver uso detalhado dos planos">Uso dos planos</button>
       <div class="side-foot-row">
         <button id="open-settings" class="side-btn" type="button"><span data-icon="settings"></span> Configurações</button>
+        <button id="density-toggle" class="icon-btn side-theme-btn" type="button" title="Alternar densidade da barra lateral (compacta / confortável)" aria-label="Alternar densidade"><span data-icon="list"></span></button>
+        <button id="sound-toggle" class="icon-btn side-theme-btn" type="button" title="Som procedural do trabalho (desligado)" aria-label="Alternar som procedural" aria-pressed="false"><span data-icon="volume"></span></button>
         <button id="theme" class="icon-btn side-theme-btn" type="button" title="Alternar tema claro/escuro" aria-label="Alternar tema claro/escuro"><span data-icon="theme"></span><span id="theme-label" class="sr-only">Tema</span></button>
       </div>
     </div>
+    <div id="sidebar-resize" class="sidebar-resize" role="separator" aria-orientation="vertical" aria-label="Redimensionar barra lateral" title="Arraste para redimensionar (duplo clique restaura)"></div>
   </aside>
   <div id="side-backdrop" class="side-backdrop" hidden></div>
 
@@ -94,6 +101,14 @@
       <span class="grow"></span>
       <span id="totals" class="chip"></span>
       <span id="allow" class="allow-bar"></span>
+      <button id="studio-toggle" class="chip toggle" type="button" title="Estúdio: Radar, Replay, Duelo cego, Alterações e Forks">
+        <span data-icon="radar"></span>
+        <span>Estúdio</span>
+      </button>
+      <button id="split-toggle" class="chip toggle" type="button" title="Mesa de Operações: abrir segunda conversa lado a lado (Ctrl+\)" aria-pressed="false">
+        <span data-icon="columns"></span>
+        <span>Split</span>
+      </button>
       <button id="artifacts-toggle" class="chip toggle" type="button" title="Abrir painel de artefatos" aria-pressed="false">
         <span data-icon="layers"></span>
         <span>Artefatos</span>
@@ -117,19 +132,44 @@
             <span data-icon="download"></span>
             <span>Exportar conversa (.md)</span>
           </button>
+          <button id="zen-toggle" class="more-item" type="button" role="menuitem" title="Modo Zen sem distrações (Ctrl+Shift+Z)">
+            <span data-icon="minimize"></span>
+            <span>Modo Zen (Ctrl+Shift+Z)</span>
+          </button>
+          <button id="open-replay-menu" class="more-item" type="button" role="menuitem" title="Assistir ou exportar replay do turno">
+            <span data-icon="play"></span>
+            <span>Replay do turno</span>
+          </button>
+          <button id="open-duel-menu" class="more-item" type="button" role="menuitem" title="Duelo cego Claude vs Antigravity em git worktree">
+            <span data-icon="fork"></span>
+            <span>Duelo cego (A vs B)</span>
+          </button>
         </div>
       </div>
     </header>
+    <div id="tabstrip" class="tabstrip" role="tablist" aria-label="Conversas abertas" hidden></div>
 
+    <div id="sticky-turn" class="sticky-turn" hidden></div>
+    <nav id="turn-rail" class="turn-rail" hidden aria-label="Navegação por turnos"></nav>
+    <div id="stage-split" class="stage-split">
     <section id="messages" aria-live="polite">
       <div id="empty">
         <h1 id="greeting">Olá, João</h1>
-        <p>Claude e Antigravity trabalhando na sua pasta, com aprovação a cada ação.</p>
+        <p>Claude, Antigravity e ChatGPT trabalhando na sua pasta, com aprovação a cada ação.</p>
         <div id="home-resume" hidden></div>
         <div id="home-projects" hidden></div>
         <div id="recent" hidden></div>
       </div>
     </section>
+    <aside id="split-pane" class="split-pane" hidden aria-label="Segunda conversa lado a lado">
+      <header class="split-head">
+        <select id="split-select" aria-label="Escolher conversa para o painel direito"></select>
+        <button id="split-swap" class="icon-btn" type="button" title="Abrir esta conversa no palco principal" aria-label="Promover para principal"><span data-icon="arrowUp"></span></button>
+        <button id="split-close" class="icon-btn" type="button" title="Fechar Split (Ctrl+\)" aria-label="Fechar Split"><span data-icon="x"></span></button>
+      </header>
+      <div id="split-messages" class="split-messages"></div>
+    </aside>
+    </div>
 
     <button id="scroll-bottom" class="scroll-bottom" type="button" hidden title="Ir para o final" aria-label="Ir para o final">
       <span data-icon="arrowDown"></span>
@@ -159,6 +199,9 @@
     </section>
 
     <form id="composer">
+      <div id="context-meter" class="context-meter" hidden title="Uso estimado da janela de contexto (clique para resumir em nova conversa)">
+        <i id="context-meter-bar"></i>
+      </div>
       <div id="composer-popup" class="composer-popup" role="listbox" hidden></div>
       <div id="drop-hint">Solte os arquivos para anexar</div>
       <div id="limit-hint" class="limit-hint" role="status" hidden><span></span><button id="limit-switch" class="btn" type="button">Continuar no Antigravity</button></div>
@@ -202,15 +245,16 @@
         <select id="model" title="Modelo" hidden></select>
         <select id="effort" title="Raciocínio" hidden></select>
         <div class="model-picker">
-          <button id="model-trigger" class="model-trigger" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="model-popover" title="Escolher IA, modelo e raciocínio (Alt+1 Claude · Alt+2 Antigravity)">
+          <button id="model-trigger" class="model-trigger" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="model-popover" title="Escolher IA, modelo e raciocínio (Alt+1 Claude · Alt+2 Antigravity · Alt+3 ChatGPT)">
             <img id="model-trigger-icon" src="/ai-claude.svg" alt="">
             <span id="model-trigger-label">Claude</span>
             <span class="model-trigger-chev" data-icon="chevron"></span>
           </button>
           <div id="model-popover" class="model-popover" hidden role="dialog" aria-label="Configuração da IA">
             <div class="mp-sec">
-              <div class="mp-head"><span>Assistente</span><span class="mp-hint">Alt+1 · Alt+2</span></div>
+              <div class="mp-head"><span>Assistente</span><span class="mp-hint">Alt+1 · Alt+2 · Alt+3</span></div>
               <div id="mp-ais" class="mp-grid"></div>
+              <div id="mp-setup" class="mp-setup" hidden></div>
             </div>
             <div class="mp-sec">
               <div class="mp-head"><span>Modelo</span></div>
@@ -327,7 +371,7 @@
         <li><span>Nova conversa</span><kbd>Ctrl + Shift + O</kbd></li>
         <li><span>Alternar barra lateral</span><kbd>Ctrl + B</kbd></li>
         <li><span>Biblioteca de artefatos</span><kbd>Ctrl + Shift + A</kbd></li>
-        <li><span>Alternar IA (Claude / Antigravity)</span><kbd>Alt + 1 / Alt + 2</kbd></li>
+        <li><span>Alternar IA (Claude / Antigravity / ChatGPT)</span><kbd>Alt + 1 / 2 / 3</kbd></li>
         <li><span>Próxima IA</span><kbd>Ctrl + Shift + M</kbd></li>
         <li><span>Ditar por voz</span><kbd>Ctrl + Shift + D</kbd></li>
         <li><span>Buscar nas conversas</span><kbd>Ctrl + K</kbd></li>
@@ -429,7 +473,7 @@
               <select id="cfg-sendKey"><option value="enter">Enter envia (Shift+Enter quebra linha)</option><option value="ctrl-enter">Ctrl+Enter envia (Enter quebra linha)</option></select>
             </label>
             <label class="cfg-field"><span>IA padrão</span>
-              <select id="cfg-defaultAi"><option value="claude">Claude</option><option value="gemini">Antigravity</option></select>
+              <select id="cfg-defaultAi"><option value="claude">Claude</option><option value="gemini">Antigravity</option><option value="chatgpt">ChatGPT</option></select>
             </label>
             <label class="cfg-field"><span>Modo de aprovação padrão</span>
               <select id="cfg-defaultMode"><option value="default">Pedir aprovação</option><option value="acceptEdits">Aceitar edições</option><option value="turbo">Turbo (permitir tudo)</option><option value="plan">Só planejar</option></select>
@@ -827,6 +871,22 @@
           <button id="fp-open" class="btn allow" type="button">Abrir projeto</button>
         </div>
       </footer>
+    </div>
+  </dialog>
+  <dialog id="studio-dialog" aria-labelledby="studio-title">
+    <div class="studio-shell">
+      <header class="studio-head">
+        <h2 id="studio-title">Estúdio Aquino Code</h2>
+        <nav class="studio-tabs" role="tablist">
+          <button class="studio-tab active" type="button" data-tab="radar">Radar</button>
+          <button class="studio-tab" type="button" data-tab="replay">Replay</button>
+          <button class="studio-tab" type="button" data-tab="duel">Duelo cego</button>
+          <button class="studio-tab" type="button" data-tab="changes">Alterações &amp; Blame</button>
+          <button class="studio-tab" type="button" data-tab="tree">Forks</button>
+        </nav>
+        <button id="studio-close" class="icon-btn" type="button" aria-label="Fechar Estúdio"><span data-icon="x"></span></button>
+      </header>
+      <div id="studio-body" class="studio-body"></div>
     </div>
   </dialog>
   <div id="toasts" aria-live="polite"></div>

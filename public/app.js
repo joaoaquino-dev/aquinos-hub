@@ -6,6 +6,8 @@ import { normalizeLang, isPreviewable, inferTitle, artifactFilename, buildPrevie
 import { extractDiffSpec, computeLineDiff, buildLineHunks, applySelectedLineHunks } from './diff.js';
 import { dictate } from './voice.js';
 import { parseChoiceMessage, formatChoiceReply } from './choices.js';
+import { sound, isSoundEnabled, toggleSound } from './sound.js';
+import { createStudio } from './studio.js';
 
 const $ = s => document.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -49,6 +51,12 @@ const ICONS = {
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   arrowDown: '<path d="M12 5v14M19 12l-7 7-7-7"/>',
   more: '<circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  radar: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v4M12 12l6-4"/>',
+  columns: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/>',
+  volume: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a9 9 0 0 1 0 14"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  play: '<polygon points="6 4 20 12 6 20 6 4"/>',
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
 const paintIcons = (root = document) => root.querySelectorAll('[data-icon]:empty').forEach(e => { e.innerHTML = icon(e.dataset.icon); });
@@ -82,6 +90,7 @@ const state = {
   pinnedOpen: store.get('pinnedOpen', true),
   sideFilter: store.get('sideFilter', 'all'),
   chatsOpen: store.get('chatsOpen', true),
+  dateGroupsClosed: store.get('dateGroupsClosed', {}),
   projectsOpen: store.get('projectsOpen', true),
   attachments: [],         // [{name, path?, loading}]
   runs: new Map(),         // key (convId ou 'pending:N') → execução ativa em background
@@ -460,10 +469,12 @@ function convItem(c, { showProject = false } = {}) {
   li.querySelector('.label').textContent = c.title;
   if (projName) li.querySelector('.conv-proj').textContent = projName;
   const aiTag = li.querySelector('.tag');
-  const isGem = c.model === 'gemini';
-  aiTag.className = `tag ai-tag ${isGem ? 'ai-gem' : 'ai-claude'}`;
-  aiTag.title = isGem ? 'Antigravity' : 'Claude';
-  aiTag.innerHTML = `<img src="${aiIcon(c.model)}" alt=""><span>${isGem ? 'AGY' : 'CL'}</span>`;
+  const tagClass = c.model === 'gemini' ? 'ai-gem' : c.model === 'chatgpt' ? 'ai-chatgpt' : 'ai-claude';
+  const tagName = state.models.find(m => m.id === c.model)?.name || (c.model === 'gemini' ? 'Antigravity' : c.model === 'chatgpt' ? 'ChatGPT' : 'Claude');
+  const tagShort = c.model === 'gemini' ? 'AGY' : c.model === 'chatgpt' ? 'GPT' : 'CL';
+  aiTag.className = `tag ai-tag ${tagClass}`;
+  aiTag.title = tagName;
+  aiTag.innerHTML = `<img src="${aiIcon(c.model)}" alt=""><span>${tagShort}</span>`;
   li.onclick = () => openConversation(c.id);
   const pinEl = li.querySelector('.pin');
   if (pinEl) {
@@ -506,7 +517,65 @@ function convItem(c, { showProject = false } = {}) {
   return li;
 }
 
+// Abas de conversas abertas: trocar entre 2 ou 3 conversas sem rolar a barra lateral.
+const MAX_TABS = 8;
+let openTabs = (store.get('openTabs', []) || []).map(Number).filter(Number.isFinite);
+function saveTabs() { store.set('openTabs', openTabs); }
+function touchTab(id) {
+  id = Number(id);
+  if (!openTabs.includes(id)) {
+    openTabs.push(id);
+    if (openTabs.length > MAX_TABS) openTabs.splice(openTabs.findIndex(t => t !== id), 1);
+    saveTabs();
+  }
+}
+function closeTab(id) {
+  const i = openTabs.indexOf(id);
+  if (i < 0) return;
+  openTabs.splice(i, 1);
+  saveTabs();
+  if (state.current?.id === id) {
+    const next = openTabs[Math.min(i, openTabs.length - 1)];
+    if (next != null) { openConversation(next); return; }
+    newConversation(state.current.project_id ?? null);
+    return;
+  }
+  renderTabs();
+}
+function renderTabs() {
+  const bar = $('#tabstrip');
+  if (!bar) return;
+  if (state.current?.id != null) touchTab(state.current.id);
+  if (!state.conversations.length) return;
+  const live = openTabs.filter(id => state.conversations.some(c => c.id === id && !c.archived));
+  if (live.length !== openTabs.length) { openTabs = live; saveTabs(); }
+  bar.hidden = openTabs.length < 2;
+  bar.replaceChildren();
+  openTabs.forEach((id, n) => {
+    const c = state.conversations.find(x => x.id === id);
+    const run = state.runs.get(id);
+    const st = run?.pendingPerms ? ' needs-perm' : run ? ' running' : state.unread.has(id) ? ' unread' : '';
+    const tab = el('div', `tab${state.current?.id === id ? ' active' : ''}${st}`);
+    tab.setAttribute('role', 'tab');
+    tab.title = `${c.title || 'Conversa'} (Alt+${n + 1})`;
+    tab.innerHTML = '<span class="tab-dot"></span><span class="tab-label"></span><button class="tab-x" type="button" aria-label="Fechar aba"></button>';
+    tab.querySelector('.tab-label').textContent = c.title || 'Conversa';
+    tab.querySelector('.tab-x').innerHTML = icon('x');
+    tab.onclick = () => openConversation(id);
+    tab.onauxclick = e => { if (e.button === 1) closeTab(id); };
+    tab.querySelector('.tab-x').onclick = e => { e.stopPropagation(); closeTab(id); };
+    bar.append(tab);
+  });
+  bar.querySelector('.tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+document.addEventListener('keydown', e => {
+  if (!e.altKey || e.ctrlKey || e.metaKey || !/^[1-9]$/.test(e.key)) return;
+  const id = openTabs[Number(e.key) - 1];
+  if (id != null) { e.preventDefault(); openConversation(id); }
+});
+
 function renderSidebar() {
+  renderTabs();
   let filterProjectId = null;
   if (typeof state.sideFilter === 'string' && state.sideFilter.startsWith('p:')) {
     const id = Number(state.sideFilter.slice(2));
@@ -663,14 +732,38 @@ function renderSidebar() {
       if (ts >= startOfToday - 7 * dayMs) return 'Últimos 7 dias';
       return 'Mais antigas';
     };
-    let lastBucket = '';
+    const groups = [];
+    const byBucket = new Map();
     for (const c of looseUnpinned) {
       const b = bucketOf(c);
-      if (b !== lastBucket) {
-        lastBucket = b;
-        chats.append(el('li', 'side-date-group', b));
+      let g = byBucket.get(b);
+      if (!g) { g = { label: b, items: [] }; byBucket.set(b, g); groups.push(g); }
+      g.items.push(c);
+    }
+    const closedMap = state.dateGroupsClosed || {};
+    for (const g of groups) {
+      const collapsed = !!closedMap[g.label];
+      const hd = el('li', 'side-date-group');
+      const btn = el('button', 'side-date-toggle');
+      btn.type = 'button';
+      btn.setAttribute('aria-expanded', String(!collapsed));
+      btn.title = collapsed ? `Expandir ${g.label}` : `Recolher ${g.label}`;
+      btn.innerHTML = `<span class="side-date-chev" data-icon="chevron"></span><span class="side-date-name"></span><span class="side-date-count"></span>`;
+      btn.querySelector('.side-date-name').textContent = g.label;
+      btn.querySelector('.side-date-count').textContent = String(g.items.length);
+      btn.onclick = () => {
+        const next = { ...(state.dateGroupsClosed || {}) };
+        if (next[g.label]) delete next[g.label];
+        else next[g.label] = true;
+        state.dateGroupsClosed = next;
+        store.set('dateGroupsClosed', next);
+        renderSidebar();
+      };
+      hd.append(btn);
+      chats.append(hd);
+      if (!collapsed) {
+        for (const c of g.items) chats.append(convItem(c));
       }
-      chats.append(convItem(c));
     }
   }
   for (const [k, list] of [['chats', chats], ['projects', projects]]) {
@@ -1130,20 +1223,43 @@ $('#add-project').onclick = async () => {
   }
 };
 
-// ---------- busca (Ctrl+K) ----------
+// ---------- busca / barra de comando (Ctrl+K, estilo Raycast) ----------
 {
   const d = $('#search'), input = $('#search-input'), list = $('#search-results');
-  let sel = 0, timer, seq = 0, actionsMap = [];
+  let sel = 0, timer, seq = 0, actionsMap = [], rowMeta = [];
   const items = () => [...list.querySelectorAll('li[data-idx]')];
   const mark = i => items().forEach((li, j) => li.setAttribute('aria-selected', String(j === i)));
   const exec = idx => { const fn = actionsMap[idx]; if (fn) { d.close(); fn(); } };
+
+  function renderHighlighted(text, needle) {
+    const span = el('span', 's-title');
+    const str = String(text || '');
+    const q = String(needle || '').trim().toLowerCase();
+    if (!q) { span.textContent = str; return span; }
+    const idx = str.toLowerCase().indexOf(q);
+    if (idx < 0) { span.textContent = str; return span; }
+    if (idx > 0) span.append(document.createTextNode(str.slice(0, idx)));
+    span.append(el('mark', 's-match', str.slice(idx, idx + q.length)));
+    if (idx + q.length < str.length) span.append(document.createTextNode(str.slice(idx + q.length)));
+    return span;
+  }
 
   function buildCommands() {
     const curAi = $('#ai')?.value;
     const cmds = [
       { title: 'Nova conversa', sub: 'Começar chat limpo', kbd: 'Ctrl+Shift+O', ico: 'plus', run: () => newConversation(state.current ? state.current.project_id : state.newProjectId) },
+      { title: 'Abrir Estúdio · Radar do repositório', sub: 'Mapa de arquivos ao vivo em Canvas', kbd: '', ico: 'radar', run: () => studio.open('radar') },
+      { title: 'Abrir Estúdio · Replay do turno', sub: 'Gravador de voo e exportação em .html único', kbd: '', ico: 'play', run: () => studio.open('replay') },
+      { title: 'Abrir Estúdio · Duelo cego (A vs B)', sub: 'Claude vs Antigravity em git worktree isolados', kbd: '', ico: 'fork', run: () => studio.open('duel') },
+      { title: 'Abrir Estúdio · Alterações e Procedência', sub: 'Diff da sessão, blame por linha e revert por arquivo', kbd: '', ico: 'code', run: () => studio.open('changes') },
+      { title: 'Abrir Estúdio · Grafo de ramificações', sub: 'Árvore visual de forks da conversa atual', kbd: '', ico: 'fork', run: () => studio.open('tree') },
+      { title: 'Alternar Modo Zen', sub: 'Esconde distrações e foca na leitura', kbd: 'Ctrl+Shift+Z', ico: 'minimize', run: () => toggleZenMode() },
+      { title: 'Alternar Mesa de Operações (Split)', sub: 'Duas conversas lado a lado no mesmo palco', kbd: 'Ctrl+\\', ico: 'columns', run: () => toggleSplitPane() },
       { title: 'Trocar para Claude', sub: curAi === 'claude' ? 'Ativo agora' : 'Alternar assistente', kbd: 'Alt+1', ico: 'code', run: () => { const s = $('#ai'); if (s) { s.value = 'claude'; s.dispatchEvent(new Event('change')); } } },
       { title: 'Trocar para Antigravity', sub: curAi === 'gemini' ? 'Ativo agora' : 'Alternar assistente', kbd: 'Alt+2', ico: 'code', run: () => { const s = $('#ai'); if (s) { s.value = 'gemini'; s.dispatchEvent(new Event('change')); } } },
+      { title: 'Trocar para ChatGPT', sub: curAi === 'chatgpt' ? 'Ativo agora' : (state.models.find(m => m.id === 'chatgpt')?.available === false ? 'CLI Codex ainda não instalado' : 'Alternar assistente'), kbd: 'Alt+3', ico: 'code', run: () => { const s = $('#ai'); if (s) { s.value = 'chatgpt'; s.dispatchEvent(new Event('change')); } } },
+      { title: 'Alternar som procedural', sub: isSoundEnabled() ? 'Ligado (Web Audio)' : 'Desligado', kbd: '', ico: 'volume', run: () => $('#sound-toggle')?.click() },
+      { title: 'Alternar densidade da barra lateral', sub: 'Compacta (28px) ou confortável (34px)', kbd: '', ico: 'list', run: () => $('#density-toggle')?.click() },
       { title: 'Alternar tema claro / escuro', sub: 'Muda a aparência da interface', kbd: '', ico: 'theme', run: () => $('#theme')?.click() },
       { title: 'Abrir Configurações', sub: 'Tema, voz, Tailscale e padrões', kbd: '', ico: 'settings', run: () => $('#open-settings')?.click() },
       { title: 'Ver uso dos planos', sub: 'Cotas do Claude e Antigravity', kbd: '', ico: 'clock', run: () => $('#limits')?.click() },
@@ -1165,53 +1281,140 @@ $('#add-project').onclick = async () => {
     h.setAttribute('role', 'presentation');
     list.append(h);
   }
-  function addRow({ title, sub = '', kbd = '', ico = 'chat', onPick }) {
+  function addRow({ title, sub = '', kbd = '', ico = 'chat', onPick, needle = '', conv = null }) {
     const idx = actionsMap.length;
     actionsMap.push(onPick);
+    rowMeta.push({ conv });
     const li = el('li', 's-row');
     li.dataset.idx = String(idx);
     li.setAttribute('role', 'option');
     const ic = el('span', 's-ico'); ic.innerHTML = icon(ico);
     const body = el('span', 's-body');
-    body.append(el('span', 's-title', title), ...(sub ? [el('span', 's-snippet', sub)] : []));
+    body.append(renderHighlighted(title, needle), ...(sub ? [el('span', 's-snippet', sub)] : []));
     li.append(ic, body, ...(kbd ? [el('kbd', 's-kbd', kbd)] : []));
     li.onclick = () => exec(idx);
     list.append(li);
   }
 
+  function removeSubactions() {
+    d.querySelector('.s-subactions')?.remove();
+  }
+
+  function toggleSubactions() {
+    if (d.querySelector('.s-subactions')) { removeSubactions(); return; }
+    const curLi = items()[sel];
+    const meta = curLi ? rowMeta[Number(curLi.dataset.idx)] : null;
+    if (!meta?.conv) return;
+    const c = meta.conv;
+    const bar = el('div', 's-subactions');
+    bar.append(el('span', null, `Ações para "${(c.title || 'conversa').slice(0, 28)}":`));
+    const pinBtn = el('button', 'btn ghost', c.pinned ? 'Desafixar' : 'Fixar');
+    pinBtn.type = 'button';
+    pinBtn.onclick = async () => { await postJson(`/api/conversations/${c.id}`, { pinned: !c.pinned }, 'PATCH'); await loadSidebar(); d.close(); };
+    const archBtn = el('button', 'btn ghost', c.archived ? 'Desarquivar' : 'Arquivar');
+    archBtn.type = 'button';
+    archBtn.onclick = async () => { await postJson(`/api/conversations/${c.id}`, { archived: !c.archived }, 'PATCH'); await loadSidebar(); d.close(); };
+    const delBtn = el('button', 'btn ghost', 'Apagar');
+    delBtn.type = 'button';
+    delBtn.onclick = async () => {
+      d.close();
+      if (!await ask({ title: 'Apagar conversa?', text: `"${c.title}" some do Aquino Code.`, ok: 'Apagar', danger: true })) return;
+      stopRun(state.runs.get(c.id));
+      await api(`/api/conversations/${c.id}`, { method: 'DELETE' });
+      if (state.current?.id === c.id) newConversation(c.project_id);
+      await loadSidebar();
+    };
+    bar.append(pinBtn, archBtn, delBtn);
+    d.append(bar);
+    pinBtn.focus();
+  }
+
   async function run() {
-    const q = input.value.trim(), ql = q.toLowerCase(), my = ++seq;
-    const rows = q ? await api(`/api/search?q=${encodeURIComponent(q)}`).catch(() => []) : [];
-    if (my !== seq) return;
+    removeSubactions();
+    const raw = input.value.trim(), my = ++seq;
+    const prefix = /^[>@#]/.test(raw) ? raw[0] : '';
+    const q = prefix ? raw.slice(1).trim() : raw;
+    const ql = q.toLowerCase();
+
     list.replaceChildren();
     actionsMap = [];
+    rowMeta = [];
 
-    const cmds = buildCommands().filter(c => !ql || c.title.toLowerCase().includes(ql) || c.sub.toLowerCase().includes(ql));
-    if (cmds.length) {
-      addSection('Ações rápidas');
-      for (const c of cmds.slice(0, q ? 5 : 6)) addRow({ title: c.title, sub: c.sub, kbd: c.kbd, ico: c.ico, onPick: c.run });
+    // Prefixo @: busca arquivos do projeto atual
+    if (prefix === '@') {
+      const pid = activeProjectId();
+      if (!pid) {
+        list.append(el('li', 's-empty', 'Selecione um projeto para buscar arquivos com @'));
+        return;
+      }
+      const files = await api(`/api/projects/${pid}/files?q=${encodeURIComponent(q)}`).catch(() => []);
+      if (my !== seq) return;
+      if (files.length) {
+        addSection('Arquivos do projeto');
+        for (const f of files.slice(0, 12)) {
+          addRow({
+            title: f.name,
+            sub: f.path,
+            ico: 'docs',
+            needle: q,
+            onPick: () => {
+              const ta = $('#input');
+              if (ta) {
+                ta.value = `${ta.value}${ta.value && !ta.value.endsWith(' ') ? ' ' : ''}@${f.path} `;
+                autosize();
+                ta.focus();
+              }
+            },
+          });
+        }
+      } else {
+        list.append(el('li', 's-empty', 'Nenhum arquivo encontrado'));
+      }
+      sel = 0; mark(0);
+      return;
     }
 
-    const projs = state.projects.filter(p => !ql || p.name.toLowerCase().includes(ql) || p.path.toLowerCase().includes(ql));
-    if (projs.length && (q || projs.length <= 5)) {
-      addSection('Abrir projeto');
-      for (const p of projs.slice(0, 4)) {
-        addRow({ title: p.name, sub: p.path, ico: 'folder', onPick: () => { newConversation(p.id); $('#input')?.focus(); } });
+    const showCmds = !prefix || prefix === '>';
+    const showProjs = !prefix;
+    const showConvs = !prefix || prefix === '#';
+
+    const rows = (showConvs && q) ? await api(`/api/search?q=${encodeURIComponent(q)}`).catch(() => []) : [];
+    if (my !== seq) return;
+
+    if (showCmds) {
+      const cmds = buildCommands().filter(c => !ql || c.title.toLowerCase().includes(ql) || c.sub.toLowerCase().includes(ql));
+      if (cmds.length) {
+        addSection('Ações rápidas (prefixo >)');
+        for (const c of cmds.slice(0, prefix === '>' ? 14 : (q ? 5 : 6))) {
+          addRow({ title: c.title, sub: c.sub, kbd: c.kbd, ico: c.ico, needle: q, onPick: c.run });
+        }
       }
     }
 
-    if (q) {
-      if (rows.length) {
-        addSection('Conversas');
-        for (const r of rows) addRow({ title: r.title, sub: r.snippet || '', ico: 'chat', onPick: () => openConversation(r.id) });
+    if (showProjs) {
+      const projs = state.projects.filter(p => !ql || p.name.toLowerCase().includes(ql) || p.path.toLowerCase().includes(ql));
+      if (projs.length && (q || projs.length <= 5)) {
+        addSection('Abrir projeto');
+        for (const p of projs.slice(0, 4)) {
+          addRow({ title: p.name, sub: p.path, ico: 'folder', needle: q, onPick: () => { newConversation(p.id); $('#input')?.focus(); } });
+        }
       }
-    } else {
-      const recent = state.conversations.filter(c => !c.archived).slice(0, 4);
-      if (recent.length) {
-        addSection('Recentes');
-        for (const c of recent) {
-          const pn = state.projects.find(p => p.id === c.project_id)?.name || 'Solta';
-          addRow({ title: c.title || 'Sem título', sub: pn, ico: 'chat', onPick: () => openConversation(c.id) });
+    }
+
+    if (showConvs) {
+      if (q) {
+        if (rows.length) {
+          addSection('Conversas (Tab para ações)');
+          for (const r of rows) addRow({ title: r.title, sub: r.snippet || '', ico: 'chat', needle: q, conv: r, onPick: () => openConversation(r.id) });
+        }
+      } else {
+        const recent = state.conversations.filter(c => !c.archived).slice(0, prefix === '#' ? 12 : 4);
+        if (recent.length) {
+          addSection('Recentes (Tab para ações)');
+          for (const c of recent) {
+            const pn = state.projects.find(p => p.id === c.project_id)?.name || 'Solta';
+            addRow({ title: c.title || 'Sem título', sub: pn, ico: 'chat', conv: c, onPick: () => openConversation(c.id) });
+          }
         }
       }
     }
@@ -1219,12 +1422,13 @@ $('#add-project').onclick = async () => {
     if (!actionsMap.length) list.append(el('li', 's-empty', 'Nada encontrado'));
     sel = 0; mark(0);
   }
-  const open = () => { input.value = ''; d.showModal(); input.focus(); run(); };
+  const open = () => { input.value = ''; input.placeholder = 'Buscar… (> ações, @ arquivos, # conversas · Tab para sub-ações)'; d.showModal(); input.focus(); run(); };
   $('#open-search').onclick = open;
-  input.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 120); };
+  input.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 100); };
   input.onkeydown = e => {
     const n = items().length;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (n) { sel = (sel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; mark(sel); items()[sel].scrollIntoView({ block: 'nearest' }); } }
+    if (e.key === 'Tab' && n) { e.preventDefault(); toggleSubactions(); return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); removeSubactions(); if (n) { sel = (sel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; mark(sel); items()[sel].scrollIntoView({ block: 'nearest' }); } }
     if (e.key === 'Enter' && n) { e.preventDefault(); exec(Number(items()[sel].dataset.idx)); }
   };
   d.onclick = e => { if (e.target === d) d.close(); };
@@ -1260,8 +1464,52 @@ function toggleSidebar() {
 if (store.get('sidebarCollapsed', false)) document.body.classList.add('side-collapsed');
 syncSidebarUi();
 $('#menu').onclick = toggleSidebar;
+$('#side-collapse')?.addEventListener('click', toggleSidebar);
 $('#side-backdrop')?.addEventListener('click', () => setMobileSideOpen(false));
 matchMedia('(max-width: 760px)').addEventListener('change', syncSidebarUi);
+
+// Redimensionamento da barra lateral arrastando a borda direita (240px..420px; duplo clique restaura 272px)
+(() => {
+  const DEFAULT_W = 272, MIN_W = 240, MAX_W = 420;
+  const applyW = w => {
+    const clamped = Math.max(MIN_W, Math.min(MAX_W, Math.round(w)));
+    document.documentElement.style.setProperty('--sidebar-w', `${clamped}px`);
+    return clamped;
+  };
+  const savedW = Number(store.get('sidebarWidth', 0));
+  if (savedW >= MIN_W && savedW <= MAX_W) applyW(savedW);
+  const handle = $('#sidebar-resize');
+  const side = $('#sidebar');
+  if (!handle || !side) return;
+  let dragging = false, startX = 0, startW = DEFAULT_W;
+  handle.addEventListener('pointerdown', e => {
+    if (isMobileViewport() || document.body.classList.contains('side-collapsed')) return;
+    dragging = true;
+    startX = e.clientX;
+    startW = side.getBoundingClientRect().width;
+    handle.classList.add('dragging');
+    side.classList.add('resizing');
+    handle.setPointerCapture?.(e.pointerId);
+    e.preventDefault();
+  });
+  handle.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    applyW(startW + (e.clientX - startX));
+  });
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    handle.classList.remove('dragging');
+    side.classList.remove('resizing');
+    store.set('sidebarWidth', Math.round(side.getBoundingClientRect().width));
+  };
+  handle.addEventListener('pointerup', endDrag);
+  handle.addEventListener('pointercancel', endDrag);
+  handle.addEventListener('dblclick', () => {
+    applyW(DEFAULT_W);
+    store.set('sidebarWidth', DEFAULT_W);
+  });
+})();
 
 // ---------- seletores do composer ----------
 function renderProjectPick() {
@@ -1349,7 +1597,7 @@ function renderModelPick() {
     const aiObj = state.models.find(m => m.id === ai.value) || state.models[0];
     const modOpt = model.options[model.selectedIndex];
     const effOpt = effort.options[effort.selectedIndex];
-    const modShort = (modOpt?.textContent || '').replace(/^Modelo padrão$/i, 'Padrão').replace(/^Claude\s+/i, '').replace(/^Gemini\s+/i, '');
+    const modShort = (modOpt?.textContent || '').replace(/^Padrão(?:\s*\([^)]*\))?$/i, 'Padrão').replace(/^Modelo padrão$/i, 'Padrão').replace(/^Claude\s+/i, '').replace(/^Gemini\s+/i, '');
     const effShort = effort.value ? (effOpt?.textContent || '').replace(/^Raciocínio\s+/i, '') : '';
     const iconEl = $('#model-trigger-icon');
     if (iconEl) iconEl.src = aiIcon(ai.value);
@@ -1366,16 +1614,40 @@ function renderModelPick() {
     const effsWrap = $('#mp-efforts');
     if (aisWrap) {
       aisWrap.replaceChildren(...state.models.map((m, idx) => {
-        const b = el('button', `mp-card${m.id === ai.value ? ' active' : ''}`);
+        const missing = m.available === false;
+        const b = el('button', `mp-card${m.id === ai.value ? ' active' : ''}${missing ? ' is-missing' : ''}`);
         b.type = 'button';
+        const top = el('div', 'mp-card-top');
         const img = el('img'); img.src = aiIcon(m.id); img.alt = '';
-        b.append(img, el('span', 'mp-card-name', m.name), el('kbd', 'mp-kbd', `Alt+${idx + 1}`));
+        top.append(img, el('kbd', 'mp-kbd', `Alt+${idx + 1}`));
+        b.append(top, el('span', 'mp-card-name', m.name));
+        if (missing) b.append(el('span', 'mp-card-sub', 'Instalar CLI'));
         b.onclick = () => {
           ai.value = m.id;
           ai.dispatchEvent(new Event('change'));
         };
         return b;
       }));
+    }
+    const setupBox = $('#mp-setup');
+    if (setupBox) {
+      if (aiObj?.available === false && aiObj.setup) {
+        setupBox.hidden = false;
+        const head = el('div', 'mp-setup-head');
+        const copyBtn = el('button', 'btn ghost mp-setup-copy', 'Copiar');
+        copyBtn.type = 'button';
+        copyBtn.onclick = async () => {
+          await navigator.clipboard.writeText(`${aiObj.setup.install}\n${aiObj.setup.login}`);
+          toast('Comandos de instalação copiados');
+        };
+        head.append(el('span', null, 'CLI do Codex ainda não instalado'), copyBtn);
+        const cmds = el('div', 'mp-setup-cmds');
+        cmds.append(el('code', 'mono', aiObj.setup.install), el('code', 'mono', aiObj.setup.login));
+        setupBox.replaceChildren(head, cmds, el('span', null, aiObj.setup.note || ''));
+      } else {
+        setupBox.hidden = true;
+        setupBox.replaceChildren();
+      }
     }
     if (modsWrap) {
       modsWrap.replaceChildren(...Array.from(model.options).map(o => {
@@ -1442,7 +1714,7 @@ function renderModelPick() {
 }
 
 // ---------- conversa ----------
-const aiIcon = model => ['claude', 'gemini'].includes(model) ? `/ai-${model}.svg` : '/icon.svg';
+const aiIcon = model => ['claude', 'gemini', 'chatgpt'].includes(model) ? `/ai-${model}.svg` : '/icon.svg';
 const projectOf = id => state.projects.find(p => p.id === id);
 
 const fmt = n => n >= 1000 ? `${(n / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mil` : String(n);
@@ -1451,8 +1723,20 @@ const fmt = n => n >= 1000 ? `${(n / 1000).toLocaleString('pt-BR', { maximumFrac
 function renderTotals(messages = []) {
   const t = { input: 0, cached: 0, output: 0 };
   for (const m of messages) if (m.meta?.usage) { t.input += m.meta.usage.input; t.cached += m.meta.usage.cached || 0; t.output += m.meta.usage.output; }
-  $('#totals').textContent = t.input || t.output ? `${fmt(t.input + t.output)} tokens` : '';
+  const total = t.input + t.output;
+  $('#totals').textContent = total ? `${fmt(total)} tokens` : '';
   $('#totals').title = `Nesta conversa: ${fmt(t.input)} novos, ${fmt(t.cached)} em cache, ${fmt(t.output)} de saída`;
+
+  const meter = $('#context-meter');
+  const bar = $('#context-meter-bar');
+  if (meter && bar) {
+    const pct = Math.min(100, Math.round((total / 200_000) * 100));
+    meter.hidden = total < 1000;
+    bar.style.width = `${Math.max(2, pct)}%`;
+    meter.classList.toggle('warn', pct >= 65 && pct < 82);
+    meter.classList.toggle('high', pct >= 82);
+    meter.title = `Contexto estimado: ~${pct}% (${fmt(total)} / 200 mil tokens). Clique para resumir em nova conversa.`;
+  }
 }
 
 // ---------- uso dos planos (o /usage dos CLIs: não gasta tokens) ----------
@@ -1516,11 +1800,16 @@ function renderUsage() {
 
   const body = $('#usage-body');
   if (!usage) { body.replaceChildren(el('p', 'usage-note', 'Consultando os CLIs…')); return; }
-  const sections = [['Claude', '/ai-claude.svg', usage.claude], ['Antigravity', '/ai-gemini.svg', usage.gemini]].map(([name, img, src]) => {
+  const rawSections = [
+    ['Claude', '/ai-claude.svg', usage.claude],
+    ['Antigravity', '/ai-gemini.svg', usage.gemini],
+    ...(usage.chatgpt ? [['ChatGPT', '/ai-chatgpt.svg', usage.chatgpt]] : []),
+  ];
+  const sections = rawSections.map(([name, img, src]) => {
     const sec = el('section', 'usage-sec');
     const h = el('h3'); h.innerHTML = `<img src="${img}" alt="">`; h.append(name); sec.append(h);
     if (src.error) sec.append(el('p', 'usage-note warn', `Não consegui ler o uso: ${src.error}`));
-    for (const g of src.groups) {
+    for (const g of src.groups || []) {
       if (src.groups.length > 1) sec.append(el('div', 'usage-group', g.group));
       for (const w of g.windows) {
         const row = el('div', 'usage-row');
@@ -1536,8 +1825,10 @@ function renderUsage() {
       if (g.tips?.length) sec.append(usageTips(g.tips));
       if (g.note) sec.append(el('p', 'usage-note', `${g.note.replace(/^Models within this group:\s*/, 'Dividem a mesma cota: ')}.`));
     }
-    if (!src.error && !src.groups.some(g => g.windows.length)) {
-      if (src.formatChanged) {
+    if (!src.error && !(src.groups || []).some(g => g.windows.length)) {
+      if (src.note) {
+        sec.append(el('p', 'usage-note', src.note));
+      } else if (src.formatChanged) {
         sec.append(el('p', 'usage-note warn', 'O formato do /usage mudou: não reconheci nenhuma janela.'));
         if (src.sample) {
           const pre = el('pre', 'usage-sample mono');
@@ -1584,10 +1875,11 @@ function warnLimits() {
 function syncLimitHint(errorText = '') {
   const hint = $('#limit-hint');
   const cur = $('#ai').value;
-  const other = cur === 'claude' ? 'gemini' : cur === 'gemini' ? 'claude' : null;
-  if (!other || !state.models.some(m => m.id === other)) { hint.hidden = true; return; }
-  const curName = cur === 'claude' ? 'Claude' : 'Antigravity';
-  const otherName = other === 'claude' ? 'Claude' : 'Antigravity';
+  const fallbackObj = state.models.find(m => m.id !== cur && m.available !== false);
+  const other = fallbackObj?.id || null;
+  if (!other) { hint.hidden = true; return; }
+  const curName = state.models.find(m => m.id === cur)?.name || cur;
+  const otherName = fallbackObj.name;
   const windows = (usage?.[cur]?.groups || []).flatMap(g => g.windows || []);
   const hot = windows.filter(w => w.used >= 0.95).sort((a, b) => b.used - a.used)[0];
   const show = Boolean(hot || errorText);
@@ -1972,7 +2264,7 @@ async function loadSettingsUi() {
       const browsers = info.browsers?.length ? info.browsers.map(x => x.name).join(', ') : 'Nenhum Chromium detectado';
       sys.replaceChildren(
         el('div', 'cfg-sys-title', 'Sistema local'),
-        el('div', 'cfg-sys-row', `Node ${info.node} · Claude CLI: ${info.clis?.claude?.found ? 'OK' : 'ausente'} · Antigravity CLI: ${info.clis?.gemini?.found ? 'OK' : 'ausente'}`),
+        el('div', 'cfg-sys-row', `Node ${info.node} · Claude CLI: ${info.clis?.claude?.found ? 'OK' : 'ausente'} · Antigravity CLI: ${info.clis?.gemini?.found ? 'OK' : 'ausente'} · ChatGPT CLI (Codex): ${info.clis?.chatgpt?.found ? 'OK' : 'não instalado'}`),
         el('div', 'cfg-sys-row', `Navegadores: ${browsers}`),
         el('div', 'cfg-sys-row', `Armazenamento: banco ${fmtBytes(info.storage?.dbBytes)} · anexos ${fmtBytes(info.storage?.uploadsBytes)} · perfil IA ${fmtBytes(info.storage?.profileBytes)} · perfil app ${fmtBytes(info.storage?.appProfileBytes)}`),
       );
@@ -3020,6 +3312,7 @@ async function runProjectCheck() {
   if (lbl) lbl.textContent = 'Checando…';
   try {
     const res = await postJson(`/api/projects/${pid}/check`, {});
+    if (res.ok) sound.pass(); else sound.fail();
     if (!box) return;
     box.hidden = false;
     box.className = `check-result ${res.ok ? 'ok' : 'fail'}`;
@@ -3327,6 +3620,7 @@ async function openConversation(id) {
   state.viewKey = null;
   state.current = c;
   store.set('lastConvId', c.id);
+  touchTab(c.id);
   state.unread.delete(c.id);
   notifier.dismissConversation(c.id);
   // Cada conversa lembra a IA e o modelo dela; escolher em outra conversa não vaza para esta.
@@ -4104,10 +4398,12 @@ function assistantMsg(model, msgId = null) {
       const det = el('details');
       det.append(el('summary', null, 'Detalhes'), el('pre', null, JSON.stringify(p.input, null, 2)));
       const buttons = el('div', 'buttons actions');
-      const allow = el('button', 'btn allow', 'Permitir');
+      const allow = el('button', 'btn allow');
+      allow.innerHTML = 'Permitir <kbd>Enter</kbd>';
       const always = el('button', 'btn', `Sempre permitir "${toolName(p.name)}"`);
       const all = el('button', 'btn', 'Permitir tudo nesta conversa');
-      const deny = el('button', 'btn ghost', 'Negar');
+      const deny = el('button', 'btn ghost');
+      deny.innerHTML = 'Negar <kbd>Esc</kbd>';
       allow.type = always.type = all.type = deny.type = 'button';
       buttons.append(allow, ...(p.outside ? [] : [always, all]), deny);
       card.append(det, buttons);
@@ -4167,7 +4463,8 @@ function assistantMsg(model, msgId = null) {
         }
         try {
           await postJson('/api/permission', { id: p.id, allow: finalAllow, ...(updatedInput ? { updatedInput } : {}) });
-          card.remove();
+          card.classList.add('collapsing');
+          setTimeout(() => card.remove(), 180);
         } catch (err) {
           buttons.replaceWith(el('div', 'answer', err.message));
         }
@@ -4375,6 +4672,7 @@ function setBusy(busy) {
   send.setAttribute('aria-label', busy ? 'Parar' : 'Enviar');
   send.title = busy ? 'Parar execução' : 'Enviar';
   send.disabled = false;
+  $('#composer')?.classList.toggle('streaming', busy);
   updateComposerActions();
   refreshMessageActions();
 }
@@ -4612,6 +4910,12 @@ async function send(queuedPayload = null, targetConv = null) {
           }
           if (event === 'tool') {
             a.addTool(data);
+            sound.tick();
+            const fp = data.input?.file_path || data.input?.path || data.input?.Path || data.input?.TargetFile;
+            if (fp) {
+              const isEditTool = /edit|write|replace|patch|create/i.test(data.name || '');
+              studio.notifyFileActivity(fp, isEditTool ? 'edit' : 'read', model);
+            }
             if (!run.activity.some(x => x.id === data.id)) {
               run.activity.push({ id: data.id, name: data.name, title: data.title || '', input: data.input || null, output: '', status: 'running', startedAt: Date.now(), endedAt: null });
               if (isViewing()) { state.activityItems = run.activity; renderActivityDrawer(); }
@@ -4635,6 +4939,7 @@ async function send(queuedPayload = null, targetConv = null) {
           if (event === 'permission') {
             if (autoAllowed(data, run.convId)) postJson('/api/permission', { id: data.id, allow: true }).catch(err => toast(err.message, 'error'));
             else {
+              sound.attention();
               run.pendingPerms++;
               run.permIds.push(data.id);
               renderSidebar();
@@ -4685,7 +4990,10 @@ async function send(queuedPayload = null, targetConv = null) {
     meta.elapsedMs = Date.now() - startedAt;
     a.setMeta(meta);
     const viewingEnd = isViewing();
-    if (viewingEnd) requestAnimationFrame(() => syncArtifactsUi({ selectLatest: !$('#artifact-panel')?.hidden }));
+    if (viewingEnd) {
+      sound.done();
+      requestAnimationFrame(() => { syncArtifactsUi({ selectLatest: !$('#artifact-panel')?.hidden }); syncTurnRail(); });
+    }
     if ((!viewingEnd || !notifier.isFocused()) && run.convId != null) state.unread.add(run.convId);
     notifier.notify({
       event: 'reply',
@@ -4940,8 +5248,8 @@ function toggleDictation() {
       $('#open-artifacts')?.click();
       return;
     }
-    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === '1' || e.key === '2')) {
-      const targetId = e.key === '1' ? 'claude' : 'gemini';
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === '1' || e.key === '2' || e.key === '3')) {
+      const targetId = e.key === '1' ? 'claude' : e.key === '2' ? 'gemini' : 'chatgpt';
       const aiSel = $('#ai');
       if (aiSel && Array.from(aiSel.options).some(o => o.value === targetId)) {
         e.preventDefault();
@@ -4955,7 +5263,8 @@ function toggleDictation() {
           void trig.offsetWidth;
           trig.classList.add('flash');
         }
-        toast(`IA ativa: ${targetId === 'claude' ? 'Claude' : 'Antigravity'}`);
+        const label = state.models.find(m => m.id === targetId)?.name || targetId;
+        toast(`IA ativa: ${label}`);
       }
       return;
     }
@@ -5317,11 +5626,200 @@ $('#messages').addEventListener('click', async e => {
     openArtifactByPre(openBtn.closest('pre'));
     return;
   }
+  const fold = e.target.closest('.fold-code');
+  if (fold) {
+    const pre = fold.closest('pre.code-editor');
+    if (pre) {
+      const folded = pre.classList.toggle('folded');
+      fold.textContent = folded ? 'Expandir' : 'Recolher';
+      fold.setAttribute('aria-expanded', String(!folded));
+    }
+    return;
+  }
   const btn = e.target.closest('.copy');
   if (!btn) return;
   await navigator.clipboard.writeText(btn.closest('pre').querySelector('code').textContent);
   btn.textContent = 'Copiado';
   setTimeout(() => { btn.textContent = 'Copiar'; }, 1200);
+});
+
+// ---------- Studio Pro (Radar, Replay, Duelo, Alterações/Blame, Forks), Turn Rail, Zen, Split e Som ----------
+const studio = createStudio({
+  api,
+  postJson,
+  toast,
+  openConversation,
+  activeProjectId,
+  currentConvId: () => state.current?.id ?? null,
+  refreshGitChip,
+});
+
+$('#studio-toggle')?.addEventListener('click', () => studio.open('radar'));
+$('#studio-close')?.addEventListener('click', () => $('#studio-dialog')?.close());
+$('#studio-dialog')?.addEventListener('click', e => { if (e.target.id === 'studio-dialog') e.target.close(); });
+$('#open-replay-menu')?.addEventListener('click', () => { closeComposerPopovers(); studio.open('replay'); });
+$('#open-duel-menu')?.addEventListener('click', () => { closeComposerPopovers(); studio.open('duel'); });
+$('#context-meter')?.addEventListener('click', () => compactCurrentConversation());
+
+function syncSoundBtn() {
+  const b = $('#sound-toggle');
+  if (!b) return;
+  const on = isSoundEnabled();
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', String(on));
+  b.title = on ? 'Som procedural do trabalho (ligado)' : 'Som procedural do trabalho (desligado)';
+}
+$('#sound-toggle')?.addEventListener('click', () => {
+  const on = toggleSound();
+  syncSoundBtn();
+  if (on) sound.done();
+  toast(on ? 'Som procedural ativado' : 'Som procedural desativado');
+});
+syncSoundBtn();
+
+// Densidade da sidebar
+if (store.get('sideCompact', false)) document.body.classList.add('side-compact');
+$('#density-toggle')?.addEventListener('click', () => {
+  const compact = document.body.classList.toggle('side-compact');
+  store.set('sideCompact', compact);
+  toast(compact ? 'Barra lateral compacta (28px)' : 'Barra lateral confortável (34px)');
+});
+
+// Modo Zen (Ctrl+Shift+Z)
+function toggleZenMode(force = null) {
+  const on = force == null ? !document.body.classList.contains('zen-mode') : Boolean(force);
+  document.body.classList.toggle('zen-mode', on);
+  if (on) toast('Modo Zen ativo (Ctrl+Shift+Z para sair)');
+}
+$('#zen-toggle')?.addEventListener('click', () => { closeComposerPopovers(); toggleZenMode(); });
+
+// Mesa de Operações (Split View Ctrl+\)
+let splitConvId = null;
+async function renderSplitConv(convId) {
+  const box = $('#split-messages');
+  if (!box) return;
+  if (!convId) { box.replaceChildren(el('p', 'studio-empty', 'Escolha uma conversa acima.')); return; }
+  splitConvId = Number(convId);
+  box.replaceChildren(el('p', 'studio-empty', 'Carregando…'));
+  try {
+    const c = await api(`/api/conversations/${splitConvId}`);
+    box.replaceChildren();
+    for (const m of (c.messages || [])) {
+      if (m.role === 'user') box.append(el('div', 'split-msg-user', m.content));
+      else {
+        const d = el('div', 'split-msg-ai body');
+        d.innerHTML = render(m.content || '');
+        box.append(d);
+      }
+    }
+    box.scrollTop = box.scrollHeight;
+  } catch (err) {
+    box.replaceChildren(el('p', 'studio-empty', err.message));
+  }
+}
+function toggleSplitPane(force = null) {
+  const pane = $('#split-pane');
+  const btn = $('#split-toggle');
+  const sel = $('#split-select');
+  if (!pane || !sel) return;
+  const willOpen = force == null ? pane.hidden : Boolean(force);
+  pane.hidden = !willOpen;
+  btn?.setAttribute('aria-pressed', String(willOpen));
+  if (willOpen) {
+    const list = state.conversations.filter(c => !c.archived && c.id !== state.current?.id);
+    sel.replaceChildren(...list.map(c => {
+      const o = el('option', null, c.title || 'Sem título');
+      o.value = String(c.id);
+      return o;
+    }));
+    const target = (splitConvId && list.some(c => c.id === splitConvId)) ? splitConvId : list[0]?.id;
+    if (target) { sel.value = String(target); renderSplitConv(target); }
+    else $('#split-messages').replaceChildren(el('p', 'studio-empty', 'Nenhuma outra conversa para comparar.'));
+  }
+}
+$('#split-toggle')?.addEventListener('click', () => toggleSplitPane());
+$('#split-close')?.addEventListener('click', () => toggleSplitPane(false));
+$('#split-select')?.addEventListener('change', e => renderSplitConv(e.target.value));
+$('#split-swap')?.addEventListener('click', () => { if (splitConvId) openConversation(splitConvId); });
+
+// Trilho de turnos à direita + faixa sticky + J/K
+function syncTurnRail() {
+  const rail = $('#turn-rail');
+  const sticky = $('#sticky-turn');
+  const box = $('#messages');
+  if (!rail || !box) return;
+  const userMsgs = [...box.querySelectorAll('.msg.user')];
+  if (userMsgs.length < 2) {
+    rail.hidden = true;
+    if (sticky) sticky.hidden = true;
+    return;
+  }
+  rail.hidden = false;
+  rail.replaceChildren(...userMsgs.map((m, idx) => {
+    const t = el('button', 'turn-tick');
+    t.type = 'button';
+    const preview = (m.dataset.rawText || m.querySelector('.bubble')?.textContent || '').replace(/\s+/g, ' ').trim();
+    t.title = `Turno ${idx + 1}: ${preview.slice(0, 70)}`;
+    t.onclick = () => m.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return t;
+  }));
+  updateStickyTurn();
+}
+
+function updateStickyTurn() {
+  const box = $('#messages');
+  const sticky = $('#sticky-turn');
+  const rail = $('#turn-rail');
+  if (!box || !sticky) return;
+  const userMsgs = [...box.querySelectorAll('.msg.user')];
+  if (userMsgs.length < 2) { sticky.hidden = true; return; }
+  const top = box.scrollTop + 24;
+  let activeIdx = -1;
+  for (let i = 0; i < userMsgs.length; i++) {
+    if (userMsgs[i].offsetTop <= top) activeIdx = i;
+  }
+  rail?.querySelectorAll('.turn-tick').forEach((tk, i) => tk.classList.toggle('active', i === activeIdx));
+  if (activeIdx >= 0 && box.scrollTop > userMsgs[activeIdx].offsetTop + 48) {
+    const m = userMsgs[activeIdx];
+    const txt = (m.dataset.rawText || m.querySelector('.bubble')?.textContent || '').replace(/\s+/g, ' ').trim();
+    sticky.textContent = txt.slice(0, 120);
+    sticky.hidden = false;
+    sticky.onclick = () => m.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } else {
+    sticky.hidden = true;
+  }
+}
+
+$('#messages')?.addEventListener('scroll', updateStickyTurn, { passive: true });
+new MutationObserver(() => syncTurnRail()).observe($('#messages'), { childList: true });
+
+// Atalhos novos: Ctrl+Shift+Z (Zen), Ctrl+\ (Split), Ctrl+1..9 (conversas), J/K (turnos)
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'z') {
+    e.preventDefault(); toggleZenMode(); return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
+    e.preventDefault(); toggleSplitPane(); return;
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+    const idx = Number(e.key) - 1;
+    const convs = state.conversations.filter(c => !c.archived);
+    if (convs[idx]) { e.preventDefault(); openConversation(convs[idx].id); }
+    return;
+  }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && !isTypingTarget(e.target) && !anyDialogOpen() && !document.querySelector('.permission:not(.answered)')) {
+    if (e.key === 'j' || e.key === 'k') {
+      const box = $('#messages');
+      const userMsgs = [...(box?.querySelectorAll('.msg.user') || [])];
+      if (userMsgs.length < 2) return;
+      e.preventDefault();
+      const top = box.scrollTop + 30;
+      let cur = 0;
+      for (let i = 0; i < userMsgs.length; i++) if (userMsgs[i].offsetTop <= top) cur = i;
+      const next = e.key === 'j' ? Math.min(userMsgs.length - 1, cur + 1) : Math.max(0, cur - 1);
+      userMsgs[next]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
 });
 
 // Botão flutuante "ir para o final"

@@ -15,7 +15,7 @@ export function oppositeModel(model) {
 export function buildCompactPrompt(title = '', messages = []) {
   const MAX_TOTAL = 18_000;
   const parts = messages.map((m, idx) => {
-    const who = m.role === 'user' ? 'Usuário' : (m.model === 'gemini' ? 'Antigravity' : 'Claude');
+    const who = m.role === 'user' ? 'Usuário' : (m.model === 'gemini' ? 'Antigravity' : m.model === 'chatgpt' ? 'ChatGPT' : 'Claude');
     const body = String(m.content || '').trim();
     const limit = idx === 0 ? 2400 : 3200;
     const clipped = body.length > limit ? `${body.slice(0, limit)}\n…` : body;
