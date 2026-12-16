@@ -50,10 +50,46 @@ function getFreePort() {
   });
 }
 
+export function buildLaunchArgs({ port, profileDir, viewport, mode = 'embedded', url = 'about:blank', platform = process.platform }) {
+  const args = [
+    `--remote-debugging-port=${port}`,
+    '--remote-debugging-address=127.0.0.1',
+    `--user-data-dir=${profileDir}`,
+    `--window-size=${viewport.width},${viewport.height}`,
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-background-timer-throttling',
+    '--disable-renderer-backgrounding',
+    '--disable-features=Translate',
+  ];
+  if (platform === 'win32') args.push('--do-not-de-elevate');
+  if (mode === 'embedded') args.push('--headless=new');
+  args.push(normalizeUrl(url));
+  return args;
+}
+
 function killPid(pid) {
   if (!pid) return;
   if (process.platform === 'win32') execFile('taskkill', ['/pid', String(pid), '/T', '/F'], () => {});
   else try { process.kill(pid, 'SIGKILL'); } catch {}
+}
+
+function killOrphanProfile(profileDir) {
+  if (process.platform !== 'win32' || !existsSync(join(profileDir, 'lockfile'))) {
+    return Promise.resolve(false);
+  }
+  const escaped = profileDir.replace(/'/g, "''").replace(/\\/g, '\\\\');
+  const script = `Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%--user-data-dir=%${escaped}%' AND NOT CommandLine LIKE '%--type=%'" -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessId }`;
+  return new Promise(resolve => {
+    execFile('powershell.exe', ['-NoProfile', '-Command', script], { windowsHide: true, timeout: 5000 }, async (err, stdout) => {
+      if (err || !stdout) return resolve(false);
+      const pids = stdout.split(/\r?\n/).map(s => Number(s.trim())).filter(n => Number.isInteger(n) && n > 0);
+      if (!pids.length) return resolve(false);
+      for (const pid of pids) killPid(pid);
+      await sleep(350);
+      resolve(true);
+    });
+  });
 }
 
 const KEY_DEFS = {
@@ -208,25 +244,14 @@ class BrowserManager {
       profileDir = PROFILE_DIR;
       this.tempProfile = null;
       await mkdir(profileDir, { recursive: true });
+      await killOrphanProfile(profileDir);
     } else {
       profileDir = join(tmpdir(), `aquinos-hub-browser-${Date.now()}`);
       this.tempProfile = profileDir;
       await mkdir(profileDir, { recursive: true });
     }
 
-    const args = [
-      `--remote-debugging-port=${port}`,
-      '--remote-debugging-address=127.0.0.1',
-      `--user-data-dir=${profileDir}`,
-      `--window-size=${vp.width},${vp.height}`,
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--disable-background-timer-throttling',
-      '--disable-renderer-backgrounding',
-      '--disable-features=Translate',
-    ];
-    if (mode === 'embedded') args.push('--headless=new');
-    args.push(normalizeUrl(opts.url || 'about:blank'));
+    const args = buildLaunchArgs({ port, profileDir, viewport: vp, mode, url: opts.url || 'about:blank' });
 
     const proc = spawn(chosen.path, args, { windowsHide: true, stdio: 'ignore' });
     this.proc = proc;
