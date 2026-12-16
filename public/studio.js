@@ -135,17 +135,18 @@ export function createStudio({ api, postJson, toast, openConversation, activePro
           const isEdit = hit.kind === 'edit';
           const isClaude = hit.models.has('claude');
           const isAgy = hit.models.has('gemini');
+          const isChatgpt = hit.models.has('chatgpt');
           const baseColor = isEdit
             ? `rgba(230, 109, 52, ${(0.22 + 0.55 * glow).toFixed(2)})`
             : (isLight ? `rgba(20, 20, 22, ${(0.08 + 0.14 * glow).toFixed(2)})` : `rgba(237, 237, 239, ${(0.1 + 0.18 * glow).toFixed(2)})`);
-          if (isAgy || !isClaude) {
+          if (isAgy || isChatgpt || !isClaude) {
             ctx.fillStyle = baseColor;
             ctx.fillRect(x, y, w, h);
           }
           if (isClaude) {
             drawHatch(ctx, x, y, w, h, isEdit ? `rgba(230,109,52,${(0.45 + 0.45 * glow).toFixed(2)})` : baseColor);
           }
-          if (isClaude && isAgy) {
+          if (hit.models.size > 1) {
             ctx.save();
             ctx.setLineDash([4, 3]);
             ctx.strokeStyle = '#e66d34';

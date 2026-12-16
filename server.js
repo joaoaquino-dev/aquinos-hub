@@ -13,7 +13,7 @@ import { getRepoTree, getSessionChanges, revertProjectFile, getFileProvenance } 
 import { runBlindDuel, pickDuelWinner, cancelDuel } from './src/duel.js';
 import { getUsage, invalidateUsage } from './src/usage.js';
 import { scanLocalSources, importClaudeCode, importClaudeExport, importAntigravity, importGeminiTakeout } from './src/importer.js';
-import { MODELS, MODES, EFFORTS, isModel, isVariant, isMode, isEffort, run, scopeTitle } from './src/models.js';
+import { MODELS, getModelsWithStatus, MODES, EFFORTS, isModel, isVariant, isMode, isEffort, run, scopeTitle } from './src/models.js';
 import { fallbackTitle, generateTitle } from './src/titles.js';
 import { compactConversationData, getSecondOpinion } from './src/assistant-aux.js';
 import {
@@ -645,7 +645,7 @@ export function createServer() {
         json(res, 200, { ok: true });
         return exitClean(RESTART_CODE);
       }
-      if (method === 'GET' && pathname === '/api/models') return json(res, 200, { models: MODELS, efforts: EFFORTS, modes: MODES.map(({ id, name }) => ({ id, name })) });
+      if (method === 'GET' && pathname === '/api/models') return json(res, 200, { models: getModelsWithStatus(), efforts: EFFORTS, modes: MODES.map(({ id, name }) => ({ id, name })) });
       if (method === 'GET' && pathname === '/api/usage') return json(res, 200, await getUsage({ force: searchParams.has('force') }));
       if (method === 'GET' && pathname === '/api/settings') return json(res, 200, { settings: await getSettings(), viewports: VIEWPORTS, qualities: STREAM_QUALITIES });
       if (method === 'PATCH' && pathname === '/api/settings') return json(res, 200, await updateSettings(await readJson(req)));
@@ -1016,7 +1016,7 @@ export function createServer() {
       if (conv && method === 'GET') {
         const c = db.getConversation(Number(conv[1]));
         if (!c) return json(res, 404, { error: 'conversa não encontrada' });
-        const { claude_session, gemini_session, ...pub } = c;
+        const { claude_session, gemini_session, chatgpt_session, ...pub } = c;
         return json(res, 200, { ...pub, messages: db.getMessages(c.id) });
       }
       if (convFork && method === 'POST') {

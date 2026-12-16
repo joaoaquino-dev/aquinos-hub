@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { CLAUDE_BIN, GEMINI_BIN, cleanEnv } from './models.js';
+import { CLAUDE_BIN, GEMINI_BIN, CODEX_BIN, isCliAvailable, cleanEnv } from './models.js';
 
 // Uso dos planos lido dos próprios CLIs: o comando /usage não chama modelo nem gasta tokens.
 // Formato comum: [{ group, windows: [{ label, used (0 a 1), resetsAt (ms ou null), resetText }] }]
@@ -115,7 +115,15 @@ const settle = p => p.then(r => (Array.isArray(r) ? { groups: r } : r), err => (
 let cache = null;
 export async function getUsage({ force = false } = {}) {
   if (!force && cache && Date.now() - cache.at < 60_000) return cache.data;
-  const p = Promise.all([settle(claudeUsage()), settle(agyUsage())]).then(([claude, gemini]) => ({ claude, gemini, at: Date.now() }));
+  const chatgptAvailable = isCliAvailable(CODEX_BIN);
+  const chatgpt = {
+    groups: [],
+    available: chatgptAvailable,
+    note: chatgptAvailable
+      ? 'O Codex CLI ainda não informa percentual de cota do plano ChatGPT; o consumo de tokens aparece em cada conversa.'
+      : 'CLI do ChatGPT (Codex) não instalado. Rode npm i -g @openai/codex e codex login.',
+  };
+  const p = Promise.all([settle(claudeUsage()), settle(agyUsage())]).then(([claude, gemini]) => ({ claude, gemini, chatgpt, at: Date.now() }));
   cache = { at: Date.now(), data: p };
   p.catch(() => { cache = null; });
   return p;

@@ -21,6 +21,7 @@ db.exec(`
     model TEXT NOT NULL,
     claude_session TEXT,
     gemini_session TEXT,
+    chatgpt_session TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
@@ -48,6 +49,7 @@ const addColumn = (table, col, type) => {
 addColumn('projects', 'instructions', "TEXT NOT NULL DEFAULT ''");
 addColumn('projects', 'check_cmd', "TEXT NOT NULL DEFAULT ''");
 addColumn('conversations', 'gemini_session', 'TEXT');
+addColumn('conversations', 'chatgpt_session', 'TEXT');
 addColumn('conversations', 'project_id', 'INTEGER REFERENCES projects(id) ON DELETE CASCADE');
 addColumn('conversations', 'source', 'TEXT');
 addColumn('conversations', 'source_id', 'TEXT');
@@ -92,13 +94,14 @@ const s = {
   bySource: db.prepare('SELECT id FROM conversations WHERE source = ? AND source_id = ?'),
   byClaudeSession: db.prepare('SELECT id FROM conversations WHERE claude_session = ?'),
   byGeminiSession: db.prepare('SELECT id FROM conversations WHERE gemini_session = ?'),
+  byChatgptSession: db.prepare('SELECT id FROM conversations WHERE chatgpt_session = ?'),
   messages: db.prepare('SELECT id, role, content, model, tools, meta, created_at FROM messages WHERE conversation_id = ? ORDER BY id'),
   getMessage: db.prepare('SELECT id, conversation_id, role, content, model, tools, meta, created_at FROM messages WHERE id = ? AND conversation_id = ?'),
   lastUserMessage: db.prepare("SELECT id, conversation_id, role, content, model, tools, meta, created_at FROM messages WHERE conversation_id = ? AND role = 'user' ORDER BY id DESC LIMIT 1"),
   updateMessageContent: db.prepare('UPDATE messages SET content = ? WHERE id = ? AND conversation_id = ?'),
   updateMessageMeta: db.prepare('UPDATE messages SET meta = ? WHERE id = ? AND conversation_id = ?'),
   deleteMessagesAfter: db.prepare('DELETE FROM messages WHERE conversation_id = ? AND id > ?'),
-  clearSessions: db.prepare('UPDATE conversations SET claude_session = NULL, gemini_session = NULL WHERE id = ?'),
+  clearSessions: db.prepare('UPDATE conversations SET claude_session = NULL, gemini_session = NULL, chatgpt_session = NULL WHERE id = ?'),
   create: db.prepare('INSERT INTO conversations (title, model, project_id) VALUES (?, ?, ?)'),
   createImported: db.prepare(`INSERT INTO conversations
     (title, model, project_id, claude_session, gemini_session, source, source_id, created_at, updated_at)
@@ -111,6 +114,7 @@ const s = {
   setSession: {
     claude: db.prepare('UPDATE conversations SET claude_session = ? WHERE id = ?'),
     gemini: db.prepare('UPDATE conversations SET gemini_session = ? WHERE id = ?'),
+    chatgpt: db.prepare('UPDATE conversations SET chatgpt_session = ? WHERE id = ?'),
   },
   addMessage: db.prepare('INSERT INTO messages (conversation_id, role, content, model, tools, meta) VALUES (?, ?, ?, ?, ?, ?)'),
   addImportedMessage: db.prepare(`INSERT INTO messages
@@ -385,6 +389,7 @@ export const hasSession = (model, sessionId) => {
   if (!sessionId) return false;
   if (model === 'claude') return Boolean(s.byClaudeSession.get(sessionId));
   if (model === 'gemini') return Boolean(s.byGeminiSession.get(sessionId));
+  if (model === 'chatgpt') return Boolean(s.byChatgptSession.get(sessionId));
   return false;
 };
 

@@ -5,9 +5,56 @@ import { join, resolve, relative, isAbsolute } from 'node:path';
 
 // Os instaladores nativos nem sempre põem os binários no PATH.
 const find = (env, path, fallback) => process.env[env] || (existsSync(path) ? path : fallback);
+const findFirst = (env, candidates, fallback) => {
+  if (process.env[env]) return process.env[env];
+  for (const p of candidates) if (p && existsSync(p)) return p;
+  return fallback;
+};
 export const CLAUDE_BIN = find('CLAUDE_BIN', join(homedir(), '.local', 'bin', 'claude.exe'), 'claude');
 // O Gemini CLI não aceita mais contas pessoais; o Google AI Pro roda pelo CLI do Antigravity (agy).
 export const GEMINI_BIN = find('GEMINI_BIN', join(process.env.LOCALAPPDATA || '', 'agy', 'bin', 'agy.exe'), 'agy');
+// ChatGPT / Codex CLI oficial da OpenAI (usa a assinatura do ChatGPT via `codex login`, sem API key).
+export const CODEX_BIN = findFirst('CODEX_BIN', [
+  join(process.env.APPDATA || '', 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js'),
+  join(homedir(), '.local', 'bin', 'codex.exe'),
+  join(process.env.LOCALAPPDATA || '', 'codex', 'codex.exe'),
+], 'codex');
+
+// Verifica se um binário existe no caminho direto ou no PATH (sem subir shell).
+export function isCliAvailable(bin, { pathEnv = process.env.PATH || '', pathext = process.env.PATHEXT || '.EXE;.CMD;.BAT;.COM' } = {}) {
+  if (!bin) return false;
+  if (/[\\/]/.test(bin) || isAbsolute(bin)) return existsSync(bin);
+  const sep = process.platform === 'win32' ? ';' : ':';
+  const exts = process.platform === 'win32' ? ['', ...pathext.split(';').filter(Boolean).map(e => e.toLowerCase())] : [''];
+  for (const dir of pathEnv.split(sep)) {
+    if (!dir) continue;
+    for (const ext of exts) {
+      if (existsSync(join(dir, bin + ext))) return true;
+    }
+  }
+  return false;
+}
+
+export const getCliStatus = () => ({
+  claude: { bin: CLAUDE_BIN, found: isCliAvailable(CLAUDE_BIN) },
+  gemini: { bin: GEMINI_BIN, found: isCliAvailable(GEMINI_BIN) },
+  chatgpt: { bin: CODEX_BIN, found: isCliAvailable(CODEX_BIN) },
+});
+
+export const getModelsWithStatus = () => {
+  const clis = getCliStatus();
+  return MODELS.map(m => ({
+    ...m,
+    available: clis[m.id]?.found ?? true,
+    ...(m.id === 'chatgpt' && !clis.chatgpt.found ? {
+      setup: {
+        install: 'npm i -g @openai/codex',
+        login: 'codex login',
+        note: 'Usa sua assinatura do ChatGPT (Plus/Pro), sem chave de API.',
+      },
+    } : {}),
+  }));
+};
 const SESSION_RE = /^[0-9a-f-]{36}$/i;
 
 // shortcut: lista fixa de modelos (o agy informa os dele no session/new); atualizar quando sair modelo novo.
@@ -22,13 +69,20 @@ export const MODELS = [
     { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
     { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
   ] },
+  { id: 'chatgpt', name: 'ChatGPT', variants: [
+    { id: '', name: 'Padrão (Codex)' },
+    { id: 'gpt-5.4', name: 'GPT-5.4' },
+    { id: 'gpt-5.3-codex', name: 'GPT-5.3 Codex' },
+    { id: 'gpt-5.2-codex', name: 'GPT-5.2 Codex' },
+    { id: 'o3', name: 'o3' },
+  ] },
 ];
-// Modo de aprovação: id do hub → nome no Claude Code e no agy
+// Modo de aprovação: id do hub → nome no Claude Code, no agy e no sandbox do Codex CLI
 export const MODES = [
-  { id: 'default', name: 'Pedir aprovação', claude: 'default', gemini: 'default' },
-  { id: 'acceptEdits', name: 'Aceitar edições', claude: 'acceptEdits', gemini: 'accept-edits' },
-  { id: 'turbo', name: 'Turbo (permitir tudo)', claude: 'bypassPermissions', gemini: 'auto' },
-  { id: 'plan', name: 'Só planejar', claude: 'plan', gemini: 'plan' },
+  { id: 'default', name: 'Pedir aprovação', claude: 'default', gemini: 'default', chatgpt: 'read-only' },
+  { id: 'acceptEdits', name: 'Aceitar edições', claude: 'acceptEdits', gemini: 'accept-edits', chatgpt: 'workspace-write' },
+  { id: 'turbo', name: 'Turbo (permitir tudo)', claude: 'bypassPermissions', gemini: 'auto', chatgpt: 'danger-full-access' },
+  { id: 'plan', name: 'Só planejar', claude: 'plan', gemini: 'plan', chatgpt: 'read-only' },
 ];
 // Nível de raciocínio: --effort no Claude Code, thought_level no agy (cada modelo aceita só alguns).
 export const EFFORTS = [
@@ -172,6 +226,50 @@ export function agyEvents(msg) {
     const input = t.rawInput || t.args || {};
     out.push({ type: 'permission', requestId: msg.id, id: t.toolCallId, name: t.name || t.kind || 'tool', title: t.title || toolTitle(input), input, options: msg.params.options || [] });
   }
+  return out;
+}
+
+// Um evento JSONL do `codex exec --json` (OpenAI Codex CLI) → lista de eventos do hub.
+export function codexEvents(ev) {
+  const out = [];
+  if (!ev || typeof ev !== 'object') return out;
+  if (ev.type === 'thread.started' && ev.thread_id) out.push({ type: 'session', id: ev.thread_id });
+  if (ev.type === 'item.started' && ev.item) {
+    const it = ev.item;
+    if (it.type === 'command_execution') {
+      out.push({ type: 'tool', id: it.id || 'cmd', name: 'Bash', title: toolTitle({ command: it.command }), input: { command: it.command } });
+    } else if (it.type === 'file_change') {
+      const p = it.changes?.[0]?.path || it.path || '';
+      out.push({ type: 'tool', id: it.id || 'file', name: 'Edit', title: toolTitle({ file_path: p }), input: { file_path: p } });
+    } else if (it.type === 'mcp_tool_call') {
+      out.push({ type: 'tool', id: it.id || 'mcp', name: it.tool || it.server || 'mcp', title: toolTitle(it.arguments || {}), input: it.arguments || {} });
+    }
+  }
+  if (ev.type === 'item.completed' && ev.item) {
+    const it = ev.item;
+    if (it.type === 'agent_message' && it.text) out.push({ type: 'text', text: it.text });
+    if (it.type === 'command_execution') {
+      const output = toolOutput(it.aggregated_output);
+      const err = it.status === 'failed' || (typeof it.exit_code === 'number' && it.exit_code !== 0);
+      out.push(output ? { type: 'tool_done', id: it.id || 'cmd', error: err, output } : { type: 'tool_done', id: it.id || 'cmd', error: err });
+    } else if (it.type === 'file_change') {
+      const err = it.status === 'failed';
+      const summary = Array.isArray(it.changes) ? it.changes.map(c => `${c.kind || 'edit'} ${c.path}`).join('\n') : '';
+      out.push(summary ? { type: 'tool_done', id: it.id || 'file', error: err, output: summary } : { type: 'tool_done', id: it.id || 'file', error: err });
+    } else if (it.type === 'mcp_tool_call') {
+      const output = toolOutput(it.result ?? it.error);
+      const err = it.status === 'failed' || Boolean(it.error);
+      out.push(output ? { type: 'tool_done', id: it.id || 'mcp', error: err, output } : { type: 'tool_done', id: it.id || 'mcp', error: err });
+    }
+  }
+  if (ev.type === 'turn.completed' && ev.usage) {
+    const u = ev.usage;
+    const cached = u.cached_input_tokens || 0;
+    const input = Math.max(0, (u.input_tokens || 0) - cached);
+    out.push({ type: 'usage', input, cached, output: u.output_tokens || 0 });
+  }
+  if (ev.type === 'turn.failed') out.push({ type: 'error', message: ev.error?.message || ev.message || 'erro no codex' });
+  if (ev.type === 'error') out.push({ type: 'error', message: ev.message || 'erro no codex' });
   return out;
 }
 
@@ -324,6 +422,42 @@ async function runGemini({ cwd, session, variant, effort, mode, prompt, mcpServe
   if (signal?.aborted) throw new Error('cancelado');
 }
 
+const CODEX_MISSING_MSG = 'CLI do ChatGPT (Codex) não instalado. Instale com: npm i -g @openai/codex e faça login com: codex login (usa sua assinatura ChatGPT, sem API key).';
+
+async function runChatgpt({ cwd, session, variant, effort, mode, prompt, emit, signal }) {
+  if (!isCliAvailable(CODEX_BIN)) throw new Error(CODEX_MISSING_MSG);
+  const args = session
+    ? ['exec', 'resume', session, '--json', '--skip-git-repo-check']
+    : ['exec', '--json', '--skip-git-repo-check', '-C', cwd];
+  if (!session && mode) args.push('--sandbox', mode);
+  if (variant) args.push('-m', variant);
+  if (effort) args.push('-c', `model_reasoning_effort=${effort === 'xhigh' ? 'high' : effort}`);
+  args.push('-'); // lê o prompt do stdin, nunca da linha de comando
+
+  const isJs = CODEX_BIN.toLowerCase().endsWith('.js');
+  const spawnBin = isJs ? process.execPath : CODEX_BIN;
+  const spawnArgs = isJs ? [CODEX_BIN, ...args] : args;
+
+  let error = null;
+  const p = start(spawnBin, spawnArgs, cwd, signal, ev => {
+    for (const e of codexEvents(ev)) {
+      if (e.type === 'error') { error = e.message; continue; }
+      emit(e);
+    }
+  });
+  if (p.child.stdin.writable) p.child.stdin.end(prompt);
+  let code, stderr;
+  try {
+    ({ code, stderr } = await p.done);
+  } catch (err) {
+    if (String(err?.message || '').includes('CLI não encontrado')) throw new Error(CODEX_MISSING_MSG);
+    throw err;
+  }
+  if (signal?.aborted) throw new Error('cancelado');
+  if (error) throw new Error(error);
+  if (code !== 0) throw new Error(stderr || `codex saiu com código ${code}`);
+}
+
 /**
  * Roda um turno do agente na pasta cwd. A mensagem vai só pelo stdin, nunca pela linha de comando.
  * onEvent(evento) recebe texto e ferramentas; askPermission(evento) → Promise<boolean>.
@@ -358,7 +492,7 @@ export async function run({ model, variant, effort, mode = 'default', history, m
     return decision;
   };
   const modeName = MODES.find(m => m.id === mode)?.[model] || 'default';
-  const runner = model === 'claude' ? runClaude : runGemini;
+  const runner = model === 'claude' ? runClaude : model === 'chatgpt' ? runChatgpt : runGemini;
   await runner({ cwd, session: resume, variant, effort, mode: modeName, prompt, addDirs, mcpConfigPath, mcpServers, claudeAiConnectors, emit, askPermission: ask, onInjectReady, signal });
   // O agy encerra o turno logo depois de uma ação negada, deixando ferramentas sem fim.
   for (const t of tools.values()) if (t.status === 'running') t.status = 'stopped';

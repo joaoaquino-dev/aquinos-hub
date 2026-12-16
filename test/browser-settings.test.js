@@ -8,7 +8,7 @@ const dataDir = mkdtempSync(join(tmpdir(), 'hub-browser-settings-test-'));
 process.env.HUB_DATA = dataDir;
 
 const { normalizeSettings, getSettings, updateSettings, getSystemInfo, clearUploads } = await import('../src/settings.js');
-const { normalizeUrl, detectBrowsers } = await import('../src/browser.js');
+const { normalizeUrl, detectBrowsers, buildLaunchArgs } = await import('../src/browser.js');
 const { BROWSER_TOOLS } = await import('../src/browser-mcp.js');
 const { createServer } = await import('../server.js');
 
@@ -23,10 +23,11 @@ test.after(() => {
 });
 
 test('normalizeSettings aplica padrões e rejeita valores inválidos', () => {
-  const s = normalizeSettings({ general: { theme: 'invalido', fontSize: 'large', defaultMode: 'turbo' }, browser: { mode: 'window', quality: 'high' } });
+  const s = normalizeSettings({ general: { theme: 'invalido', fontSize: 'large', defaultMode: 'turbo', defaultAi: 'chatgpt' }, browser: { mode: 'window', quality: 'high' } });
   assert.equal(s.general.theme, 'dark');
   assert.equal(s.general.fontSize, 'large');
   assert.equal(s.general.defaultMode, 'turbo');
+  assert.equal(s.general.defaultAi, 'chatgpt');
   assert.equal(s.browser.mode, 'window');
   assert.equal(s.browser.quality, 'high');
 });
@@ -58,6 +59,16 @@ test('normalizeUrl e BROWSER_TOOLS', () => {
   assert.equal(normalizeUrl('https://usepellum.netlify.app'), 'https://usepellum.netlify.app');
   assert.ok(BROWSER_TOOLS.some(t => t.name === 'browser_navigate'));
   assert.ok(BROWSER_TOOLS.some(t => t.name === 'browser_screenshot'));
+
+  const winArgs = buildLaunchArgs({ port: 9222, profileDir: 'C:\\tmp\\prof', viewport: { width: 1280, height: 800 }, mode: 'embedded', url: 'example.com', platform: 'win32' });
+  assert.ok(winArgs.includes('--do-not-de-elevate'));
+  assert.ok(winArgs.includes('--headless=new'));
+  assert.equal(winArgs.at(-1), 'https://example.com');
+
+  const linuxArgs = buildLaunchArgs({ port: 9222, profileDir: '/tmp/prof', viewport: { width: 1280, height: 800 }, mode: 'window', url: '', platform: 'linux' });
+  assert.ok(!linuxArgs.includes('--do-not-de-elevate'));
+  assert.ok(!linuxArgs.includes('--headless=new'));
+  assert.equal(linuxArgs.at(-1), 'about:blank');
 });
 
 test('endpoints HTTP de settings, sistema e proteção por token em /api/browser/mcp', async () => {
