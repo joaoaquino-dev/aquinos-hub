@@ -6,7 +6,7 @@ import { mkdirSync } from 'node:fs';
 import { join, extname, normalize, sep, basename, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as db from './src/db.js';
-import { listFolders, listProjectFiles } from './src/fs.js';
+import { isDriveRoot, sanitizePath, listFolders, listProjectFiles } from './src/fs.js';
 import { getGitStatus, getGitDiff, createCheckpoint, restoreCheckpoint } from './src/git.js';
 import { createReplayRecorder, listReplays, readReplay, exportReplayHtml } from './src/replay.js';
 import { getRepoTree, getSessionChanges, revertProjectFile, getFileProvenance } from './src/radar.js';
@@ -303,6 +303,13 @@ async function streamTurn({
   }
 }
 
+// Pasta onde o agente vai rodar. Raiz do disco quase sempre é projeto cadastrado errado (ex.: seletor devolvendo C:\).
+async function cwdError(cwd, project) {
+  if (project && isDriveRoot(cwd)) return `a pasta do projeto "${project.name}" aponta para a raiz do disco (${cwd}). Corrija o caminho do projeto antes de continuar`;
+  if (!(await isDir(cwd))) return `pasta não existe mais: ${cwd}`;
+  return null;
+}
+
 async function chat(req, res, boundPort = PORT) {
   let input;
   try { input = await readJson(req); } catch { return json(res, 400, { error: 'JSON inválido' }); }
@@ -321,7 +328,8 @@ async function chat(req, res, boundPort = PORT) {
   const project = projectId ? db.getProject(projectId) : null;
   if (projectId && !project) return json(res, 404, { error: 'projeto não encontrado' });
   const cwd = project ? project.path : SCRATCH;
-  if (!(await isDir(cwd))) return json(res, 400, { error: `pasta não existe mais: ${cwd}` });
+  const cwdErr = await cwdError(cwd, project);
+  if (cwdErr) return json(res, 400, { error: cwdErr });
 
   const isNew = !id;
   const history = id ? db.getMessages(id) : [];
@@ -354,7 +362,8 @@ async function editChat(req, res, boundPort = PORT) {
   const project = conv.project_id ? db.getProject(conv.project_id) : null;
   if (conv.project_id && !project) return json(res, 404, { error: 'projeto não encontrado' });
   const cwd = project ? project.path : SCRATCH;
-  if (!(await isDir(cwd))) return json(res, 400, { error: `pasta não existe mais: ${cwd}` });
+  const cwdErr = await cwdError(cwd, project);
+  if (cwdErr) return json(res, 400, { error: cwdErr });
 
   const existing = db.getMessage(id, msgId);
   if (!existing || existing.role !== 'user') return json(res, 404, { error: 'mensagem não encontrada' });
@@ -395,7 +404,8 @@ async function regenerateChat(req, res, boundPort = PORT) {
   const project = conv.project_id ? db.getProject(conv.project_id) : null;
   if (conv.project_id && !project) return json(res, 404, { error: 'projeto não encontrado' });
   const cwd = project ? project.path : SCRATCH;
-  if (!(await isDir(cwd))) return json(res, 400, { error: `pasta não existe mais: ${cwd}` });
+  const cwdErr = await cwdError(cwd, project);
+  if (cwdErr) return json(res, 400, { error: cwdErr });
 
   const rewound = db.rewindForRegenerate(id);
   if (!rewound) return json(res, 400, { error: 'nenhuma mensagem do usuário para regenerar' });
@@ -470,6 +480,7 @@ async function addProject(req, res) {
   if (!path) return json(res, 200, { cancelled: true });
   if (!isAbsolute(path) || !(await isDir(path))) return json(res, 400, { error: 'pasta não encontrada' });
   const full = resolve(path);
+  if (isDriveRoot(full)) return json(res, 400, { error: 'escolha uma pasta, não a raiz do disco' });
   json(res, 200, db.addProject(basename(full) || full, full));
 }
 
@@ -806,7 +817,14 @@ export function createServer() {
         const hasName = Object.hasOwn(body, 'name');
         const hasInst = Object.hasOwn(body, 'instructions');
         const hasCheck = Object.hasOwn(body, 'checkCmd');
-        if (!hasName && !hasInst && !hasCheck) return json(res, 400, { error: 'nada para atualizar' });
+        const hasPath = Object.hasOwn(body, 'path');
+        if (!hasName && !hasInst && !hasCheck && !hasPath) return json(res, 400, { error: 'nada para atualizar' });
+        if (hasPath) {
+          const full = typeof body.path === 'string' ? sanitizePath(body.path) : null;
+          if (!full || !(await isDir(full))) return json(res, 400, { error: 'pasta não encontrada' });
+          if (isDriveRoot(full)) return json(res, 400, { error: 'escolha uma pasta, não a raiz do disco' });
+          if (!db.updateProjectPath(projId, db.normalizeProjectPath(full))) return json(res, 404, { error: 'projeto não encontrado' });
+        }
         if (hasName) {
           if (typeof body.name !== 'string' || !body.name.trim()) return json(res, 400, { error: 'nome vazio' });
           if (!db.renameProject(projId, body.name.trim().slice(0, 80))) return json(res, 404, { error: 'projeto não encontrado' });

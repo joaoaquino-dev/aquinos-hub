@@ -70,6 +70,7 @@ const s = {
       : 'SELECT id, name, path, instructions, check_cmd FROM projects WHERE path = ?',
   ),
   addProject: db.prepare('INSERT INTO projects (name, path) VALUES (?, ?)'),
+  updateProjectPath: db.prepare('UPDATE projects SET path = ? WHERE id = ?'),
   renameProject: db.prepare('UPDATE projects SET name = ? WHERE id = ?'),
   updateProjectInstructions: db.prepare('UPDATE projects SET instructions = ? WHERE id = ?'),
   updateProjectCheckCmd: db.prepare('UPDATE projects SET check_cmd = ? WHERE id = ?'),
@@ -145,6 +146,7 @@ export function addProject(name, path) {
   const normalized = normalizeProjectPath(path);
   return s.projectByPath.get(normalized) || s.project.get(Number(s.addProject.run(name, normalized).lastInsertRowid));
 }
+export const updateProjectPath = (id, path) => s.updateProjectPath.run(path, id).changes > 0;
 export const renameProject = (id, name) => s.renameProject.run(name, id).changes > 0;
 export const updateProjectInstructions = (id, instructions) => s.updateProjectInstructions.run(instructions, id).changes > 0;
 export const updateProjectCheckCmd = (id, checkCmd) => s.updateProjectCheckCmd.run(String(checkCmd || '').trim(), id).changes > 0;
