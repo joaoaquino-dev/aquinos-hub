@@ -200,6 +200,7 @@ async function streamTurn({
   // Cancelamento real só ocorre via POST /api/runs/:id/stop ou encerramento do servidor.
   const runId = randomUUID();
   const runEntry = createRunEntry({ runId, convId: id, model, projectId, title: initialTitle });
+  runEntry.cwd = cwd;
   activeRuns.set(runId, runEntry);
   runEntry.attachClient(res, 0);
 
@@ -251,7 +252,7 @@ async function streamTurn({
       onDemand: !browserRunning,
       command: process.execPath,
       args: [BROWSER_MCP_SCRIPT],
-      env: { HUB_URL: `http://${HOST}:${boundPort}`, HUB_BROWSER_TOKEN: BROWSER_TOKEN },
+      env: { HUB_URL: `http://${HOST}:${boundPort}`, HUB_BROWSER_TOKEN: BROWSER_TOKEN, HUB_RUN_ID: runId },
     }] : [];
     const mcp = getMcpForModel(model, { extraServers, message: rawMessage, history, runId });
     mcpCleanup = mcp.cleanup || null;
@@ -593,6 +594,24 @@ async function handleImportFile(req, res) {
   res.end();
 }
 
+// Salva o PDF na pasta do projeto (ou na pasta das conversas soltas), sem sobrescrever, e registra na conversa.
+async function htmlToPdf({ html, filename, runId, conversationId = null }) {
+  if (typeof html !== 'string' || html.length < 10) throw new Error('html vazio');
+  if (html.length > 5_000_000) throw new Error('html maior que 5 MB');
+  const run = runId ? activeRuns.get(runId) : null;
+  const convId = run?.convId ?? conversationId;
+  const conv = convId ? db.getConversation(convId) : null;
+  const dir = conv?.project_id ? db.getProject(conv.project_id)?.path : (run?.cwd || SCRATCH);
+  if (!dir) throw new Error('pasta de destino não encontrada');
+  const stem = basename(String(filename || 'documento')).replace(/\.pdf$/i, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim().slice(0, 80) || 'documento';
+  let out = join(dir, `${stem}.pdf`);
+  for (let i = 2; await stat(out).then(() => true, () => false); i++) out = join(dir, `${stem}-${i}.pdf`);
+  const pdf = await browser.printPdf(html, { byAi: Boolean(run) });
+  await writeFile(out, pdf);
+  const row = convId ? db.registerFile(convId, out, pathKey(out), 'tool') : null;
+  return { path: out, name: basename(out), bytes: pdf.length, ...(row ? { fileId: row.id } : {}) };
+}
+
 async function handleBrowserMcp(req, res) {
   if (req.headers['x-hub-browser-token'] !== BROWSER_TOKEN) return json(res, 401, { error: 'token inválido' });
   let body;
@@ -610,6 +629,7 @@ async function handleBrowserMcp(req, res) {
       browser_wait: () => browser.wait(args, { byAi: true }),
       browser_screenshot: () => browser.screenshot({ byAi: true }),
       browser_eval: () => browser.evaluate(args.expression, { byAi: true }),
+      html_to_pdf: () => htmlToPdf({ html: args.html, filename: args.filename, runId: body.runId }),
     };
     const fn = map[action];
     if (!fn) return json(res, 400, { error: `ação desconhecida: ${action}` });
@@ -871,6 +891,13 @@ export function createServer() {
       }
       if (method === 'POST' && pathname === '/api/browser/action') return await handleBrowserAction(req, res);
       if (method === 'POST' && pathname === '/api/browser/mcp') return await handleBrowserMcp(req, res);
+      if (method === 'POST' && pathname === '/api/artifacts/pdf') {
+        const b = await readJson(req);
+        try {
+          const r = await htmlToPdf({ html: b.html, filename: b.title, conversationId: Number(b.conversationId) || null });
+          return json(res, 200, r.fileId ? fileInfo(db.getFile(r.fileId)) : r);
+        } catch (e) { return json(res, 400, { error: e.message }); }
+      }
       if (method === 'GET' && pathname === '/api/extensions/connectors') return json(res, 200, listConnectors());
       if (method === 'POST' && pathname === '/api/extensions/connectors') {
         try { return json(res, 200, upsertConnector(await readJson(req))); }
