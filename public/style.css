@@ -2710,13 +2710,12 @@ body.zen-mode #main { border-radius: 0; border: 0; box-shadow: none; }
 }
 
 
-/* Tabelas: o overflow-wrap herdado do .body espremia colunas até uma letra por linha */
-.body .table { max-width: 100%; margin-left: 0; }
-.body table { width: max-content; min-width: 0; table-layout: auto; font-size: 13.5px; line-height: 1.5; }
-.body th, .body td { overflow-wrap: normal; word-break: normal; min-width: 9ch; max-width: 32ch; vertical-align: top; padding: 9px 14px; }
-.body th { white-space: nowrap; font-size: 12.5px; color: var(--muted); }
-.body td code, .body th code { white-space: nowrap; overflow-wrap: normal; }
-.body td:first-child, .body th:first-child { min-width: 0; white-space: nowrap; }
+/* Tabelas: largura da coluna, quebra limpa nas células e rolagem horizontal quando larga */
+.body .table { max-width: 100%; margin-left: 0; overflow-x: auto; }
+.body table { width: 100%; min-width: 100%; table-layout: auto; font-size: 13.5px; line-height: 1.5; }
+.body th, .body td { white-space: normal; overflow-wrap: break-word; word-break: normal; min-width: 10ch; vertical-align: top; padding: 9px 14px; }
+.body th { font-size: 12.5px; color: var(--muted); }
+.body td code, .body th code { white-space: nowrap; }
 .body tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--surface) 45%, transparent); }
 
 /* Faixa de abas das conversas abertas */
@@ -2735,4 +2734,3 @@ body.zen-mode #main { border-radius: 0; border: 0; box-shadow: none; }
 .tab-x svg { width: 12px; height: 12px; }
 .tab:hover .tab-x, .tab.active .tab-x { opacity: .7; }
 .tab-x:hover { opacity: 1; background: var(--hover); }
-@media (min-width: 1000px) { .body .table { width: calc(100% + 24ch); max-width: calc(100vw - 340px); margin-left: -4ch; } }
