@@ -4311,12 +4311,25 @@ function assistantMsg(model, msgId = null) {
       updateToolsBox();
     },
     finishTools() { for (const [id, entry] of rows) if (entry.row.classList.contains('running')) this.setTool(id, 'stopped'); },
-    askPermission(p, modelName, { getConvId = () => state.current?.id, isViewing = () => true, onAnswered } = {}) {
+    askPermission(p, modelName, { projectId, getConvId = () => state.current?.id, isViewing = () => true, onAnswered } = {}) {
       const card = el('div', `permission${p.outside ? ' outside' : ''}`);
       card.dataset.permId = p.id;
       card.append(el('div', 'q', `${modelName} quer: ${toolName(p.name)}`));
       if (p.outside) card.append(el('div', 'warn', '⚠ Fora da pasta do projeto. "Permitir tudo" não vale aqui.'));
       if (p.title) card.append(el('div', 'what', p.title));
+      // Ação, local e risco pelo tipo da ferramenta; só leitura conhecida é "baixo", desconhecida fica "médio", fora da pasta sobe para alto.
+      const pn = p.name || '';
+      const [acao, risco] = /bash|shell|command|exec|powershell/i.test(pn) ? ['Executa comando', 'alto']
+        : /edit|write|replace|patch|create|delete|move|notebook/i.test(pn) ? ['Altera arquivo', 'médio']
+        : /^(read|grep|glob|ls|search|fetch|websearch|webfetch)$/i.test(pn) ? ['Lê ou consulta', 'baixo']
+        : ['Usa ferramenta', 'médio'];
+      const nivel = p.outside ? 'alto' : risco;
+      const onde = p.input?.file_path || p.input?.path || p.input?.Path || p.input?.TargetFile || p.input?.notebook_path || p.input?.cwd || state.projects.find(pr => pr.id === projectId)?.path;
+      const pm = el('div', 'perm-meta');
+      pm.append(el('span', null, acao));
+      if (onde && String(onde) !== p.title) pm.append(el('span', 'mono', String(onde)));
+      pm.append(el('span', `perm-risk ${nivel === 'médio' ? 'medio' : nivel}`, `Risco ${nivel}`));
+      card.append(pm);
 
       // Revisão de diff: se houver múltiplos blocos (Edit com >=2 hunks ou MultiEdit), permite aceitar/rejeitar cada bloco (j/k, y/n)
       const diffSpec = extractDiffSpec(p.input);
@@ -4598,6 +4611,8 @@ function renderActivityDrawer() {
   const active = [...items].reverse().find(i => i.status === 'running') || items[items.length - 1];
   const label = active ? `${toolName(active.name)}${active.title ? `: ${active.title}` : ''}` : 'Executando…';
   $('#activity-summary').textContent = label;
+  $('#activity-ai').textContent = runningCount ? active?.ai || '' : '';
+  renderActivityPlan(items);
   const doneCount = items.length - runningCount;
   $('#activity-count').textContent = runningCount > 0
     ? `${items.length} ${items.length === 1 ? 'ação' : 'ações'} · ${runningCount} em andamento`
@@ -4623,6 +4638,23 @@ function renderActivityDrawer() {
   });
   body.replaceChildren(...nodes);
   body.scrollTop = body.scrollHeight;
+}
+
+// Plano = última lista do TodoWrite enviada pela IA; o progresso vem dos status dela, nada é estimado.
+function renderActivityPlan(items) {
+  const box = $('#activity-plan');
+  const todos = items.findLast(i => i.name === 'TodoWrite' && Array.isArray(i.input?.todos))?.input.todos?.filter(t => t && typeof t.content === 'string');
+  box.hidden = !todos?.length;
+  if (box.hidden) return;
+  const done = todos.filter(t => t.status === 'completed').length;
+  const head = el('div', 'plan-head', `Plano · ${done}/${todos.length}`);
+  const list = el('ol', 'plan-list');
+  for (const t of todos) {
+    const li = el('li', `plan-item ${t.status || 'pending'}`, (t.status === 'in_progress' && t.activeForm) || t.content || '');
+    if (t.status === 'in_progress') li.setAttribute('aria-current', 'step');
+    list.append(li);
+  }
+  box.replaceChildren(head, list);
 }
 
 $('#activity-toggle').onclick = () => {
@@ -4920,7 +4952,7 @@ async function send(queuedPayload = null, targetConv = null) {
               studio.notifyFileActivity(fp, isEditTool ? 'edit' : 'read', model);
             }
             if (!run.activity.some(x => x.id === data.id)) {
-              run.activity.push({ id: data.id, name: data.name, title: data.title || '', input: data.input || null, output: '', status: 'running', startedAt: Date.now(), endedAt: null });
+              run.activity.push({ id: data.id, name: data.name, title: data.title || '', input: data.input || null, output: '', status: 'running', startedAt: Date.now(), endedAt: null, ai: modelName });
               if (isViewing()) { state.activityItems = run.activity; renderActivityDrawer(); }
             }
           }
@@ -4957,7 +4989,7 @@ async function send(queuedPayload = null, targetConv = null) {
                 convId: run.convId,
                 viewing,
               });
-              a.askPermission(data, modelName, {
+              a.askPermission(data, modelName, { projectId: run.projectId,
                 getConvId: () => run.convId,
                 isViewing,
                 onAnswered: () => {
@@ -5905,7 +5937,7 @@ async function attachToActiveServerRuns() {
             if (event === 'tool') {
               a.addTool(data);
               if (!run.activity.some(x => x.id === data.id)) {
-                run.activity.push({ id: data.id, name: data.name, title: data.title || '', input: data.input || null, output: '', status: 'running', startedAt: Date.now(), endedAt: null });
+                run.activity.push({ id: data.id, name: data.name, title: data.title || '', input: data.input || null, output: '', status: 'running', startedAt: Date.now(), endedAt: null, ai: modelName });
                 if (isViewing()) { state.activityItems = run.activity; renderActivityDrawer(); }
               }
             }
@@ -5924,7 +5956,7 @@ async function attachToActiveServerRuns() {
                 run.pendingPerms++;
                 run.permIds.push(data.id);
                 renderSidebar();
-                a.askPermission(data, modelName, {
+                a.askPermission(data, modelName, { projectId: run.projectId,
                   getConvId: () => run.convId,
                   isViewing,
                   onAnswered: () => {
