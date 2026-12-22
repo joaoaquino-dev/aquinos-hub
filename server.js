@@ -11,6 +11,8 @@ import { getGitStatus, getGitDiff, createCheckpoint, restoreCheckpoint } from '.
 import { createReplayRecorder, listReplays, readReplay, exportReplayHtml } from './src/replay.js';
 import { getRepoTree, getSessionChanges, revertProjectFile, getFileProvenance } from './src/radar.js';
 import { runBlindDuel, pickDuelWinner, cancelDuel } from './src/duel.js';
+import { FILE_TYPES, pathKey, writtenPathFromTool, checkViewable } from './src/files.js';
+import { docxPage, errorPage } from './src/docx.js';
 import { getUsage, invalidateUsage } from './src/usage.js';
 import { scanLocalSources, importClaudeCode, importClaudeExport, importAntigravity, importGeminiTakeout } from './src/importer.js';
 import { MODELS, getModelsWithStatus, MODES, EFFORTS, isModel, isVariant, isMode, isEffort, run, scopeTitle } from './src/models.js';
@@ -274,6 +276,10 @@ async function streamTurn({
       onEvent: e => {
         if (e.type === 'limits') invalidateUsage();
         if (e.type === 'tool') Object.assign(e, scopeTitle(e.title, cwd, e.input));
+        if (e.type === 'tool') {
+          const written = writtenPathFromTool(e);
+          if (written && FILE_TYPES[extname(written).toLowerCase()]) db.registerFile(id, written, pathKey(written), 'tool');
+        }
         runEntry.emit(e.type, e);
       },
       askPermission: e => new Promise(ok => {
@@ -467,6 +473,35 @@ async function steerChat(req, res) {
     db.touchConversation(active.convId, active.model);
   }
   return json(res, 200, { ok: true, injected, messageId });
+}
+
+const fileInfo = row => {
+  const c = checkViewable(row.path);
+  return { id: row.id, conversationId: row.conversation_id, name: basename(row.path), path: row.path, ext: c.ext || extname(row.path).toLowerCase(),
+    kind: c.type?.kind || 'other', exists: c.ok, error: c.ok ? null : c.error, size: c.size ?? null, mtime: c.mtimeMs ? new Date(c.mtimeMs).toISOString() : null };
+};
+
+// Só serve arquivos registrados (escritos por ferramenta da conversa ou confirmados pelo usuário), nunca um caminho vindo da URL.
+async function handleFile(req, res, row, action, params) {
+  const chk = checkViewable(row.path);
+  const html = (status, body) => { res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': 'sandbox', 'X-Content-Type-Options': 'nosniff' }); res.end(body); };
+  if (!chk.ok) return action === 'view' ? html(chk.status, errorPage(`${chk.error}: ${row.path}`)) : json(res, chk.status, { error: chk.error });
+  if (action === 'open' || action === 'reveal') {
+    if (req.method !== 'POST') return json(res, 405, { error: 'use POST' });
+    // HTML e SVG abririam no navegador padrão com scripts liberados; esses só se visualizam no painel (sandbox).
+    if (action === 'open' && ['.html', '.htm', '.svg'].includes(chk.ext)) return json(res, 403, { error: 'este tipo só abre no painel' });
+    // explorer.exe sem shell; o tipo já foi limitado a documentos e imagens por checkViewable.
+    execFile('explorer.exe', action === 'reveal' ? [`/select,${chk.full}`] : [chk.full], () => {});
+    return json(res, 200, { ok: true });
+  }
+  if (req.method !== 'GET') return json(res, 405, { error: 'use GET' });
+  const data = await readFile(chk.full);
+  if (chk.type.kind === 'docx' && !params.has('download')) return html(200, docxPage(data, basename(chk.full)));
+  const headers = { 'Content-Type': chk.type.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' };
+  if (chk.type.kind !== 'pdf') headers['Content-Security-Policy'] = "sandbox; default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'";
+  if (params.has('download')) headers['Content-Disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(basename(chk.full))}`;
+  res.writeHead(200, headers);
+  res.end(data);
 }
 
 async function upload(req, res) {
@@ -1040,6 +1075,24 @@ export function createServer() {
       if (duelCancel && method === 'POST') {
         await cancelDuel(duelCancel[1]);
         return json(res, 200, { ok: true });
+      }
+      const convFiles = pathname.match(/^\/api\/conversations\/(\d+)\/files$/);
+      if (convFiles && method === 'GET') return json(res, 200, db.listFiles(Number(convFiles[1])).map(fileInfo));
+      if (method === 'POST' && pathname === '/api/files/register') {
+        const { conversationId, path, confirmed } = await readJson(req);
+        if (!db.getConversation(Number(conversationId))) return json(res, 404, { error: 'conversa não encontrada' });
+        const chk = checkViewable(path);
+        if (!chk.ok && chk.status !== 404) return json(res, chk.status, { error: chk.error });
+        const known = db.findFile(Number(conversationId), pathKey(path));
+        if (!known && confirmed !== true) return json(res, 409, { needsConfirm: true, name: basename(String(path)) });
+        const row = known || db.registerFile(Number(conversationId), resolve(String(path)), pathKey(path), 'user');
+        return json(res, 200, fileInfo(row));
+      }
+      const fileRoute = pathname.match(/^\/api\/files\/(\d+)\/(view|open|reveal)$/);
+      if (fileRoute) {
+        const row = db.getFile(Number(fileRoute[1]));
+        if (!row) return json(res, 404, { error: 'arquivo não registrado' });
+        return await handleFile(req, res, row, fileRoute[2], searchParams);
       }
       const uploadImg = pathname.match(/^\/api\/uploads\/([0-9a-f-]{36})\/([^/]+)$/i);
       if (uploadImg && method === 'GET') {

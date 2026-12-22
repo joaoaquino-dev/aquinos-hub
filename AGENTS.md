@@ -21,6 +21,7 @@ App desktop pessoal de IA que roda só em 127.0.0.1 e usa as assinaturas do Clau
 - `src/extensions.js`: skills, conectores MCP e plugins; lê `.claude/skills` e `.agents/skills`.
 - `src/browser.js` + `src/browser-mcp.js`: navegador ao vivo via CDP e o servidor MCP próprio.
 - `src/settings.js`: configurações (incl. `agent.systemPrompt`). `src/usage.js`: uso dos planos via `/usage`.
+- `src/files.js` + `src/docx.js`: arquivos locais visualizáveis (tabela `conversation_files`, só registrados abrem) e prévia aproximada de DOCX.
 - `src/importer.js`: importa históricos do Claude/Gemini. `src/fs.js`: validação de caminhos. `src/titles.js`, `src/zip.js`, `src/win-notify.js`.
 - `public/`: interface sem build (`app.js`, `style.css`, `diff.js`, `artifacts.js`, `choices.js`, `md.js`, `queue.js`).
 - `test/`: um `*.test.js` por módulo (`npm test`).

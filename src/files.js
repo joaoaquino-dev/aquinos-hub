@@ -1,0 +1,61 @@
+// Arquivos locais que o usuário pode visualizar no app. O caminho dito pelo modelo nunca autoriza nada sozinho:
+// só entram arquivos escritos por ferramenta da conversa ou confirmados pelo usuário (ver server.js).
+import { statSync } from 'node:fs';
+import { extname, isAbsolute, resolve, sep, basename } from 'node:path';
+
+export const FILE_TYPES = {
+  '.docx': { mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', kind: 'docx' },
+  '.pdf': { mime: 'application/pdf', kind: 'pdf' },
+  '.txt': { mime: 'text/plain; charset=utf-8', kind: 'text' },
+  '.log': { mime: 'text/plain; charset=utf-8', kind: 'text' },
+  '.md': { mime: 'text/plain; charset=utf-8', kind: 'text' },
+  '.csv': { mime: 'text/plain; charset=utf-8', kind: 'text' },
+  '.json': { mime: 'text/plain; charset=utf-8', kind: 'text' },
+  '.html': { mime: 'text/html; charset=utf-8', kind: 'html' },
+  '.htm': { mime: 'text/html; charset=utf-8', kind: 'html' },
+  '.svg': { mime: 'image/svg+xml', kind: 'image' },
+  '.png': { mime: 'image/png', kind: 'image' },
+  '.jpg': { mime: 'image/jpeg', kind: 'image' },
+  '.jpeg': { mime: 'image/jpeg', kind: 'image' },
+  '.webp': { mime: 'image/webp', kind: 'image' },
+  '.gif': { mime: 'image/gif', kind: 'image' },
+};
+export const MAX_FILE_BYTES = 50 * 1024 * 1024;
+const SENSITIVE_SEGMENTS = new Set(['.ssh', '.aws', '.gnupg', '.kube']);
+
+// Chave de comparação: o mesmo arquivo escrito com / ou \ e com maiúsculas diferentes é um só.
+export const pathKey = p => String(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+
+// Pega o caminho absoluto que uma ferramenta de escrita informou (Claude, Antigravity e Codex usam nomes diferentes).
+export function writtenPathFromTool(ev) {
+  if (!ev || !/write|create|edit|patch|replace/i.test(ev.name || '')) return null;
+  const i = ev.input || {};
+  const p = [i.file_path, i.path, i.AbsolutePath, i.TargetFile, i.notebook_path].find(v => typeof v === 'string' && isAbsolute(v));
+  return p || null;
+}
+
+// Link Markdown que aponta para disco local: "C:/a%20b/c.txt", "C:\a\c.txt" ou "file:///C:/a/c.txt".
+export function localPathFromHref(href) {
+  let s = String(href || '').trim();
+  s = s.replace(/^file:\/\/\//i, '');
+  try { s = decodeURIComponent(s); } catch { /* mantém o texto cru */ }
+  return /^[a-zA-Z]:[\\/]/.test(s) ? s : null;
+}
+
+export function checkViewable(rawPath) {
+  const p = String(rawPath || '');
+  if (!isAbsolute(p)) return { ok: false, status: 400, error: 'caminho precisa ser absoluto' };
+  const full = resolve(p);
+  const ext = extname(full).toLowerCase();
+  const type = FILE_TYPES[ext];
+  if (!type) return { ok: false, status: 415, error: `tipo ${ext || 'sem extensão'} não é visualizável` };
+  const parts = full.split(sep).map(x => x.toLowerCase());
+  if (parts.some(x => SENSITIVE_SEGMENTS.has(x)) || basename(full).toLowerCase().startsWith('.env')) {
+    return { ok: false, status: 403, error: 'arquivo sensível' };
+  }
+  let st;
+  try { st = statSync(full); } catch { return { ok: false, status: 404, error: 'arquivo não encontrado (movido ou excluído)', full, ext, type }; }
+  if (!st.isFile()) return { ok: false, status: 400, error: 'não é um arquivo' };
+  if (st.size > MAX_FILE_BYTES) return { ok: false, status: 413, error: 'arquivo maior que 50 MB' };
+  return { ok: true, full, ext, type, size: st.size, mtimeMs: st.mtimeMs };
+}

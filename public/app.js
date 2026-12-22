@@ -46,6 +46,7 @@ const ICONS = {
   mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3M8 22h8"/>',
   sidebar: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>',
   layers: '<path d="m12 2 9 5-9 5-9-5 9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/>',
+  external: '<path d="M14 3h7v7M10 14 21 3M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/>',
   maximize: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
   minimize: '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7"/>',
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
@@ -2879,7 +2880,7 @@ $('#bp-expand')?.addEventListener('click', () => {
 });
 
 // ---------- painel de artefatos ----------
-const artifactState = { items: [], activeIndex: -1, mode: 'preview' };
+const artifactState = { items: [], files: [], activeIndex: -1, mode: 'preview' };
 
 function collectDomArtifacts() {
   const pres = [...document.querySelectorAll('#messages .msg.assistant pre')];
@@ -2904,8 +2905,37 @@ function collectDomArtifacts() {
   return out;
 }
 
+function fileArtifacts() {
+  return artifactState.files.map((f, i) => ({
+    id: `file-${f.id}`, index: i + 1, lang: f.ext.replace('.', ''), rawLang: f.ext, title: f.name,
+    code: '', previewable: true, file: f,
+  }));
+}
+
+async function loadConversationFiles(convId) {
+  if (convId == null) { artifactState.files = []; return; }
+  try {
+    const files = await api(`/api/conversations/${convId}/files`);
+    if (state.current?.id !== convId) return;
+    artifactState.files = files;
+    syncArtifactsUi();
+  } catch { /* sem arquivos registrados não é erro */ }
+}
+
 function renderActiveArtifact() {
   const art = artifactState.items[artifactState.activeIndex] || null;
+  const fileFrame = $('#art-file-frame');
+  const isFile = !!art?.file;
+  for (const id of ['#art-open', '#art-folder']) { const b = $(id); if (b) b.hidden = !isFile || !art.file.exists; }
+  if (fileFrame) {
+    fileFrame.hidden = !isFile;
+    if (!isFile) fileFrame.removeAttribute('src');
+    else {
+      // O mtime entra na chave: arquivo alterado pelo agente recarrega a prévia.
+      const ver = `${art.file.id}:${art.file.mtime}:${art.file.size}`;
+      if (fileFrame.dataset.ver !== ver || art.forceReload) { fileFrame.dataset.ver = ver; art.forceReload = false; fileFrame.src = `/api/files/${art.file.id}/view`; }
+    }
+  }
   const empty = $('#art-empty');
   const frame = $('#art-frame');
   const codeWrap = $('#art-code-wrap');
@@ -2935,13 +2965,13 @@ function renderActiveArtifact() {
   if (sel && sel.value !== String(artifactState.activeIndex)) sel.value = String(artifactState.activeIndex);
   if (metaEl) metaEl.textContent = `${artifactState.activeIndex + 1} de ${artifactState.items.length}`;
 
-  const showPreview = art.previewable && artifactState.mode === 'preview';
-  if (tabs) tabs.hidden = !art.previewable;
+  const showPreview = !isFile && art.previewable && artifactState.mode === 'preview';
+  if (tabs) tabs.hidden = !art.previewable || isFile;
   $('#art-tab-preview')?.setAttribute('aria-selected', String(showPreview));
   $('#art-tab-code')?.setAttribute('aria-selected', String(!showPreview));
-  if (reloadBtn) reloadBtn.hidden = !showPreview;
+  if (reloadBtn) reloadBtn.hidden = !(showPreview || isFile);
   const wrapBtn = $('#art-wrap');
-  if (wrapBtn) wrapBtn.hidden = showPreview;
+  if (wrapBtn) wrapBtn.hidden = showPreview || isFile;
   if (empty) empty.hidden = true;
 
   if (showPreview) {
@@ -2949,6 +2979,9 @@ function renderActiveArtifact() {
     frame.srcdoc = buildPreviewSrcdoc(art, theme);
     frame.hidden = false;
     codeWrap.hidden = true;
+  } else if (isFile) {
+    codeWrap.hidden = true;
+    frame.hidden = true;
   } else {
     codeEl.textContent = art.code;
     codeWrap.hidden = false;
@@ -2965,7 +2998,7 @@ function refreshArtifactPreviewTheme() {
 
 function syncArtifactsUi({ selectLatest = false } = {}) {
   const prevCount = artifactState.items.length;
-  artifactState.items = collectDomArtifacts();
+  artifactState.items = [...collectDomArtifacts(), ...fileArtifacts()];
   const count = artifactState.items.length;
   const badge = $('#artifacts-count');
   if (badge) badge.textContent = count > 0 ? String(count) : '';
@@ -3042,6 +3075,7 @@ $('#art-tab-preview')?.addEventListener('click', () => { artifactState.mode = 'p
 $('#art-tab-code')?.addEventListener('click', () => { artifactState.mode = 'code'; renderActiveArtifact(); });
 $('#art-reload')?.addEventListener('click', () => {
   const art = artifactState.items[artifactState.activeIndex];
+  if (art?.file) art.forceReload = true;
   if (art?.previewable) renderActiveArtifact();
 });
 {
@@ -3067,12 +3101,25 @@ $('#art-select')?.addEventListener('change', e => {
 $('#art-copy')?.addEventListener('click', async () => {
   const art = artifactState.items[artifactState.activeIndex];
   if (!art) return;
-  await navigator.clipboard.writeText(art.code);
-  toast('Artefato copiado');
+  await navigator.clipboard.writeText(art.file ? art.file.path : art.code);
+  toast(art.file ? 'Caminho copiado' : 'Artefato copiado');
 });
+for (const [id, action] of [['#art-open', 'open'], ['#art-folder', 'reveal']]) {
+  $(id)?.addEventListener('click', () => {
+    const f = artifactState.items[artifactState.activeIndex]?.file;
+    if (f) postJson(`/api/files/${f.id}/${action}`, {}).catch(err => toast(err.message, 'error'));
+  });
+}
 $('#art-download')?.addEventListener('click', () => {
   const art = artifactState.items[artifactState.activeIndex];
   if (!art) return;
+  if (art.file) {
+    const a = document.createElement('a');
+    a.href = `/api/files/${art.file.id}/view?download=1`;
+    a.download = art.file.name;
+    a.click();
+    return;
+  }
   const blob = new Blob([art.code], { type: 'text/plain;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -3917,6 +3964,7 @@ function newConversation(projectId = null) {
   state.openSeq++;
   state.viewKey = null;
   state.current = null;
+  artifactState.files = [];
   localStorage.removeItem('lastConvId');
   localStorage.removeItem('allow:new');
   state.newProjectId = projectId;
@@ -3962,6 +4010,9 @@ function showConversation(c, animate) {
   state.scrollUnpinned = false;
   state.viewKey = null;
   state.current = c;
+  artifactState.files = [];
+  artifactState.activeIndex = -1;
+  loadConversationFiles(c.id);
   store.set('lastConvId', c.id);
   touchTab(c.id);
   state.unread.delete(c.id);
@@ -5412,6 +5463,7 @@ async function send(queuedPayload = null, targetConv = null) {
     const viewingEnd = isViewing();
     if (viewingEnd) {
       requestAnimationFrame(() => { syncArtifactsUi({ selectLatest: !$('#artifact-panel')?.hidden }); syncTurnRail(); });
+      loadConversationFiles(run.convId);
     }
     if ((!viewingEnd || !notifier.isFocused()) && run.convId != null) state.unread.add(run.convId);
     const replySound = notifier.notify({
@@ -6049,7 +6101,39 @@ composer.addEventListener('dragleave', e => { if (!composer.contains(e.relatedTa
 composer.addEventListener('drop', e => { e.preventDefault(); composer.classList.remove('dragging'); attach([...e.dataTransfer.files]); });
 
 // Copiar blocos de código e abrir artefatos
+// Link para arquivo local: só abre se estiver registrado na conversa; senão o usuário confirma.
+async function openLocalFile(path) {
+  const convId = state.current?.id;
+  if (convId == null) { toast('Abra uma conversa salva para visualizar arquivos', 'warn'); return; }
+  const register = confirmed => fetch('/api/files/register', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, path, confirmed }),
+  });
+  let res = await register(false);
+  let data = await res.json().catch(() => ({}));
+  if (res.status === 409 && data.needsConfirm) {
+    if (!confirm(`O agente citou este arquivo, mas o Aquino Code não o viu ser criado.
+
+${path}
+
+Permitir visualizar "${data.name}" aqui?`)) return;
+    res = await register(true);
+    data = await res.json().catch(() => ({}));
+  }
+  if (!res.ok) { toast(data.error || `Erro ${res.status}`, 'error'); return; }
+  artifactState.files = [...artifactState.files.filter(f => f.id !== data.id), data];
+  syncArtifactsUi();
+  artifactState.activeIndex = artifactState.items.findIndex(a => a.file?.id === data.id);
+  if (!data.exists) toast(`${data.error}: ${data.name}`, 'warn');
+  setArtifactPanelOpen(true);
+}
+
 $('#messages').addEventListener('click', async e => {
+  const fileLink = e.target.closest('a.file-link');
+  if (fileLink) {
+    e.preventDefault();
+    openLocalFile(fileLink.dataset.file);
+    return;
+  }
   const openBtn = e.target.closest('.open-artifact');
   if (openBtn) {
     openArtifactByPre(openBtn.closest('pre'));
