@@ -41,11 +41,11 @@ Cor nova ou hex solto fora dos blocos `:root`/`[data-theme]`: **não**. Toda cor
 ## Regras
 
 - Fonte do sistema (Segoe UI); mono só em código, caminhos e comandos.
-- Cantos curtos: 7-8px em botões, chips e selects; 10-12px em cartões e campos; 16px no composer.
+- Cantos curtos: 7-8px em botões, chips e selects; 10-12px em cartões e campos; 26px no composer (superfície única, como Claude, ChatGPT e Gemini).
 - Ícones: SVG de traço do objeto `ICONS` em `public/app.js` (lucide, 2px). As marcas das IAs são `public/ai-claude.svg` (raios) e `public/ai-gemini.svg` (estrela de 4 pontas), brancas e sem fundo; no tema claro o CSS inverte.
 - Logo: `public/icon.svg` (bloco escuro chanfrado com A claro em relevo e barra em brasa). O `.ico`, o favicon e os PNGs são gerados por `scripts/instalar-atalho.ps1`, que desenha o mesmo logo em GDI: mudou o SVG, mude o script e rode-o.
-- Topo compacto: breadcrumb (`Projeto / Título`) + branch Git à esquerda; tokens, aprovação, `Artefatos`, `Navegador` e menu `...` à direita. Início da conversa vazia é área de trabalho (projetos com status Git + conversas recentes), não saudação decorativa.
-- Composer unificado: IA + modelo + raciocínio num único botão com popover customizado (atalhos `Alt+1` / `Alt+2`), sem múltiplos `<select>` nativos lado a lado.
+- Topo compacto: breadcrumb (`Projeto / Título`) + branch Git à esquerda; tokens, aprovação, `Artefatos`, `Navegador` e menu `...` à direita, todos sem caixa (fundo só no hover). Lateral em linhas planas (ícone + texto, sem botão elevado). Início: saudação de uma linha e composer no centro; atalhos, "Onde parei" e projetos ficam logo abaixo do composer, em `#home-below` (área de trabalho, sem chips de sugestão genérica). Ao enviar a primeira mensagem o composer desliza até o rodapé (`glideFrom` em `app.js`).
+- Composer unificado: IA + modelo + raciocínio num único botão com popover customizado (atalhos `Alt+1` / `Alt+2`), sem múltiplos `<select>` nativos lado a lado. O campo de texto não tem caixa própria dentro do composer; os controles da barra não têm borda.
 - Texto da interface em português, frase normal. Sem travessão.
 - Coluna de conversa com no máximo 780px, centralizada.
 
