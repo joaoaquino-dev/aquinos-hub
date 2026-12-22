@@ -464,6 +464,7 @@
         <button class="settings-tab" type="button" role="tab" data-tab="profile" aria-selected="false">Perfil e atalhos</button>
         <button class="settings-tab" type="button" role="tab" data-tab="browser" aria-selected="false">Navegador</button>
         <button class="settings-tab" type="button" role="tab" data-tab="notifications" aria-selected="false">Notificações</button>
+        <button class="settings-tab" type="button" role="tab" data-tab="schedules" aria-selected="false">Agendamentos</button>
         <button class="settings-tab" type="button" role="tab" data-tab="extensions" aria-selected="false">Extensões</button>
         <button class="settings-tab" type="button" role="tab" data-tab="import" aria-selected="false">Importar histórico</button>
       </div>
@@ -690,6 +691,29 @@
           </div>
         </div>
 
+        <div class="settings-panel" data-panel="schedules" hidden>
+          <p class="settings-intro">Rode um prompt sozinho em um horário (uma vez, todo dia ou toda semana). Roda em modo plano, só leitura, e avisa quando termina. Só dispara com o Aquino Code aberto; o que venceu com ele fechado roda na próxima abertura.</p>
+          <form id="schedule-form" class="ext-form">
+            <div class="ext-row">
+              <input id="schedule-prompt" type="text" placeholder="Ex.: Resuma as vagas de estágio em TI em Brasília desta semana" autocomplete="off" aria-label="Prompt da tarefa">
+            </div>
+            <div class="ext-row">
+              <input id="schedule-when" type="datetime-local" aria-label="Quando rodar">
+              <select id="schedule-repeat" aria-label="Repetição">
+                <option value="">Uma vez</option>
+                <option value="daily">Todo dia</option>
+                <option value="weekly">Toda semana</option>
+              </select>
+              <select id="schedule-model" aria-label="IA">
+                <option value="claude">Claude</option>
+                <option value="gemini">Antigravity</option>
+                <option value="chatgpt">ChatGPT</option>
+              </select>
+              <button class="btn allow" type="submit">Agendar</button>
+            </div>
+          </form>
+          <ul id="schedule-list" class="profile-list"></ul>
+        </div>
         <div class="settings-panel" data-panel="notifications" hidden>
           <p class="settings-intro">Receba avisos nativos do Windows e som discreto quando a IA terminar de responder, pedir aprovação de uma ação ou encontrar um erro.</p>
           <section class="notify-banner" id="notify-banner">

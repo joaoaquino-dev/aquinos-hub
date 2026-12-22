@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import * as db from './src/db.js';
 import { isDriveRoot, sanitizePath, listFolders, listProjectFiles } from './src/fs.js';
 import { getGitStatus, getGitDiff, createCheckpoint, restoreCheckpoint } from './src/git.js';
+import { nextRun, REPEATS } from './src/schedules.js';
 import { createReplayRecorder, listReplays, readReplay, exportReplayHtml } from './src/replay.js';
 import { getRepoTree, getSessionChanges, revertProjectFile, getFileProvenance } from './src/radar.js';
 import { runBlindDuel, pickDuelWinner, cancelDuel } from './src/duel.js';
@@ -841,6 +842,21 @@ export function createServer() {
         return db.updateFact(Number(factMatch[1]), { text, status }) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'fato não encontrado' });
       }
       if (factMatch && method === 'DELETE') return db.removeFact(Number(factMatch[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'fato não encontrado' });
+      if (method === 'GET' && pathname === '/api/schedules') return json(res, 200, db.listSchedules());
+      if (method === 'POST' && pathname === '/api/schedules') {
+        const b = await readJson(req);
+        const prompt = String(b.prompt || '').trim().slice(0, 4000);
+        const runAt = Number(b.runAt);
+        if (!prompt) return json(res, 400, { error: 'prompt vazio' });
+        if (!Number.isFinite(runAt) || runAt < Date.now() - 60_000) return json(res, 400, { error: 'horário inválido ou já passou' });
+        if (!isModel(b.model)) return json(res, 400, { error: 'modelo inválido' });
+        const repeat = REPEATS.includes(b.repeat || '') ? (b.repeat || '') : null;
+        if (repeat === null) return json(res, 400, { error: 'repetição inválida' });
+        const title = String(b.title || '').trim().slice(0, 80) || prompt.slice(0, 60);
+        return json(res, 200, { id: db.addSchedule({ title, prompt, model: b.model, variant: String(b.variant || ''), runAt, repeat }) });
+      }
+      const schedMatch = pathname.match(/^\/api\/schedules\/(\d+)$/);
+      if (schedMatch && method === 'DELETE') return db.removeSchedule(Number(schedMatch[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'agendamento não encontrado' });
       if (method === 'POST' && pathname === '/api/memories') {
         const body = await readJson(req);
         const content = String(body.content || '').trim().slice(0, 4000);
@@ -1388,6 +1404,33 @@ function exitClean(code) {
   for (const r of activeRuns.values()) r.abort.abort();
   setTimeout(() => browser.stop().finally(() => process.exit(code)), activeRuns.size ? 800 : 100);
 }
+// Dispara as tarefas agendadas que venceram. Roda o chat pelo próprio servidor (loopback), em modo plano (só leitura, sem cartão de aprovação),
+// e avisa quando termina. shortcut: só enquanto o app está aberto; o que venceu com ele fechado roda na próxima abertura.
+let schedulerBusy = false;
+async function runDueSchedules(port) {
+  if (schedulerBusy) return;
+  schedulerBusy = true;
+  try {
+    for (const t of db.dueSchedules()) {
+      db.markScheduleRan(t.id, { nextAt: nextRun(t.run_at, t.repeat) });
+      let convId = null;
+      try {
+        const r = await fetch(`http://${HOST}:${port}/api/chat`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: t.model, variant: t.variant, mode: 'plan', effort: 'medium', message: t.prompt }),
+        });
+        let buf = '';
+        for await (const chunk of r.body) {
+          buf += Buffer.from(chunk).toString('utf8');
+          const m = /"conversationId":(\d+)/.exec(buf);
+          if (m) convId = Number(m[1]);
+        }
+        if (convId) db.setScheduleConversation(t.id, convId);
+      } catch (err) { console.error(`[agendamento ${t.id}]`, err.message); }
+      winNotifier.notify({ id: `schedule-${t.id}-${Date.now()}`, title: t.title, body: convId ? 'Tarefa agendada concluída. Clique para abrir.' : 'Tarefa agendada falhou.', convId, port });
+    }
+  } finally { schedulerBusy = false; }
+}
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 // Supervisor: o processo principal só mantém um filho com o servidor e o recria quando ele pede restart.
@@ -1408,6 +1451,8 @@ if (isMain && !process.send) {
   const server = createServer();
   server.listen(PORT, listenHost, () => {
     winNotifier.warmup();
+    setInterval(() => runDueSchedules(PORT), 30_000).unref();
+    runDueSchedules(PORT);
     console.log(`aquino code → http://${HOST}:${PORT}${remoteActive ? ' (Tailscale ativo)' : ''}`);
   });
   const shutdown = () => exitClean(0);
