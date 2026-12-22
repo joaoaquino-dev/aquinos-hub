@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseClaudeUsage, parseAgyUsage, parseResetTime, withPace, detectFormatChange } from '../src/usage.js';
+import { parseClaudeUsage, parseAgyUsage, parseCodexAppRateLimits, parseCodexRateLimits, parseResetTime, withPace, detectFormatChange } from '../src/usage.js';
 
 const now = new Date(2026, 11, 2, 21, 0);
 
@@ -79,4 +79,34 @@ test('detectFormatChange avisa quando o CLI responde texto sem janelas reconheci
   const res = detectFormatChange([{ windows: [] }], '\nQuota usage v3\nSession 10 / 100\nWeek 40 / 100\nExtra 1\nExtra 2\n');
   assert.equal(res.formatChanged, true);
   assert.equal(res.sample, 'Quota usage v3\nSession 10 / 100\nWeek 40 / 100\nExtra 1');
+});
+
+test('parseCodexAppRateLimits lê cota ao vivo do plano Plus e zera janelas expiradas', () => {
+  const t = 1_800_000_000_000;
+  const groups = parseCodexAppRateLimits({
+    rateLimits: {
+      limitId: 'codex',
+      planType: 'plus',
+      primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: (t + 3600e3) / 1000 },
+      secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: (t - 1000) / 1000 },
+    },
+  }, t);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].group, 'Plano Plus');
+  assert.deepEqual(groups[0].windows.map(w => [w.label, w.used, w.windowMs]), [
+    ['Janela de 5h', 0.12, 300 * 60e3],
+    ['Semana', 0, 10080 * 60e3],
+  ]);
+});
+
+test('parseCodexRateLimits lê fallback do rollout jsonl e ignora rate_limits nulos', () => {
+  const t = 1_800_000_000_000;
+  const text = [
+    JSON.stringify({ payload: { rate_limits: { plan_type: 'plus', primary: { used_percent: 5, window_minutes: 300, resets_at: (t + 600e3) / 1000 } } } }),
+    JSON.stringify({ payload: { rate_limits: null } }),
+  ].join('\n');
+  const groups = parseCodexRateLimits(text, t);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].group, 'Plano Plus');
+  assert.deepEqual(groups[0].windows.map(w => [w.label, w.used]), [['Janela de 5h', 0.05]]);
 });

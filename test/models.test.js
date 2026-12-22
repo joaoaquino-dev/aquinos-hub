@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MODELS, MODES, isModel, isVariant, isMode, isEffort, buildPrompt, toolTitle, claudeEvents, agyEvents, codexEvents, isCliAvailable, getModelsWithStatus, missedTurns, isMismatch, applyAgyEffort } from '../src/models.js';
+import { MODELS, MODES, isModel, isVariant, isMode, isEffort, buildPrompt, toolTitle, claudeEvents, agyEvents, codexEvents, codexAppEvents, codexModeConfig, parseCodexModelsCache, readCodexConfigCliPath, getCodexBin, isCliAvailable, getModelsWithStatus, missedTurns, isMismatch, applyAgyEffort } from '../src/models.js';
 
 test('modelos, versões e modos válidos', () => {
   assert.deepEqual(MODELS.map(m => m.id), ['claude', 'gemini', 'chatgpt']);
@@ -10,7 +10,7 @@ test('modelos, versões e modos válidos', () => {
   assert.ok(isVariant('claude', 'opus'));
   assert.ok(!isVariant('claude', 'gemini-4-neon'));
   assert.ok(isVariant('gemini', 'gemini-4-neon'));
-  assert.ok(isVariant('chatgpt', 'gpt-5.4'));
+  assert.ok(isVariant('chatgpt', 'gpt-6.3-astra'));
   assert.ok(!isVariant('gpt', 'x'));
   assert.ok(isMode('acceptEdits'));
   assert.ok(isMode('turbo'));
@@ -150,4 +150,51 @@ test('codex (ChatGPT): sessão, texto, ferramentas, uso e erro', () => {
   const withStatus = getModelsWithStatus();
   assert.equal(withStatus.length, 3);
   assert.equal(typeof withStatus.find(m => m.id === 'chatgpt').available, 'boolean');
+});
+
+test('codex app-server: streaming, ferramentas, uso, cota e aprovações', () => {
+  assert.deepEqual(codexAppEvents({ method: 'thread/started', params: { thread: { id: 'th-1' } } }), [{ type: 'session', id: 'th-1' }]);
+  assert.deepEqual(codexAppEvents({ method: 'item/agentMessage/delta', params: { itemId: 'm1', delta: 'olá' } }), [{ type: 'text', text: 'olá', itemId: 'm1' }]);
+  assert.deepEqual(codexAppEvents({ method: 'item/completed', params: { item: { id: 'm1', type: 'agentMessage', text: 'olá' } } }), [{ type: 'agent_message_done', id: 'm1', text: 'olá' }]);
+  assert.deepEqual(codexAppEvents({ method: 'item/started', params: { item: { id: 'c1', type: 'commandExecution', command: 'echo ok', cwd: 'C:\\proj' } } }),
+    [{ type: 'tool', id: 'c1', name: 'Bash', title: 'echo ok', input: { command: 'echo ok', cwd: 'C:\\proj' } }]);
+  assert.deepEqual(codexAppEvents({ method: 'item/completed', params: { item: { id: 'c1', type: 'commandExecution', status: 'completed', exitCode: 0, aggregatedOutput: 'ok' } } }),
+    [{ type: 'tool_done', id: 'c1', error: false, output: 'ok' }]);
+  assert.deepEqual(codexAppEvents({ method: 'item/completed', params: { item: { id: 'c2', type: 'commandExecution', status: 'declined' } } }),
+    [{ type: 'tool_done', id: 'c2', denied: true }]);
+  assert.deepEqual(codexAppEvents({ method: 'thread/tokenUsage/updated', params: { tokenUsage: { last: { inputTokens: 100, cachedInputTokens: 40, outputTokens: 15 } } } }),
+    [{ type: 'usage', input: 60, cached: 40, output: 15 }]);
+  assert.deepEqual(codexAppEvents({ id: 7, method: 'item/commandExecution/requestApproval', params: { itemId: 'c3', command: 'rm a', cwd: 'C:\\proj' } }),
+    [{ type: 'permission', requestId: 7, kind: 'command', id: 'c3', name: 'Bash', title: 'rm a', input: { command: 'rm a', cwd: 'C:\\proj' } }]);
+  assert.deepEqual(codexAppEvents({ id: 8, method: 'item/fileChange/requestApproval', params: { itemId: 'f1', grantRoot: 'C:\\proj\\a.js', reason: 'editar' } }),
+    [{ type: 'permission', requestId: 8, kind: 'file', id: 'f1', name: 'Edit', title: 'C:\\proj\\a.js', input: { file_path: 'C:\\proj\\a.js', reason: 'editar' } }]);
+  assert.equal(codexModeConfig('untrusted', 'C:\\proj').approvalPolicy, 'untrusted');
+  assert.equal(codexModeConfig('workspace-write', 'C:\\proj').approvalPolicy, 'never');
+  assert.equal(codexModeConfig('danger-full-access', 'C:\\proj').sandboxPolicy.type, 'dangerFullAccess');
+  assert.equal(codexModeConfig('read-only', 'C:\\proj').sandboxPolicy.type, 'readOnly');
+});
+
+test('codex: descoberta do binário do app Windows e lista dinâmica de modelos', () => {
+  const cfg = `CODEX_CLI_PATH = 'C:\\Program Files\\WindowsApps\\OpenAI.Codex\\app\\resources\\codex.exe'\n`;
+  const cliPath = readCodexConfigCliPath({ codexHome: 'C:\\home\\.codex', readFile: () => cfg });
+  assert.equal(cliPath, 'C:\\Program Files\\WindowsApps\\OpenAI.Codex\\app\\resources\\codex.exe');
+  const bin = getCodexBin({
+    env: {},
+    codexHome: 'C:\\home\\.codex',
+    readFile: () => cfg,
+    exists: p => p === cliPath,
+  });
+  assert.equal(bin, cliPath);
+  const variants = parseCodexModelsCache({
+    models: [
+      { slug: 'gpt-6-luna', display_name: 'GPT-6-Luna', visibility: 'list', priority: 9 },
+      { slug: 'gpt-hidden', display_name: 'Hidden', visibility: 'hide', priority: 0 },
+      { slug: 'gpt-6.3-astra', display_name: 'GPT-6.3-Astra', visibility: 'list', priority: 1 },
+    ],
+  });
+  assert.deepEqual(variants, [
+    { id: '', name: 'Padrão (Codex)' },
+    { id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra' },
+    { id: 'gpt-6-luna', name: 'GPT-6-Luna' },
+  ]);
 });
