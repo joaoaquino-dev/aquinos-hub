@@ -1102,7 +1102,7 @@ dialog[open]::backdrop { animation: fade var(--dur-base) var(--ease-out) both; }
 .ext-preset { padding: 4px 10px; font-size: 12px; }
 .ext-form { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
 .ext-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.ext-row[hidden] { display: none; }
+.ext-row[hidden], .ext-form[hidden] { display: none; }
 .ext-form input[type="text"], .ext-form input[type="url"], .ext-form select, .ext-form textarea {
   flex: 1; min-width: 140px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px;
   background: var(--surface-solid); color: var(--text); font-size: 13px;
@@ -1686,6 +1686,19 @@ body.resizing-panel iframe { pointer-events: none; }
 .profile-item-actions { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .profile-cmd-info { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex-wrap: wrap; }
 .profile-cmd-desc { font-size: 12.5px; color: var(--muted); }
+#memory-project {
+  flex: 0 1 auto; max-width: 220px; padding: 7px 28px 7px 10px; border: 1px solid var(--border); border-radius: 8px;
+  background-color: var(--surface-solid); color: var(--text); font-size: 13px;
+}
+#memory-project:hover { border-color: var(--border-strong); }
+#memory-project:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#memory-block .profile-head { flex-wrap: wrap; }
+.memory-sub { margin: 4px 0 0; font-size: 13px; font-weight: 600; }
+.memory-summary { align-items: flex-start; }
+.memory-summary details { min-width: 0; flex: 1; }
+.memory-summary summary { cursor: pointer; font-size: 13px; border-radius: 6px; }
+.memory-summary summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.memory-summary-text { margin: 8px 0 0; white-space: pre-wrap; font-size: 12.5px; line-height: 1.5; color: var(--muted); max-height: 260px; overflow: auto; }
 .profile-raw-wrap { margin-top: 4px; }
 .profile-raw-wrap summary { cursor: pointer; font-size: 12.5px; color: var(--muted); padding: 4px 0; border-radius: 6px; }
 .profile-raw-wrap summary:hover { color: var(--text); }

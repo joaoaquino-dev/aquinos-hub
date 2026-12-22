@@ -16,7 +16,8 @@ App desktop pessoal de IA que roda só em 127.0.0.1 e usa as assinaturas do Clau
 ## Mapa do código
 - `server.js`: HTTP, rotas, ciclo dos CLIs (start/steer/kill), seletor de pasta.
 - `src/models.js`: descoberta e chamada dos CLIs `claude` e `agy` (cada um com seu protocolo).
-- `src/db.js`: SQLite (conversas, mensagens, rebobinar/editar).
+- `src/db.js`: SQLite (conversas, mensagens, rebobinar/editar, tabela `memories`).
+- `src/memory.js`: memória compartilhada (bloco injetado no 1º turno de cada sessão de CLI + resumo automático da conversa parada). Global fica no `~/.aquino/perfil.md` via `src/profile.js` e `scripts/sync-perfil.js` (Claude, Antigravity e Codex).
 - `src/extensions.js`: skills, conectores MCP e plugins; lê `.claude/skills` e `.agents/skills`.
 - `src/browser.js` + `src/browser-mcp.js`: navegador ao vivo via CDP e o servidor MCP próprio.
 - `src/settings.js`: configurações (incl. `agent.systemPrompt`). `src/usage.js`: uso dos planos via `/usage`.

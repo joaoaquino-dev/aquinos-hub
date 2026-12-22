@@ -2273,7 +2273,7 @@ function renderProfileLearnings() {
     statusEl.textContent = `Defasado em ${profileData.outOfSync.length} arquivo(s) de instrução.`;
     syncBtn.hidden = false;
   } else {
-    statusEl.textContent = 'Sincronizado com Claude (CLAUDE.md) e Antigravity (GEMINI.md).';
+    statusEl.textContent = 'Sincronizado com Claude (CLAUDE.md), Antigravity (GEMINI.md) e Codex (AGENTS.md).';
     syncBtn.hidden = true;
   }
   $('#profile-path-note').textContent = profileData.path || '';
@@ -2381,7 +2381,85 @@ async function loadProfileAndSlashUi() {
   } catch (err) {
     toast(`Não consegui carregar perfil: ${err.message}`, 'error');
   }
+  loadMemoryUi();
 }
+
+// ---------- memória compartilhada (notas do projeto + resumos das conversas) ----------
+function memoryActions(item, label) {
+  const acts = el('div', 'profile-item-actions');
+  const editBtn = el('button', 'icon-btn');
+  editBtn.type = 'button';
+  editBtn.title = editBtn.ariaLabel = `Editar ${label}`;
+  editBtn.innerHTML = icon('pencil');
+  editBtn.onclick = async () => {
+    const next = (await ask({ title: `Editar ${label}`, value: item.content, ok: 'Salvar', multiline: true }))?.trim();
+    if (!next || next === item.content) return;
+    await postJson(`/api/memories/${item.id}`, { content: next }, 'PATCH');
+    toast('Memória atualizada');
+    loadMemoryUi();
+  };
+  const delBtn = el('button', 'icon-btn');
+  delBtn.type = 'button';
+  delBtn.title = delBtn.ariaLabel = `Apagar ${label}`;
+  delBtn.innerHTML = icon('x');
+  delBtn.onclick = async () => {
+    if (!(await ask({ title: `Apagar ${label}?`, text: 'As IAs deixam de receber este contexto.', ok: 'Apagar', danger: true }))) return;
+    await api(`/api/memories/${item.id}`, { method: 'DELETE' });
+    toast('Memória apagada');
+    loadMemoryUi();
+  };
+  acts.append(editBtn, delBtn);
+  return acts;
+}
+
+async function loadMemoryUi() {
+  const sel = $('#memory-project');
+  if (!sel) return;
+  const keep = sel.options.length ? sel.value : null; // primeira abertura: começa no primeiro projeto
+  sel.replaceChildren(new Option('Conversas sem projeto', ''), ...state.projects.map(p => new Option(p.name, String(p.id))));
+  sel.value = keep !== null && [...sel.options].some(o => o.value === keep) ? keep : (state.projects[0] ? String(state.projects[0].id) : '');
+  const projectId = sel.value;
+  $('#memory-note-form').hidden = !projectId;
+  let data;
+  try { data = await api(`/api/memories${projectId ? `?projectId=${projectId}` : ''}`); }
+  catch (err) { toast(`Não consegui carregar a memória: ${err.message}`, 'error'); return; }
+
+  const notes = $('#memory-notes-list');
+  notes.replaceChildren();
+  if (projectId && !data.notes.length) notes.append(el('li', 'empty-note', 'Nenhuma nota neste projeto ainda.'));
+  for (const n of data.notes) {
+    const li = el('li', 'profile-item');
+    li.append(el('span', 'profile-item-text', n.content), memoryActions(n, 'nota'));
+    notes.append(li);
+  }
+
+  const sums = $('#memory-summaries-list');
+  sums.replaceChildren();
+  if (!data.summaries.length) sums.append(el('li', 'empty-note', 'Nenhum resumo ainda. Aparece depois que uma conversa com 4 mensagens novas fica parada.'));
+  for (const s of data.summaries) {
+    const li = el('li', 'profile-item memory-summary');
+    const det = el('details');
+    det.append(el('summary', '', `${s.title} · ${String(s.updated_at).slice(0, 16)}`), el('p', 'memory-summary-text', s.content));
+    li.append(det, memoryActions(s, 'resumo'));
+    sums.append(li);
+  }
+}
+
+$('#memory-project').onchange = loadMemoryUi;
+$('#memory-note-form').onsubmit = async e => {
+  e.preventDefault();
+  const inp = $('#memory-note-input');
+  const content = inp.value.trim();
+  if (!content) return;
+  try {
+    await postJson('/api/memories', { projectId: Number($('#memory-project').value), content });
+    inp.value = '';
+    toast('Nota salva na memória do projeto');
+    loadMemoryUi();
+  } catch (err) {
+    toast(`Erro ao salvar nota: ${err.message}`, 'error');
+  }
+};
 
 $('#profile-learning-form').onsubmit = async e => {
   e.preventDefault();
@@ -2389,14 +2467,14 @@ $('#profile-learning-form').onsubmit = async e => {
   const val = inp.value.trim();
   if (!val) return;
   inp.value = '';
-  await persistLearnings([...profileData.learnings, val], 'Aprendizado salvo e sincronizado com Claude e Antigravity');
+  await persistLearnings([...profileData.learnings, val], 'Aprendizado salvo e sincronizado com Claude, Antigravity e Codex');
 };
 $('#profile-sync-btn').onclick = async () => {
   try {
     await postJson('/api/profile/sync', {});
     profileData.outOfSync = [];
     renderProfileLearnings();
-    toast('Perfil sincronizado com Claude e Antigravity');
+    toast('Perfil sincronizado com Claude, Antigravity e Codex');
   } catch (err) {
     toast(`Erro na sincronização: ${err.message}`, 'error');
   }

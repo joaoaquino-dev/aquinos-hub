@@ -25,6 +25,7 @@ import { browser } from './src/browser.js';
 import { createWinNotifier } from './src/win-notify.js';
 import { VIEWPORTS, STREAM_QUALITIES, getSettings, updateSettings, getSystemInfo, clearUploads, clearBrowserCaches } from './src/settings.js';
 import { readProfile, saveLearnings, saveFullProfile, syncProfileNow } from './src/profile.js';
+import { buildMemoryBlock, createSummaryScheduler, shouldSummarize, MEMORY_LIMITS } from './src/memory.js';
 import {
   REMOTE_COOKIE,
   isLoopbackIp,
@@ -169,6 +170,23 @@ function createRunEntry({ runId, convId, model, projectId, title }) {
   return entry;
 }
 
+// Resumo "entre conversas": gerado quando a conversa fica parada, só se houver mensagens novas desde o último.
+async function summarizeConversation(convId, { force = false } = {}) {
+  const conv = db.getConversation(convId);
+  if (!conv) return false;
+  const prev = db.getSummary(convId);
+  const { n, last } = db.messagesSince(convId, prev?.upto_message_id);
+  if (!n || (!force && !shouldSummarize(n))) return false;
+  const project = conv.project_id ? db.getProject(conv.project_id) : null;
+  const { summary, generatedBy } = await compactConversationData({
+    title: conv.title, messages: db.getMessages(convId), model: conv.model, cwd: project?.path || SCRATCH,
+  });
+  if (!db.getConversation(convId)) return false; // apagada enquanto resumia
+  db.saveSummary(convId, summary, generatedBy, last);
+  return true;
+}
+const summaryScheduler = createSummaryScheduler({ run: summarizeConversation });
+
 async function streamTurn({
   res, boundPort, id, projectId, projectInstructions = '', initialTitle, isNew,
   model, variant, effort, mode, cwd, history, text, rawMessage, userMessageId, session, hasUploadFiles,
@@ -238,6 +256,11 @@ async function streamTurn({
     if (!session) prefixParts.push(`[Regras do Aquino Code]\n${HUB_GUARD}`);
     if (!session && sysPrompt) prefixParts.push(`[Instruções do usuário]\n${sysPrompt}`);
     if (!session && projPrompt) prefixParts.push(`[Instruções do projeto]\n${projPrompt}`);
+    const memory = session ? '' : buildMemoryBlock({
+      notes: projectId ? db.listProjectNotes(projectId) : [],
+      summaries: db.listSummaries(projectId, { exceptConversationId: id, limit: MEMORY_LIMITS.summaries }),
+    });
+    if (memory) prefixParts.push(`[Memória compartilhada do Aquino Code]\n${memory}`);
     const finalMessage = prefixParts.length ? `${prefixParts.join('\n\n')}\n\n${text}` : text;
     const result = await run({
       model, variant, effort, mode, history, message: finalMessage, cwd,
@@ -280,6 +303,7 @@ async function streamTurn({
         runEntry.emit('title', { conversationId: id, title: smartTitle });
       }
     }
+    summaryScheduler.schedule(id);
     runEntry.emit('end', { conversationId: id, assistantMessageId, replayId: recorder.id });
     recorder.finish('done');
     runEntry.finish('done');
@@ -646,6 +670,8 @@ export function createServer() {
     const convFork = pathname.match(/^\/api\/conversations\/(\d+)\/fork$/);
     const convCompact = pathname.match(/^\/api\/conversations\/(\d+)\/compact$/);
     const convOpinion = pathname.match(/^\/api\/conversations\/(\d+)\/second-opinion$/);
+    const convMemory = pathname.match(/^\/api\/conversations\/(\d+)\/memory$/);
+    const memMatch = pathname.match(/^\/api\/memories\/(\d+)$/);
     const proj = pathname.match(/^\/api\/projects\/(\d+)$/);
     const connMatch = pathname.match(/^\/api\/extensions\/connectors\/([^/]+)$/);
     const skillMatch = pathname.match(/^\/api\/extensions\/skills\/([^/]+)$/);
@@ -681,6 +707,31 @@ export function createServer() {
       if (method === 'POST' && pathname === '/api/profile/sync') {
         try { return json(res, 200, syncProfileNow()); }
         catch (err) { return json(res, 400, { error: err.message }); }
+      }
+      if (method === 'GET' && pathname === '/api/memories') {
+        const projectId = Number(searchParams.get('projectId')) || null;
+        return json(res, 200, { notes: db.listProjectNotes(projectId), summaries: db.listSummaries(projectId) });
+      }
+      if (method === 'POST' && pathname === '/api/memories') {
+        const body = await readJson(req);
+        const content = String(body.content || '').trim().slice(0, 4000);
+        const projectId = Number(body.projectId) || null;
+        if (!content) return json(res, 400, { error: 'memória vazia' });
+        if (!projectId || !db.getProject(projectId)) return json(res, 400, { error: 'escolha um projeto' });
+        return json(res, 200, { id: db.addProjectNote(projectId, content) });
+      }
+      if (memMatch && method === 'PATCH') {
+        const content = String((await readJson(req)).content || '').trim().slice(0, 4000);
+        if (!content) return json(res, 400, { error: 'memória vazia' });
+        return db.updateMemory(Number(memMatch[1]), content) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'memória não encontrada' });
+      }
+      if (memMatch && method === 'DELETE') {
+        return db.removeMemory(Number(memMatch[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'memória não encontrada' });
+      }
+      if (convMemory && method === 'POST') {
+        const convId = Number(convMemory[1]);
+        if (!db.getConversation(convId)) return json(res, 404, { error: 'conversa não encontrada' });
+        return json(res, 200, { saved: await summarizeConversation(convId, { force: true }) });
       }
       if (method === 'GET' && pathname === '/api/system/info') return json(res, 200, await getSystemInfo(browser.getStatus()));
       if (method === 'GET' && pathname === '/api/remote/status') {
