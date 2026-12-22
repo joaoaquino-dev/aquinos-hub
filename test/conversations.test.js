@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, parse } from 'node:path';
 
 const dataDir = mkdtempSync(join(tmpdir(), 'hub-conv-test-'));
 process.env.HUB_DATA = dataDir;
@@ -295,4 +295,29 @@ test('createCompactedConversation e updateMessageMeta persistem resumo e segunda
   assert.equal(cMsgs.length, 2);
   assert.equal(cMsgs[1].meta.compactedFrom, convId);
   assert.match(cMsgs[1].content, /Resumo pronto/);
+});
+
+test('pasta apontando para a raiz do disco não vira cwd silencioso do agente', async () => {
+  const root = parse(tmpdir()).root; // C:\ no Windows, / no resto
+  const post = (path, body) => fetch(`${base}${path}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  // 1. não dá para cadastrar a raiz como pasta de projeto
+  const add = await post('/api/projects', { path: root });
+  assert.equal(add.status, 400);
+  assert.match((await add.json()).error, /raiz/);
+  // 2. projeto antigo já salvo com a raiz: o chat recusa com aviso, em vez de rodar o agente em C:\
+  const bad = db.addProject('fork gta', root);
+  const convId = db.createConversation('Status', 'claude', bad.id);
+  const chat = await post('/api/chat', { conversationId: convId, model: 'claude', message: 'oi' });
+  assert.equal(chat.status, 400);
+  assert.match((await chat.json()).error, /raiz/);
+  assert.equal(db.getMessages(convId).length, 0); // nada gravado nem spawnado
+  // 3. dá para corrigir o caminho sem apagar o projeto (apagar levaria as conversas junto)
+  const real = join(dataDir, 'fork-gta');
+  mkdirSync(real);
+  const fixed = await patch(`/api/projects/${bad.id}`, { path: real });
+  assert.equal(fixed.status, 200);
+  assert.equal(db.getProject(bad.id).path, real);
+  assert.equal((await patch(`/api/projects/${bad.id}`, { path: root })).status, 400);
 });

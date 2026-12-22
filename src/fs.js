@@ -17,6 +17,9 @@ export function sanitizePath(raw) {
   return resolve(p);
 }
 
+// Raiz do disco (C:\ ou /) nunca é uma pasta de projeto: o agente rodaria com cwd na máquina inteira.
+export const isDriveRoot = p => typeof p === 'string' && resolve(p) === parse(resolve(p)).root;
+
 export function buildBreadcrumbs(dirPath) {
   const { root } = parse(dirPath);
   const crumbs = [{ name: root, path: root }];
