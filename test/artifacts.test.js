@@ -72,3 +72,15 @@ test('buildPreviewSrcdoc envolve fragmentos HTML/SVG e renderiza Markdown com se
 test('extractArtifactsFromText ignora blocos vazios', () => {
   assert.equal(extractArtifactsFromText('```js\n   \n```').length, 0);
 });
+
+test('versões: mesmo artefato reemitido agrupa e o markdown do artefato vira bloco de código', async () => {
+  const { artifactVersions, artifactMarkdown } = await import('../public/artifacts.js');
+  const items = [
+    { lang: 'html', title: 'Painel' }, { lang: 'css', title: 'Painel' }, { lang: 'html', title: 'Painel' },
+    { lang: 'html', title: 'Artefato HTML #4' }, { lang: 'html', title: 'Painel', file: {} },
+  ];
+  assert.deepEqual(artifactVersions(items, 2), [0, 2]);
+  assert.deepEqual(artifactVersions(items, 4), []);
+  assert.equal(artifactMarkdown({ lang: 'markdown', title: 'x', code: '# a' }), '# a');
+  assert.match(artifactMarkdown({ lang: 'html', title: 'P', code: '<b>' }), /^# P\n\n```html\n<b>\n```/);
+});
