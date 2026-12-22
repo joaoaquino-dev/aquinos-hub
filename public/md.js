@@ -28,7 +28,12 @@ export function inline(src) {
     .replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[i])}</code>`);
 }
 
-const FENCE = /^\s*(```|~~~)\s*([\w+#.-]*)(?:\s+(.*))?$/;
+// Fecha com a mesma marca e tamanho igual ou maior (cerca de 4 crases pode conter blocos de 3).
+const isFenceClose = (line, open) => {
+  const t = line.trim();
+  return t.length >= open.length && t[0] === open[0] && t.split(open[0]).join('') === '';
+};
+const FENCE =/^\s*(`{3,}|~{3,})\s*([\w+#.-]*)(?:\s+(.*))?$/;
 const PREVIEW_LANGS = new Set(['html', 'htm', 'svg', 'md', 'markdown']);
 const LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
@@ -50,7 +55,7 @@ export function renderTail(src) {
     const fence = line.match(FENCE);
     if (fence) {
       const body = [];
-      for (i++; i < lines.length && !lines[i].trim().startsWith(fence[1]); i++) body.push(lines[i]);
+      for (i++; i < lines.length && !isFenceClose(lines[i], fence[1]); i++) body.push(lines[i]);
       i++; // fecha a cerca (ou passa do fim, se a resposta ainda está chegando)
       const rawLang = fence[2] || '';
       const rest = (fence[3] || '').trim();
