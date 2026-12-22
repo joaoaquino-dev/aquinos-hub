@@ -374,7 +374,9 @@
         <li><span>Alternar IA (Claude / Antigravity / ChatGPT)</span><kbd>Alt + 1 / 2 / 3</kbd></li>
         <li><span>Próxima IA</span><kbd>Ctrl + Shift + M</kbd></li>
         <li><span>Ditar por voz</span><kbd>Ctrl + Shift + D</kbd></li>
-        <li><span>Buscar nas conversas</span><kbd>Ctrl + K</kbd></li>
+        <li><span>Buscar conversas, ações e modelos</span><kbd>Ctrl + K</kbd></li>
+        <li><span>Na busca, filtrar ações, arquivos ou conversas</span><kbd>&gt; / @ / #</kbd></li>
+        <li><span>Ações da conversa selecionada na busca</span><kbd>Tab</kbd></li>
         <li><span>Focar campo de mensagem</span><kbd>/</kbd></li>
         <li><span>Histórico de prompts no campo vazio</span><kbd>↑ / ↓</kbd></li>
         <li><span>Reiniciar servidor e recarregar</span><kbd>Ctrl + R</kbd></li>
@@ -388,8 +390,8 @@
     </div>
   </dialog>
   <dialog id="search" aria-label="Paleta de comandos e busca">
-    <input id="search-input" type="search" placeholder="Buscar conversas, projetos ou comandos…" autocomplete="off" aria-controls="search-results">
-    <ul id="search-results" role="listbox"></ul>
+    <input id="search-input" type="search" role="combobox" aria-label="Buscar conversas, ações e modelos" placeholder="Buscar… (&gt; ações, @ arquivos, # conversas)" autocomplete="off" aria-autocomplete="list" aria-expanded="true" aria-controls="search-results">
+    <ul id="search-results" role="listbox" aria-label="Resultados da busca"></ul>
   </dialog>
   <dialog id="artifacts-lib" aria-labelledby="artifacts-lib-title">
     <div class="art-lib-shell">
