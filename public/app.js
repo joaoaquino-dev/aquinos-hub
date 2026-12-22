@@ -57,6 +57,8 @@ const ICONS = {
   volume: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a9 9 0 0 1 0 14"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   play: '<polygon points="6 4 20 12 6 20 6 4"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
 const paintIcons = (root = document) => root.querySelectorAll('[data-icon]:empty').forEach(e => { e.innerHTML = icon(e.dataset.icon); });
@@ -195,8 +197,8 @@ function maybePromptNotifications() {
       onClick: async () => {
         const res = await notifier.requestPermission();
         renderNotifySettings();
-        if (res === 'granted') toast('Notificações ativadas!');
-        else if (res === 'denied') toast('Notificações bloqueadas no navegador. Libere pelo cadeado na barra de endereço.', 'error');
+        if (res === 'granted') toast('Notificações ativadas', 'ok');
+        else if (res === 'denied') toast('Notificações bloqueadas. Libere para 127.0.0.1 nas configurações do navegador.', 'error');
       },
     },
   });
@@ -205,28 +207,113 @@ function maybePromptNotifications() {
 async function api(path, opts = {}) {
   const res = await fetch(path, opts);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `erro ${res.status}`);
+  if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
   return data;
 }
 const postJson = (path, body, method = 'POST') => api(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 // Falhas de API sem tratamento viram aviso em vez de sumir em silêncio.
-window.addEventListener('unhandledrejection', e => toast(e.reason?.message || 'Algo deu errado', 'error'));
+window.addEventListener('unhandledrejection', e => toast(e.reason?.message || 'Ocorreu uma falha inesperada', 'error'));
 
-// ---------- avisos e diálogos (no lugar de alert/confirm/prompt) ----------
+// ---------- avisos, esqueletos e estados de erro ----------
 function toast(text, kind = '', opts = {}) {
-  const t = el('div', `toast ${kind}`);
-  t.append(el('span', null, text));
-  const close = () => { t.classList.add('out'); setTimeout(() => t.remove(), 300); };
+  const msg = String(text || '').trim();
+  if (!msg) return;
+  const host = $('#toasts');
+  if (!host) return;
+  const normKind = kind === 'error' || kind === 'warn' || kind === 'ok' ? kind : '';
+  const sig = `${normKind}:${msg}:${opts.action?.label || ''}`;
+  const existing = [...host.querySelectorAll('.toast:not(.out)')].find(n => n.dataset.sig === sig);
+  if (!opts.action && existing?._resetTimer) {
+    existing._resetTimer();
+    return;
+  }
+  const active = [...host.querySelectorAll('.toast:not(.out)')];
+  if (active.length >= 4) active[0]?._close?.();
+
+  const t = el('div', `toast${normKind ? ` ${normKind}` : ''}`);
+  t.dataset.sig = sig;
+  t.setAttribute('role', normKind === 'error' || normKind === 'warn' ? 'alert' : 'status');
+  const ico = el('span', 'toast-ico');
+  ico.innerHTML = icon(normKind === 'error' || normKind === 'warn' ? 'alert' : normKind === 'ok' ? 'check' : 'info');
+  t.append(ico, el('span', 'toast-text', msg));
+
+  let closed = false, timer = 0;
+  const ms = opts.duration ?? (normKind === 'error' ? 6500 : normKind === 'warn' ? 5000 : 3500);
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    clearTimeout(timer);
+    t.classList.add('out');
+    setTimeout(() => t.remove(), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 200);
+  };
+  const arm = () => { clearTimeout(timer); if (!closed) timer = setTimeout(close, ms); };
+  t._close = close;
+  t._resetTimer = arm;
+
   if (opts.action) {
     const b = el('button', 'toast-action', opts.action.label);
     b.type = 'button';
     b.onclick = () => { close(); opts.action.onClick(); };
     t.append(b);
   }
-  $('#toasts').append(t);
-  const ms = opts.duration ?? (kind === 'error' ? 6000 : 3500);
-  setTimeout(close, ms);
+  const xBtn = el('button', 'icon-btn toast-close');
+  xBtn.type = 'button';
+  xBtn.title = xBtn.ariaLabel = 'Fechar aviso';
+  xBtn.innerHTML = icon('x');
+  xBtn.onclick = close;
+  t.append(xBtn);
+
+  t.addEventListener('mouseenter', () => clearTimeout(timer));
+  t.addEventListener('mouseleave', arm);
+  t.addEventListener('focusin', () => clearTimeout(timer));
+  t.addEventListener('focusout', arm);
+  host.append(t);
+  arm();
 }
+
+function makeSkeleton(variant = 'lines', count = 3, extraCls = '') {
+  const sizes = ['lg', 'md', 'sm'];
+  const wrap = el('div', `skel-wrap${extraCls ? ` ${extraCls}` : ''}`);
+  wrap.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < count; i++) {
+    if (variant === 'sidebar') {
+      const row = el('div', 'skel-row');
+      row.append(el('span', 'skel-dot'), el('span', `skel-bar ${sizes[i % sizes.length]}`));
+      wrap.append(row);
+    } else if (variant === 'cards') {
+      const card = el('div', 'skel-card');
+      card.append(el('span', 'skel-bar xs'), el('span', 'skel-bar md'), el('span', 'skel-bar lg'));
+      wrap.append(card);
+    } else {
+      wrap.append(el('span', `skel-bar ${sizes[i % sizes.length]}`));
+    }
+  }
+  return wrap;
+}
+
+function errorCard({ title = 'Não foi possível concluir a ação', detail = '', actions = [], compact = false, fullSpan = false } = {}) {
+  const box = el('div', `state-error${compact ? ' compact' : ''}${fullSpan ? ' full-span' : ''}`);
+  box.setAttribute('role', 'alert');
+  const ico = el('span', 'state-error-ico');
+  ico.innerHTML = icon('alert');
+  const body = el('div', 'state-error-body');
+  body.append(el('strong', 'state-error-title', title));
+  const cleanDetail = String(detail || '').trim();
+  if (cleanDetail && cleanDetail !== title) body.append(el('p', 'state-error-detail', cleanDetail));
+  if (actions.length) {
+    const row = el('div', 'state-error-actions');
+    for (const act of actions) {
+      const b = el('button', `btn${act.ghost ? ' ghost' : ''}`, act.label);
+      b.type = 'button';
+      b.onclick = act.onClick;
+      row.append(b);
+    }
+    body.append(row);
+  }
+  box.append(ico, body);
+  return box;
+}
+
 // Resolve com true (confirmação), o texto digitado (quando há value) ou null (cancelou).
 function ask({ title, text = '', value, ok = 'Confirmar', danger = false, multiline = false, placeholder = '', allowEmpty = false }) {
   const d = $('#modal'), input = d.querySelector('input'), ta = d.querySelector('textarea'), okBtn = d.querySelector('.ok');
@@ -846,6 +933,42 @@ function fmtRelTime(iso) {
   return `${Math.round(hrs / 24)}d`;
 }
 
+function renderHomeActions() {
+  const bar = $('#home-actions');
+  const sub = $('#home-sub');
+  const proj = projectOf(state.newProjectId);
+  if (sub) {
+    sub.textContent = proj
+      ? `Pasta ativa: ${proj.name}. Envie uma tarefa abaixo ou use um atalho do projeto.`
+      : 'Abra uma pasta, retome uma conversa ou escreva abaixo.';
+  }
+  if (!bar) return;
+  const defs = [
+    { label: proj ? 'Adicionar pasta' : 'Abrir pasta', ico: 'folder', onClick: () => $('#add-project')?.click() },
+    ...(proj ? [{ label: 'Status Git', ico: 'fork', onClick: () => openGitDialog() }] : []),
+    ...(proj?.check_cmd?.trim() ? [{ label: 'Checar projeto', ico: 'check', title: `Rodar: ${proj.check_cmd}`, onClick: () => runProjectCheck() }] : []),
+    { label: 'Buscar', ico: 'search', kbd: 'Ctrl K', onClick: () => $('#open-search')?.click() },
+    { label: 'Estúdio', ico: 'radar', onClick: () => studio.open('radar') },
+    { label: 'Artefatos', ico: 'layers', onClick: () => $('#open-artifacts')?.click() },
+    ...(!state.conversations.length ? [{
+      label: 'Importar histórico',
+      ico: 'upload',
+      onClick: () => { paintIcons($('#settings')); setSettingsTab('import'); $('#settings').showModal(); },
+    }] : []),
+  ];
+  bar.replaceChildren(...defs.map(d => {
+    const b = el('button', 'home-action');
+    b.type = 'button';
+    if (d.title) b.title = d.title;
+    const ic = el('span');
+    ic.dataset.icon = d.ico;
+    b.append(ic, el('span', null, d.label), ...(d.kbd ? [el('kbd', null, d.kbd)] : []));
+    b.onclick = d.onClick;
+    return b;
+  }));
+  paintIcons(bar);
+}
+
 function renderHomeResume() {
   const box = $('#home-resume');
   if (!box) return;
@@ -876,7 +999,8 @@ function renderHomeResume() {
         card.append(files);
       }
       const foot = el('div', 'hr-foot');
-      const aiBadge = el('span', 'hr-time', r.model === 'gemini' ? 'Antigravity' : 'Claude');
+      const aiLabel = r.model === 'gemini' ? 'Antigravity' : r.model === 'chatgpt' ? 'ChatGPT' : 'Claude';
+      const aiBadge = el('span', 'hr-time', aiLabel);
       const go = el('button', 'hr-go', 'Continuar');
       go.type = 'button';
       go.onclick = () => openConversation(r.conversationId);
@@ -887,10 +1011,12 @@ function renderHomeResume() {
     box.replaceChildren(el('div', 'recent-head', 'Onde parei'), grid);
   }).catch(() => {
     box.hidden = true;
+    box.replaceChildren();
   });
 }
 
 function renderHomeProjects() {
+  renderHomeActions();
   renderHomeResume();
   const box = $('#home-projects');
   if (!box) return;
@@ -1063,8 +1189,16 @@ function openFolderPicker() {
   function renderList(errorMsg = '') {
     if (errorMsg) {
       listEl.replaceChildren();
-      statusEl.textContent = errorMsg;
-      statusEl.className = 'fp-status error';
+      statusEl.className = 'fp-status';
+      statusEl.replaceChildren(errorCard({
+        compact: true,
+        title: 'Não foi possível abrir esta pasta',
+        detail: errorMsg,
+        actions: [
+          { label: 'Tentar novamente', onClick: () => loadDir(pathInput.value.trim() || fp.path) },
+          { label: 'Pasta inicial', ghost: true, onClick: () => loadDir('', { includeRoots: true }) },
+        ],
+      }));
       statusEl.hidden = false;
       updateTarget();
       return;
@@ -1119,9 +1253,8 @@ function openFolderPicker() {
 
   async function loadDir(targetPath = '', { includeRoots = false } = {}) {
     const seq = ++fp.seq;
-    statusEl.textContent = 'Carregando pastas…';
-    statusEl.className = 'fp-status';
-    statusEl.hidden = false;
+    statusEl.hidden = true;
+    listEl.replaceChildren(makeSkeleton('sidebar', 5));
     const qs = new URLSearchParams();
     if (targetPath) qs.set('path', targetPath);
     if (includeRoots) qs.set('roots', '1');
@@ -1766,6 +1899,7 @@ function usageTips(tips) {
 }
 
 let usage = null;
+let usageError = '';
 function renderUsage() {
   const claude = usage?.claude.groups[0]?.windows || [];
   const gpt = usage?.chatgpt?.groups?.[0]?.windows || [];
@@ -1780,7 +1914,7 @@ function renderUsage() {
       gpt[0] && { name: 'GPT', w: gpt[0] },
     ].filter(Boolean);
     if (!usage) {
-      limBtn.textContent = 'Uso dos planos…';
+      limBtn.textContent = usageError ? 'Uso dos planos' : 'Uso dos planos…';
     } else if (!bars.length) {
       limBtn.textContent = 'Uso dos planos';
     } else {
@@ -1801,7 +1935,19 @@ function renderUsage() {
   }
 
   const body = $('#usage-body');
-  if (!usage) { body.replaceChildren(el('p', 'usage-note', 'Consultando os CLIs…')); return; }
+  if (!usage) {
+    if (usageError) {
+      body.replaceChildren(errorCard({
+        compact: true,
+        title: 'Não foi possível consultar o uso dos planos',
+        detail: usageError,
+        actions: [{ label: 'Tentar novamente', onClick: () => loadUsage(true) }],
+      }));
+    } else {
+      body.replaceChildren(makeSkeleton('lines', 4, 'padded'));
+    }
+    return;
+  }
   const rawSections = [
     ['Claude', '/ai-claude.svg', usage.claude],
     ['Antigravity', '/ai-gemini.svg', usage.gemini],
@@ -1810,7 +1956,14 @@ function renderUsage() {
   const sections = rawSections.map(([name, img, src]) => {
     const sec = el('section', 'usage-sec');
     const h = el('h3'); h.innerHTML = `<img src="${img}" alt="">`; h.append(name); sec.append(h);
-    if (src.error) sec.append(el('p', 'usage-note warn', `Não consegui ler o uso: ${src.error}`));
+    if (src.error) {
+      sec.append(errorCard({
+        compact: true,
+        title: `Não foi possível ler o uso de ${name}`,
+        detail: src.error,
+        actions: [{ label: 'Atualizar', onClick: () => loadUsage(true) }],
+      }));
+    }
     for (const g of src.groups || []) {
       if (src.groups.length > 1) sec.append(el('div', 'usage-group', g.group));
       for (const w of g.windows) {
@@ -1831,7 +1984,7 @@ function renderUsage() {
       if (src.note) {
         sec.append(el('p', 'usage-note', src.note));
       } else if (src.formatChanged) {
-        sec.append(el('p', 'usage-note warn', 'O formato do /usage mudou: não reconheci nenhuma janela.'));
+        sec.append(el('p', 'usage-note warn', 'Formato do /usage alterado: nenhuma janela reconhecida.'));
         if (src.sample) {
           const pre = el('pre', 'usage-sample mono');
           pre.textContent = src.sample;
@@ -1848,7 +2001,14 @@ function renderUsage() {
 }
 async function loadUsage(force = false) {
   $('#usage-refresh').disabled = true;
-  try { usage = await api(`/api/usage${force ? '?force' : ''}`); } catch (err) { toast(`Uso dos planos: ${err.message}`, 'error'); }
+  usageError = '';
+  if (!usage) renderUsage();
+  try {
+    usage = await api(`/api/usage${force ? '?force' : ''}`);
+  } catch (err) {
+    usageError = err.message;
+    toast(`Uso dos planos: ${err.message}`, 'error');
+  }
   $('#usage-refresh').disabled = false;
   renderUsage();
   if (usage) warnLimits();
@@ -2856,19 +3016,28 @@ function openStandaloneArtifact(item) {
     }));
   };
 
-  $('#open-artifacts')?.addEventListener('click', async () => {
-    setMobileSideOpen(false);
-    paintIcons(dlg);
-    grid.replaceChildren(el('div', 'art-lib-empty', 'Carregando artefatos…'));
-    dlg.showModal();
-    searchIn.value = '';
-    searchIn.focus();
+  const loadArtifactsLib = async () => {
+    grid.replaceChildren(makeSkeleton('cards', 3, 'full-span'));
     try {
       libItems = await api('/api/artifacts');
       paintLib();
     } catch (err) {
-      grid.replaceChildren(el('div', 'art-lib-empty', `Erro ao carregar: ${err.message}`));
+      grid.replaceChildren(errorCard({
+        fullSpan: true,
+        title: 'Não foi possível carregar os artefatos',
+        detail: err.message,
+        actions: [{ label: 'Tentar novamente', onClick: loadArtifactsLib }],
+      }));
     }
+  };
+
+  $('#open-artifacts')?.addEventListener('click', async () => {
+    setMobileSideOpen(false);
+    paintIcons(dlg);
+    if (!dlg.open) dlg.showModal();
+    searchIn.value = '';
+    searchIn.focus();
+    await loadArtifactsLib();
   });
   $('#art-lib-close')?.addEventListener('click', () => dlg.close());
   dlg?.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
@@ -2950,7 +3119,7 @@ $('#conn-transport').onchange = () => {
 
 async function loadConnectorsUi() {
   const listEl = $('#ext-conn-list'), presetsEl = $('#ext-presets');
-  listEl.replaceChildren(el('p', 'usage-note', 'Carregando conectores…'));
+  listEl.replaceChildren(makeSkeleton('sidebar', 2));
   try {
     const data = await api('/api/extensions/connectors');
     presetsEl.replaceChildren(...(data.presets || []).map(p => {
@@ -3007,7 +3176,12 @@ async function loadConnectorsUi() {
     }
     listEl.replaceChildren(...(rows.length ? rows : [el('p', 'usage-note', 'Nenhum conector MCP configurado ainda. Use um preset acima ou adicione manualmente.')]));
   } catch (err) {
-    listEl.replaceChildren(el('p', 'usage-note warn', err.message));
+    listEl.replaceChildren(errorCard({
+      compact: true,
+      title: 'Não foi possível carregar os conectores',
+      detail: err.message,
+      actions: [{ label: 'Tentar novamente', onClick: loadConnectorsUi }],
+    }));
   }
 }
 
@@ -3027,7 +3201,7 @@ $('#ext-conn-form').onsubmit = async e => {
     $('#ext-conn-form').reset();
     $('#conn-claude').checked = $('#conn-gemini').checked = true;
     $('#conn-transport').onchange();
-    toast('Conector salvo! Será aplicado na próxima mensagem.');
+    toast('Conector salvo. Será aplicado na próxima mensagem.', 'ok');
     loadConnectorsUi();
   } catch (err) {
     toast(err.message, 'error');
@@ -3038,7 +3212,7 @@ async function loadSkillsUi() {
   const listEl = $('#ext-skill-list');
   const pid = activeProjectIdForExt();
   $('#skill-project').disabled = !pid;
-  listEl.replaceChildren(el('p', 'usage-note', 'Carregando skills…'));
+  listEl.replaceChildren(makeSkeleton('sidebar', 2));
   try {
     const qs = pid ? `?projectId=${pid}` : '';
     const { skills } = await api(`/api/extensions/skills${qs}`);
@@ -3078,7 +3252,12 @@ async function loadSkillsUi() {
     });
     listEl.replaceChildren(...(rows.length ? rows : [el('p', 'usage-note', 'Nenhuma skill encontrada.')]));
   } catch (err) {
-    listEl.replaceChildren(el('p', 'usage-note warn', err.message));
+    listEl.replaceChildren(errorCard({
+      compact: true,
+      title: 'Não foi possível carregar as skills',
+      detail: err.message,
+      actions: [{ label: 'Tentar novamente', onClick: loadSkillsUi }],
+    }));
   }
 }
 
@@ -3105,7 +3284,7 @@ $('#ext-skill-form').onsubmit = async e => {
     $('#ext-skill-form').reset();
     $('#skill-claude').checked = $('#skill-gemini').checked = true;
     $('#skill-reset').hidden = true;
-    toast('Skill salva com sucesso!');
+    toast('Skill salva', 'ok');
     loadSkillsUi();
   } catch (err) {
     toast(err.message, 'error');
@@ -3114,7 +3293,7 @@ $('#ext-skill-form').onsubmit = async e => {
 
 async function loadPluginsUi() {
   const listEl = $('#ext-plugin-list');
-  listEl.replaceChildren(el('p', 'usage-note', 'Consultando plugins nos CLIs…'));
+  listEl.replaceChildren(makeSkeleton('sidebar', 2));
   try {
     const data = await api('/api/extensions/plugins');
     const all = [...(data.claude || []), ...(data.gemini || [])];
@@ -3150,7 +3329,12 @@ async function loadPluginsUi() {
     if (data.errors?.gemini) notes.push(el('p', 'usage-note warn', `Antigravity: ${data.errors.gemini}`));
     listEl.replaceChildren(...notes, ...(rows.length ? rows : [el('p', 'usage-note', 'Nenhum plugin instalado.')]));
   } catch (err) {
-    listEl.replaceChildren(el('p', 'usage-note warn', err.message));
+    listEl.replaceChildren(errorCard({
+      compact: true,
+      title: 'Não foi possível consultar os plugins',
+      detail: err.message,
+      actions: [{ label: 'Tentar novamente', onClick: loadPluginsUi }],
+    }));
   }
 }
 
@@ -3299,6 +3483,7 @@ function renderHeader() {
     if (hasCheck) checkBtn.title = `Rodar checagem: ${p.check_cmd}`;
   }
   refreshGitChip();
+  if (!c) renderHomeActions();
   updateDocumentTitle();
 }
 
@@ -3600,6 +3785,7 @@ function newConversation(projectId = null) {
   renderQueue();
   renderTotals();
   $('#messages').replaceChildren(emptyEl);
+  $('#messages').scrollTop = 0;
   setBusy(false);
   renderHeader();
   renderSidebar();
@@ -5961,6 +6147,9 @@ if ('serviceWorker' in navigator) {
 paintIcons();
 setTheme(document.documentElement.dataset.theme);
 greet();
+renderHomeActions();
+$('#projects')?.replaceChildren(makeSkeleton('sidebar', 3));
+$('#chats')?.replaceChildren(makeSkeleton('sidebar', 3));
 setBusy(false);
 try {
   const { models, modes, efforts } = await api('/api/models');
@@ -5978,6 +6167,12 @@ try {
   }
   await attachToActiveServerRuns();
 } catch (err) {
-  $('#messages').append(el('p', 'hint', `Não consegui falar com o servidor: ${err.message}`));
+  $('#projects')?.replaceChildren();
+  $('#chats')?.replaceChildren();
+  $('#messages').replaceChildren(errorCard({
+    title: 'Não foi possível iniciar o Aquino Code',
+    detail: err.message,
+    actions: [{ label: 'Tentar novamente', onClick: () => location.reload() }],
+  }));
 }
 $('#input').focus();
