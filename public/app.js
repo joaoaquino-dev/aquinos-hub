@@ -161,6 +161,13 @@ if (typeof EventSource !== 'undefined') {
   });
 }
 
+const isTypingTarget = target => {
+  if (!target) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+};
+const anyDialogOpen = () => Boolean(document.querySelector('dialog[open]'));
+
 function totalPendingPerms() {
   let n = 0;
   for (const run of state.runs.values()) n += run.pendingPerms || 0;
@@ -1228,7 +1235,10 @@ $('#add-project').onclick = async () => {
   const d = $('#search'), input = $('#search-input'), list = $('#search-results');
   let sel = 0, timer, seq = 0, actionsMap = [], rowMeta = [];
   const items = () => [...list.querySelectorAll('li[data-idx]')];
-  const mark = i => items().forEach((li, j) => li.setAttribute('aria-selected', String(j === i)));
+  const mark = i => items().forEach((li, j) => {
+    li.setAttribute('aria-selected', String(j === i));
+    if (j === i) input.setAttribute('aria-activedescendant', li.id);
+  });
   const exec = idx => { const fn = actionsMap[idx]; if (fn) { d.close(); fn(); } };
 
   function renderHighlighted(text, needle) {
@@ -1248,6 +1258,8 @@ $('#add-project').onclick = async () => {
     const curAi = $('#ai')?.value;
     const cmds = [
       { title: 'Nova conversa', sub: 'Começar chat limpo', kbd: 'Ctrl+Shift+O', ico: 'plus', run: () => newConversation(state.current ? state.current.project_id : state.newProjectId) },
+      { title: 'Trocar modelo', sub: 'Escolher IA, modelo e raciocínio', ico: 'code', run: () => $('#model-trigger').click() },
+      { title: 'Alternar tema claro / escuro', sub: 'Muda a aparência da interface', ico: 'theme', run: () => $('#theme').click() },
       { title: 'Abrir Estúdio · Radar do repositório', sub: 'Mapa de arquivos ao vivo em Canvas', kbd: '', ico: 'radar', run: () => studio.open('radar') },
       { title: 'Abrir Estúdio · Replay do turno', sub: 'Gravador de voo e exportação em .html único', kbd: '', ico: 'play', run: () => studio.open('replay') },
       { title: 'Abrir Estúdio · Duelo cego (A vs B)', sub: 'Claude vs Antigravity em git worktree isolados', kbd: '', ico: 'fork', run: () => studio.open('duel') },
@@ -1260,7 +1272,6 @@ $('#add-project').onclick = async () => {
       { title: 'Trocar para ChatGPT', sub: curAi === 'chatgpt' ? 'Ativo agora' : (state.models.find(m => m.id === 'chatgpt')?.available === false ? 'CLI Codex ainda não instalado' : 'Alternar assistente'), kbd: 'Alt+3', ico: 'code', run: () => { const s = $('#ai'); if (s) { s.value = 'chatgpt'; s.dispatchEvent(new Event('change')); } } },
       { title: 'Alternar som procedural', sub: isSoundEnabled() ? 'Ligado (Web Audio)' : 'Desligado', kbd: '', ico: 'volume', run: () => $('#sound-toggle')?.click() },
       { title: 'Alternar densidade da barra lateral', sub: 'Compacta (28px) ou confortável (34px)', kbd: '', ico: 'list', run: () => $('#density-toggle')?.click() },
-      { title: 'Alternar tema claro / escuro', sub: 'Muda a aparência da interface', kbd: '', ico: 'theme', run: () => $('#theme')?.click() },
       { title: 'Abrir Configurações', sub: 'Tema, voz, Tailscale e padrões', kbd: '', ico: 'settings', run: () => $('#open-settings')?.click() },
       { title: 'Ver uso dos planos', sub: 'Cotas do Claude e Antigravity', kbd: '', ico: 'clock', run: () => $('#limits')?.click() },
       { title: 'Biblioteca de artefatos', sub: 'Ver códigos e previews salvos', kbd: 'Ctrl+Shift+A', ico: 'layers', run: () => $('#open-artifacts')?.click() },
@@ -1272,6 +1283,21 @@ $('#add-project').onclick = async () => {
     }
     if (!$('#git-chip')?.hidden) {
       cmds.splice(2, 0, { title: 'Ver status Git e diff local', sub: $('#git-branch')?.textContent || 'Repositório atual', kbd: '', ico: 'fork', run: () => $('#git-chip')?.click() });
+    }
+    for (const ai of state.models) {
+      if (ai.available === false) continue;
+      for (const variant of ai.variants) {
+        cmds.push({
+          title: `Modelo: ${variant.name}`, sub: ai.name, ico: 'code',
+          run: () => {
+            $('#ai').value = ai.id;
+            $('#ai').dispatchEvent(new Event('change'));
+            $('#model').value = variant.id;
+            $('#model').dispatchEvent(new Event('change'));
+            $('#input').focus();
+          },
+        });
+      }
     }
     return cmds;
   }
@@ -1286,13 +1312,14 @@ $('#add-project').onclick = async () => {
     actionsMap.push(onPick);
     rowMeta.push({ conv });
     const li = el('li', 's-row');
+    li.id = `search-option-${idx}`;
     li.dataset.idx = String(idx);
     li.setAttribute('role', 'option');
     const ic = el('span', 's-ico'); ic.innerHTML = icon(ico);
     const body = el('span', 's-body');
     body.append(renderHighlighted(title, needle), ...(sub ? [el('span', 's-snippet', sub)] : []));
     li.append(ic, body, ...(kbd ? [el('kbd', 's-kbd', kbd)] : []));
-    li.onclick = () => exec(idx);
+    li.onclick = e => { e.stopPropagation(); exec(idx); };
     list.append(li);
   }
 
@@ -1329,26 +1356,41 @@ $('#add-project').onclick = async () => {
     pinBtn.focus();
   }
 
-  async function run() {
+  let pendingEnter = false;
+  function invalidateResults() {
+    pendingEnter = false;
+    clearTimeout(timer);
+    seq++;
     removeSubactions();
-    const raw = input.value.trim(), my = ++seq;
+    input.removeAttribute('aria-activedescendant');
+    list.inert = true;
+  }
+
+  function resetResults() {
+    list.inert = false;
+    list.replaceChildren();
+    list.scrollTop = 0;
+    actionsMap = [];
+    rowMeta = [];
+  }
+
+  async function run() {
+    const raw = input.value.trim(), my = seq;
     const prefix = /^[>@#]/.test(raw) ? raw[0] : '';
     const q = prefix ? raw.slice(1).trim() : raw;
     const ql = q.toLowerCase();
-
-    list.replaceChildren();
-    actionsMap = [];
-    rowMeta = [];
 
     // Prefixo @: busca arquivos do projeto atual
     if (prefix === '@') {
       const pid = activeProjectId();
       if (!pid) {
+        resetResults();
         list.append(el('li', 's-empty', 'Selecione um projeto para buscar arquivos com @'));
         return;
       }
       const files = await api(`/api/projects/${pid}/files?q=${encodeURIComponent(q)}`).catch(() => []);
       if (my !== seq) return;
+      resetResults();
       if (files.length) {
         addSection('Arquivos do projeto');
         for (const f of files.slice(0, 12)) {
@@ -1371,6 +1413,7 @@ $('#add-project').onclick = async () => {
         list.append(el('li', 's-empty', 'Nenhum arquivo encontrado'));
       }
       sel = 0; mark(0);
+      if (pendingEnter && actionsMap.length && d.open) exec(0);
       return;
     }
 
@@ -1380,12 +1423,13 @@ $('#add-project').onclick = async () => {
 
     const rows = (showConvs && q) ? await api(`/api/search?q=${encodeURIComponent(q)}`).catch(() => []) : [];
     if (my !== seq) return;
+    resetResults();
 
     if (showCmds) {
       const cmds = buildCommands().filter(c => !ql || c.title.toLowerCase().includes(ql) || c.sub.toLowerCase().includes(ql));
       if (cmds.length) {
         addSection('Ações rápidas (prefixo >)');
-        for (const c of cmds.slice(0, prefix === '>' ? 14 : (q ? 5 : 6))) {
+        for (const c of (prefix === '>' || q ? cmds : cmds.slice(0, 6))) {
           addRow({ title: c.title, sub: c.sub, kbd: c.kbd, ico: c.ico, needle: q, onPick: c.run });
         }
       }
@@ -1421,19 +1465,30 @@ $('#add-project').onclick = async () => {
 
     if (!actionsMap.length) list.append(el('li', 's-empty', 'Nada encontrado'));
     sel = 0; mark(0);
+    if (pendingEnter && actionsMap.length && d.open) exec(0);
   }
-  const open = () => { input.value = ''; input.placeholder = 'Buscar… (> ações, @ arquivos, # conversas · Tab para sub-ações)'; d.showModal(); input.focus(); run(); };
+  const open = () => { input.value = ''; d.showModal(); input.focus(); run(); };
   $('#open-search').onclick = open;
-  input.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 100); };
+  d.onclose = () => { if (!d.open) invalidateResults(); };
+  input.oninput = () => { invalidateResults(); timer = setTimeout(run, 100); };
   input.onkeydown = e => {
+    if (e.isComposing) return;
+    if (list.inert) {
+      if (e.key === 'Enter') { e.preventDefault(); pendingEnter = true; }
+      return;
+    }
     const n = items().length;
-    if (e.key === 'Tab' && n) { e.preventDefault(); toggleSubactions(); return; }
+    if (e.key === 'Tab' && !e.shiftKey && rowMeta[sel]?.conv) { e.preventDefault(); toggleSubactions(); return; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); removeSubactions(); if (n) { sel = (sel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; mark(sel); items()[sel].scrollIntoView({ block: 'nearest' }); } }
     if (e.key === 'Enter' && n) { e.preventDefault(); exec(Number(items()[sel].dataset.idx)); }
   };
   d.onclick = e => { if (e.target === d) d.close(); };
   document.addEventListener('keydown', e => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); d.open ? d.close() : open(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      if (d.open) d.close();
+      else if (!document.querySelector('dialog[open]')) { closeComposerPopovers(); open(); }
+    }
   });
 }
 
@@ -5215,6 +5270,7 @@ function toggleDictation() {
       const willOpen = moreMenu.hidden;
       moreMenu.hidden = !willOpen;
       moreBtn.setAttribute('aria-expanded', String(willOpen));
+      if (willOpen) focusPopoverFirst(moreMenu);
     };
     moreMenu.onclick = e => { if (e.target.closest('button')) closeMore(); };
     document.addEventListener('click', () => { if (!moreMenu.hidden) closeMore(); });
@@ -5228,12 +5284,6 @@ function toggleDictation() {
   $('#shortcuts-close').onclick = () => shortcutsDialog.close();
   shortcutsDialog.onclick = e => { if (e.target === shortcutsDialog) shortcutsDialog.close(); };
 
-  const isTypingTarget = target => {
-    if (!target) return false;
-    const tag = target.tagName;
-    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
-  };
-  const anyDialogOpen = () => Boolean(document.querySelector('dialog[open]'));
 
   document.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'd') {
