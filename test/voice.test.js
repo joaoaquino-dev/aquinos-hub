@@ -35,3 +35,26 @@ test('aplica vocabulário personalizado do usuário antes das regras padrão', (
   ];
   assert.equal(dictate('', 'os ícones do cláudio duarte no soma app', custom), 'Os ícones do Claude e Antigravity no Soma');
 });
+
+test('termos técnicos e nomes de projetos do dia a dia', () => {
+  assert.equal(dictate('', 'abre o laravel e o pê agá pê no postgres sequel'), 'Abre o Laravel e o PHP no PostgreSQL');
+  assert.equal(dictate('', 'usa spring boot com s q lite e gêmini'), 'Usa Spring Boot com SQLite e Gemini');
+  assert.equal(dictate('', 'pergunta pro chat g p t e o context mode'), 'Pergunta pro ChatGPT e o Context Mode');
+});
+
+test('números, versões e arquivos ditados', () => {
+  assert.equal(dictate('', 'versão 2 ponto 1 do package ponto json'), 'Versão 2.1 do package.json');
+  assert.equal(dictate('', 'dia 5 barra 12 manda para ana arroba exemplo ponto com'), 'Dia 5/12 manda para ana@exemplo.com');
+  assert.equal(dictate('', 'o ponto de vista é outro'), 'O ponto de vista é outro');
+});
+
+test('interrogação e exclamação ditas sozinhas', () => {
+  assert.equal(dictate('', 'funcionou interrogação'), 'Funcionou?');
+  assert.equal(dictate('', 'que bom exclamação'), 'Que bom!');
+});
+
+test('descarta repetição de 3 palavras ou mais vinda do reconhecedor, sem comer fala legítima', () => {
+  assert.equal(dictate('Preciso falar com o João sobre o ', 'falar com o João sobre o projeto novo'), 'projeto novo');
+  assert.equal(dictate('Eu quero ', 'eu quero café'), 'eu quero café'); // 2 palavras: pode ser fala real
+  assert.equal(dictate('Teste ', 'teste teste teste'), 'teste teste teste'); // não chega a 3 palavras iguais ao final
+});
