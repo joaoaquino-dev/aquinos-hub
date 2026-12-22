@@ -354,8 +354,9 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
   white-space: pre-wrap; overflow-wrap: break-word;
 }
 .msg-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-.msg.user .msg-actions { margin-top: 5px; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
-.msg.user:hover .msg-actions, .msg.user:focus-within .msg-actions { opacity: 1; }
+.msg.user .msg-actions { margin-top: 5px; }
+.msg .msg-actions { opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.msg:hover .msg-actions, .msg:focus-within .msg-actions { opacity: 1; }
 .msg-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
 .msg-foot:has(.meta:empty):has(.msg-action[hidden]) { display: none; }
 .msg-foot .meta { margin-top: 0; }
@@ -382,7 +383,8 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
 }
 .edit-actions { display: flex; justify-content: flex-end; gap: 8px; }
 @media (hover: none), (max-width: 760px) {
-  .msg.user .msg-actions { opacity: .85; }
+  .msg .msg-actions { opacity: .85; }
+  .composer-stats.is-hint { display: none; }
 }
 .who { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; font-weight: 500; margin-bottom: 6px; }
 .who img { width: 17px; height: 17px; }
@@ -2724,3 +2726,12 @@ body.zen-mode #main { border-radius: 0; border: 0; box-shadow: none; }
 .tab-x svg { width: 12px; height: 12px; }
 .tab:hover .tab-x, .tab.active .tab-x { opacity: .7; }
 .tab-x:hover { opacity: 1; background: var(--hover); }
+
+.composer-stats.is-hint { font-family: inherit; }
+@media (max-width: 540px) {
+  .composer-bar .grow, .composer-bar .composer-stats { display: none; }
+  .composer-bar .model-picker { flex: 1; min-width: 0; }
+  .composer-bar .model-trigger { max-width: 100%; }
+  #mode-trigger-label { max-width: 64px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #composer + .hint { padding-inline: 12px; }
+}

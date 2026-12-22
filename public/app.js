@@ -4648,9 +4648,21 @@ $('#activity-close').onclick = () => {
   renderActivityDrawer();
 };
 
+// Só o scroll do usuário solta a âncora; conteúdo crescendo não dispara 'scroll', então o streaming segue sem saltos.
+let scrollFrame;
 function scrollDown(force) {
   const box = $('#messages');
-  if (force || box.scrollHeight - box.scrollTop - box.clientHeight < 160) box.scrollTop = box.scrollHeight;
+  if (force) state.scrollUnpinned = false;
+  cancelAnimationFrame(scrollFrame);
+  if (!state.scrollUnpinned) scrollFrame = requestAnimationFrame(() => {
+    if (!state.scrollUnpinned) box.scrollTop = box.scrollHeight;
+  });
+}
+function announceStatus(text) {
+  const live = $('#run-status');
+  if (!live) return;
+  live.textContent = '';
+  requestAnimationFrame(() => { live.textContent = text; });
 }
 
 // Lê o stream SSE (retorna id sequencial para reconexão via Last-Event-ID / ?after=N)
@@ -4755,6 +4767,7 @@ function takeDraftPayload() {
   };
   input.value = '';
   autosize();
+  updateComposerStats();
   state.attachments = [];
   renderAttachments();
   updateComposerActions();
@@ -4906,12 +4919,13 @@ async function send(queuedPayload = null, targetConv = null) {
           if (event === 'start') store.set(`conv:${data.conversationId}`, { ai: model, variant });
           if (event === 'end') {
             finishedStream = true;
+            if (isViewing()) announceStatus('Resposta concluída');
             if (data.assistantMessageId) {
               assistantMessageId = data.assistantMessageId;
               a.wrap.dataset.msgId = String(data.assistantMessageId);
             }
           }
-          if (event === 'aborted') { finishedStream = true; }
+          if (event === 'aborted') { finishedStream = true; if (isViewing()) announceStatus('Resposta interrompida'); }
           if (event === 'text') a.addText(data.text);
           if (event === 'model') { Object.assign(meta, { modelId: data.id, mismatch: data.mismatch }); a.setMeta(meta); }
           if (event === 'usage') { meta.usage = { input: (meta.usage?.input || 0) + data.input, cached: (meta.usage?.cached || 0) + (data.cached || 0), output: (meta.usage?.output || 0) + data.output }; a.setMeta(meta); }
@@ -5337,7 +5351,14 @@ function updateComposerStats() {
   const stats = $('#composer-stats');
   const val = $('#input')?.value || '';
   if (!stats) return;
-  if (val.length < 500) { stats.hidden = true; return; }
+  stats.classList.toggle('is-hint', val.length < 500);
+  if (val.length < 500) {
+    stats.textContent = state.settings?.general?.sendKey === 'ctrl-enter'
+      ? 'Ctrl+Enter envia · Enter quebra linha'
+      : 'Enter envia · Shift+Enter quebra linha';
+    stats.hidden = !val;
+    return;
+  }
   const approxTokens = Math.ceil(val.length / 4);
   stats.textContent = `${val.length.toLocaleString('pt-BR')} car. · ~${approxTokens.toLocaleString('pt-BR')} tok`;
   stats.hidden = false;
@@ -5366,8 +5387,14 @@ function userPromptHistory() {
 
 function autosize() {
   const input = $('#input');
+  const before = input.offsetHeight;
   input.style.height = 'auto';
-  input.style.height = `${input.scrollHeight}px`;
+  input.style.height = input.scrollHeight + 'px';
+  const delta = input.offsetHeight - before;
+  if (before && delta && document.activeElement === input && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    $('#composer').animate([{ transform: 'translateY(' + Math.sign(delta) * Math.min(8, Math.abs(delta)) + 'px)' }, { transform: 'none' }], { duration: 120, easing: 'ease-out' });
+  }
+  scrollDown(); // composer cresceu e encolheu a conversa: mantém o fim à vista se estava ancorado
 }
 $('#input').addEventListener('input', () => {
   promptHistIdx = -1;
@@ -5844,7 +5871,7 @@ function updateScrollBottomBtn() {
   const btn = $('#scroll-bottom');
   if (!box || !btn) return;
   const dist = box.scrollHeight - box.scrollTop - box.clientHeight;
-  btn.hidden = dist < 220;
+  btn.hidden = dist < 80;
   if (!btn.hidden) {
     let bottomOffset = 16;
     for (const sel of ['#composer', '#activity-drawer', '#queue-box', '#check-result']) {
@@ -5854,11 +5881,22 @@ function updateScrollBottomBtn() {
     btn.style.setProperty('--scroll-btn-bottom', `${Math.max(108, bottomOffset)}px`);
   }
 }
-$('#messages')?.addEventListener('scroll', updateScrollBottomBtn, { passive: true });
+let lastScrollDist = 0;
+$('#messages')?.addEventListener('scroll', () => {
+  const box = $('#messages');
+  const dist = box.scrollHeight - box.scrollTop - box.clientHeight;
+  // Afastar do fim solta a âncora (até passo pequeno de trackpad); voltar perto do fim prende de novo.
+  if (dist > lastScrollDist + 2) state.scrollUnpinned = true;
+  else if (dist < 80) state.scrollUnpinned = false;
+  lastScrollDist = dist;
+  updateScrollBottomBtn();
+}, { passive: true });
 window.addEventListener('resize', updateScrollBottomBtn, { passive: true });
 $('#scroll-bottom')?.addEventListener('click', () => {
   const box = $('#messages');
-  box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+  state.scrollUnpinned = false;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  box.scrollTo({ top: box.scrollHeight, behavior: reduce ? 'auto' : 'smooth' });
 });
 
 // ---------- início ----------
@@ -5948,7 +5986,10 @@ async function attachToActiveServerRuns() {
                 });
               }
             }
-            if (event === 'end' || event === 'aborted' || event === 'error') break;
+            if (event === 'end' || event === 'aborted' || event === 'error') {
+              if (isViewing() && event !== 'error') announceStatus(event === 'end' ? 'Resposta concluída' : 'Resposta interrompida');
+              break;
+            }
             if (isViewing()) scrollDown();
           }
         } catch {} finally {
