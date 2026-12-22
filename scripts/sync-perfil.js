@@ -1,6 +1,6 @@
-// Gera as instruções globais do Claude e do Antigravity a partir de UM perfil compartilhado.
+// Gera as instruções globais do Claude, do Antigravity e do Codex a partir de UM perfil compartilhado.
 // Fonte (fora do git, é pessoal): ~/.aquino/perfil.md
-// Saídas: ~/.claude/CLAUDE.md e ~/.gemini/config/GEMINI.md
+// Saídas: ~/.claude/CLAUDE.md, ~/.gemini/config/GEMINI.md e ~/.codex/AGENTS.md (ou $CODEX_HOME/AGENTS.md)
 // Uso: node scripts/sync-perfil.js [--check]
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -12,6 +12,7 @@ export const FONTE = join(home, '.aquino', 'perfil.md');
 export const ALVOS = [
   { arquivo: join(home, '.claude', 'CLAUDE.md'), titulo: '# Instruções globais — João Aquino (Claude)' },
   { arquivo: join(home, '.gemini', 'config', 'GEMINI.md'), titulo: '# Diretrizes globais — João Aquino (Antigravity/Gemini)' },
+  { arquivo: join(process.env.CODEX_HOME || join(home, '.codex'), 'AGENTS.md'), titulo: '# Instruções globais — João Aquino (Codex)' },
 ];
 const AVISO = '<!-- GERADO por scripts/sync-perfil.js a partir de ~/.aquino/perfil.md. Não edite aqui. -->';
 

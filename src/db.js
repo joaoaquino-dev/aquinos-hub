@@ -41,6 +41,19 @@ db.exec(`
     loser_model TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
+  -- Memória compartilhada entre as IAs: notas do projeto e resumo de cada conversa.
+  -- O nível global continua em ~/.aquino/perfil.md (fonte única, ver src/profile.js).
+  CREATE TABLE IF NOT EXISTS memories (
+    id INTEGER PRIMARY KEY,
+    scope TEXT NOT NULL CHECK (scope IN ('project', 'conversation')),
+    project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+    conversation_id INTEGER UNIQUE REFERENCES conversations(id) ON DELETE CASCADE,
+    content TEXT NOT NULL,
+    model TEXT,
+    upto_message_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
 `);
 // Bancos de versões anteriores
 const addColumn = (table, col, type) => {
@@ -133,7 +146,35 @@ const s = {
     JOIN conversations c ON c.id = m.conversation_id
     WHERE m.role = 'assistant' AND (m.content LIKE '%\`\`\`%' OR m.content LIKE '%~~~%')
     ORDER BY m.id DESC LIMIT 200`),
+  memProjectNotes: db.prepare(`SELECT id, project_id, content, model, created_at, updated_at
+    FROM memories WHERE scope = 'project' AND project_id IS ? ORDER BY id`),
+  // Resumos seguem o projeto ATUAL da conversa (mover a conversa leva o resumo junto).
+  memSummaries: db.prepare(`SELECT m.id, m.conversation_id, m.content, m.model, m.upto_message_id, m.updated_at, c.title
+    FROM memories m JOIN conversations c ON c.id = m.conversation_id
+    WHERE m.scope = 'conversation' AND c.project_id IS ? AND m.conversation_id IS NOT ?
+    ORDER BY m.updated_at DESC, m.id DESC LIMIT ?`),
+  memSummaryOf: db.prepare("SELECT id, content, model, upto_message_id, updated_at FROM memories WHERE scope = 'conversation' AND conversation_id = ?"),
+  memAddNote: db.prepare("INSERT INTO memories (scope, project_id, content, model) VALUES ('project', ?, ?, ?)"),
+  memUpsertSummary: db.prepare(`INSERT INTO memories (scope, conversation_id, content, model, upto_message_id)
+    VALUES ('conversation', ?, ?, ?, ?)
+    ON CONFLICT(conversation_id) DO UPDATE SET content = excluded.content, model = excluded.model,
+      upto_message_id = excluded.upto_message_id, updated_at = CURRENT_TIMESTAMP`),
+  memUpdate: db.prepare('UPDATE memories SET content = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'),
+  memRemove: db.prepare('DELETE FROM memories WHERE id = ?'),
+  memCountAfter: db.prepare('SELECT COUNT(*) AS n, MAX(id) AS last FROM messages WHERE conversation_id = ? AND id > ?'),
 };
+
+// ---- Memória compartilhada ----
+export const listProjectNotes = projectId => s.memProjectNotes.all(projectId ?? null);
+export const listSummaries = (projectId, { exceptConversationId = null, limit = 50 } = {}) =>
+  s.memSummaries.all(projectId ?? null, exceptConversationId, limit);
+export const getSummary = convId => s.memSummaryOf.get(convId);
+export const addProjectNote = (projectId, content, model = null) => Number(s.memAddNote.run(projectId ?? null, content, model).lastInsertRowid);
+export const saveSummary = (convId, content, model, uptoMessageId) => s.memUpsertSummary.run(convId, content, model, uptoMessageId);
+export const updateMemory = (id, content) => s.memUpdate.run(content, id).changes > 0;
+export const removeMemory = id => s.memRemove.run(id).changes > 0;
+// Mensagens novas desde o último resumo (para não resumir a mesma coisa duas vezes).
+export const messagesSince = (convId, afterId = 0) => s.memCountAfter.get(convId, afterId || 0);
 
 export const listProjects = () => s.projects.all();
 export const getProject = id => s.project.get(id);

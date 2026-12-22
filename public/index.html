@@ -541,7 +541,7 @@
         </div>
 
         <div class="settings-panel" data-panel="profile" hidden>
-          <p class="settings-intro">Edite seus aprendizados compartilhados (<code class="mono">~/.aquino/perfil.md</code>) com sincronização automática para Claude e Antigravity, e gerencie seus comandos rápidos com <code class="mono">/</code>.</p>
+          <p class="settings-intro">Edite seus aprendizados compartilhados (<code class="mono">~/.aquino/perfil.md</code>) com sincronização automática para Claude, Antigravity e Codex, e gerencie seus comandos rápidos com <code class="mono">/</code>.</p>
 
           <section class="profile-block">
             <div class="profile-head">
@@ -567,6 +567,25 @@
                 <button id="profile-raw-save" class="btn allow" type="button">Salvar e sincronizar</button>
               </div>
             </details>
+          </section>
+
+          <section class="profile-block" id="memory-block">
+            <div class="profile-head">
+              <div>
+                <h3>Memória por projeto e entre conversas</h3>
+                <p class="import-meta">Guardada no banco local e entregue a Claude, Antigravity e Codex no começo de cada sessão: as notas do projeto e os resumos das 2 conversas mais recentes dele (conversas sem projeto não recebem resumos). O resumo é gerado sozinho quando a conversa fica 5 minutos parada.</p>
+              </div>
+              <select id="memory-project" aria-label="Projeto da memória"></select>
+            </div>
+            <form id="memory-note-form" class="ext-form">
+              <div class="ext-row">
+                <input id="memory-note-input" type="text" placeholder="Ex.: Pagamentos usam webhook do Stripe em /api/stripe; falta tratar reembolso" autocomplete="off">
+                <button class="btn allow" type="submit">Adicionar nota</button>
+              </div>
+            </form>
+            <ul id="memory-notes-list" class="profile-list"></ul>
+            <h3 class="memory-sub">Resumos das conversas</h3>
+            <ul id="memory-summaries-list" class="profile-list"></ul>
           </section>
 
           <section class="profile-block">
