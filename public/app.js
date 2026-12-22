@@ -1,4 +1,4 @@
-import { render, inline } from './md.js';
+import { render, renderTail, inline } from './md.js';
 import { DEFAULT_PREFS, normalizePrefs, previewText, formatTabTitle, projectAttention, createNotifier, limitAlerts } from './notify.js';
 import { createQueue } from './queue.js';
 import { exportFilename, formatConversationMarkdown } from './export.js';
@@ -57,6 +57,8 @@ const ICONS = {
   volume: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a9 9 0 0 1 0 14"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   play: '<polygon points="6 4 20 12 6 20 6 4"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
 const paintIcons = (root = document) => root.querySelectorAll('[data-icon]:empty').forEach(e => { e.innerHTML = icon(e.dataset.icon); });
@@ -161,6 +163,13 @@ if (typeof EventSource !== 'undefined') {
   });
 }
 
+const isTypingTarget = target => {
+  if (!target) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+};
+const anyDialogOpen = () => Boolean(document.querySelector('dialog[open]'));
+
 function totalPendingPerms() {
   let n = 0;
   for (const run of state.runs.values()) n += run.pendingPerms || 0;
@@ -195,8 +204,8 @@ function maybePromptNotifications() {
       onClick: async () => {
         const res = await notifier.requestPermission();
         renderNotifySettings();
-        if (res === 'granted') toast('Notificações ativadas!');
-        else if (res === 'denied') toast('Notificações bloqueadas no navegador. Libere pelo cadeado na barra de endereço.', 'error');
+        if (res === 'granted') toast('Notificações ativadas', 'ok');
+        else if (res === 'denied') toast('Notificações bloqueadas. Libere para 127.0.0.1 nas configurações do navegador.', 'error');
       },
     },
   });
@@ -205,28 +214,113 @@ function maybePromptNotifications() {
 async function api(path, opts = {}) {
   const res = await fetch(path, opts);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `erro ${res.status}`);
+  if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
   return data;
 }
 const postJson = (path, body, method = 'POST') => api(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 // Falhas de API sem tratamento viram aviso em vez de sumir em silêncio.
-window.addEventListener('unhandledrejection', e => toast(e.reason?.message || 'Algo deu errado', 'error'));
+window.addEventListener('unhandledrejection', e => toast(e.reason?.message || 'Ocorreu uma falha inesperada', 'error'));
 
-// ---------- avisos e diálogos (no lugar de alert/confirm/prompt) ----------
+// ---------- avisos, esqueletos e estados de erro ----------
 function toast(text, kind = '', opts = {}) {
-  const t = el('div', `toast ${kind}`);
-  t.append(el('span', null, text));
-  const close = () => { t.classList.add('out'); setTimeout(() => t.remove(), 300); };
+  const msg = String(text || '').trim();
+  if (!msg) return;
+  const host = $('#toasts');
+  if (!host) return;
+  const normKind = kind === 'error' || kind === 'warn' || kind === 'ok' ? kind : '';
+  const sig = `${normKind}:${msg}:${opts.action?.label || ''}`;
+  const existing = [...host.querySelectorAll('.toast:not(.out)')].find(n => n.dataset.sig === sig);
+  if (!opts.action && existing?._resetTimer) {
+    existing._resetTimer();
+    return;
+  }
+  const active = [...host.querySelectorAll('.toast:not(.out)')];
+  if (active.length >= 4) active[0]?._close?.();
+
+  const t = el('div', `toast${normKind ? ` ${normKind}` : ''}`);
+  t.dataset.sig = sig;
+  t.setAttribute('role', normKind === 'error' || normKind === 'warn' ? 'alert' : 'status');
+  const ico = el('span', 'toast-ico');
+  ico.innerHTML = icon(normKind === 'error' || normKind === 'warn' ? 'alert' : normKind === 'ok' ? 'check' : 'info');
+  t.append(ico, el('span', 'toast-text', msg));
+
+  let closed = false, timer = 0;
+  const ms = opts.duration ?? (normKind === 'error' ? 6500 : normKind === 'warn' ? 5000 : 3500);
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    clearTimeout(timer);
+    t.classList.add('out');
+    setTimeout(() => t.remove(), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 200);
+  };
+  const arm = () => { clearTimeout(timer); if (!closed) timer = setTimeout(close, ms); };
+  t._close = close;
+  t._resetTimer = arm;
+
   if (opts.action) {
     const b = el('button', 'toast-action', opts.action.label);
     b.type = 'button';
     b.onclick = () => { close(); opts.action.onClick(); };
     t.append(b);
   }
-  $('#toasts').append(t);
-  const ms = opts.duration ?? (kind === 'error' ? 6000 : 3500);
-  setTimeout(close, ms);
+  const xBtn = el('button', 'icon-btn toast-close');
+  xBtn.type = 'button';
+  xBtn.title = xBtn.ariaLabel = 'Fechar aviso';
+  xBtn.innerHTML = icon('x');
+  xBtn.onclick = close;
+  t.append(xBtn);
+
+  t.addEventListener('mouseenter', () => clearTimeout(timer));
+  t.addEventListener('mouseleave', arm);
+  t.addEventListener('focusin', () => clearTimeout(timer));
+  t.addEventListener('focusout', arm);
+  host.append(t);
+  arm();
 }
+
+function makeSkeleton(variant = 'lines', count = 3, extraCls = '') {
+  const sizes = ['lg', 'md', 'sm'];
+  const wrap = el('div', `skel-wrap${extraCls ? ` ${extraCls}` : ''}`);
+  wrap.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < count; i++) {
+    if (variant === 'sidebar') {
+      const row = el('div', 'skel-row');
+      row.append(el('span', 'skel-dot'), el('span', `skel-bar ${sizes[i % sizes.length]}`));
+      wrap.append(row);
+    } else if (variant === 'cards') {
+      const card = el('div', 'skel-card');
+      card.append(el('span', 'skel-bar xs'), el('span', 'skel-bar md'), el('span', 'skel-bar lg'));
+      wrap.append(card);
+    } else {
+      wrap.append(el('span', `skel-bar ${sizes[i % sizes.length]}`));
+    }
+  }
+  return wrap;
+}
+
+function errorCard({ title = 'Não foi possível concluir a ação', detail = '', actions = [], compact = false, fullSpan = false } = {}) {
+  const box = el('div', `state-error${compact ? ' compact' : ''}${fullSpan ? ' full-span' : ''}`);
+  box.setAttribute('role', 'alert');
+  const ico = el('span', 'state-error-ico');
+  ico.innerHTML = icon('alert');
+  const body = el('div', 'state-error-body');
+  body.append(el('strong', 'state-error-title', title));
+  const cleanDetail = String(detail || '').trim();
+  if (cleanDetail && cleanDetail !== title) body.append(el('p', 'state-error-detail', cleanDetail));
+  if (actions.length) {
+    const row = el('div', 'state-error-actions');
+    for (const act of actions) {
+      const b = el('button', `btn${act.ghost ? ' ghost' : ''}`, act.label);
+      b.type = 'button';
+      b.onclick = act.onClick;
+      row.append(b);
+    }
+    body.append(row);
+  }
+  box.append(ico, body);
+  return box;
+}
+
 // Resolve com true (confirmação), o texto digitado (quando há value) ou null (cancelou).
 function ask({ title, text = '', value, ok = 'Confirmar', danger = false, multiline = false, placeholder = '', allowEmpty = false }) {
   const d = $('#modal'), input = d.querySelector('input'), ta = d.querySelector('textarea'), okBtn = d.querySelector('.ok');
@@ -325,7 +419,11 @@ function syncModeUi() {
   const trig = $('#mode-trigger');
   const lbl = $('#mode-trigger-label');
   if (trig) trig.classList.toggle('turbo', isTurbo);
-  if (lbl) lbl.textContent = mode.options[mode.selectedIndex]?.textContent || 'Pedir aprovação';
+  if (lbl) {
+    lbl.textContent = mode.options[mode.selectedIndex]?.textContent || 'Pedir aprovação';
+    lbl.dataset.short = ({ default: 'Manual', acceptEdits: 'Edições', turbo: 'Turbo', plan: 'Plano' })[mode.value] || lbl.textContent;
+    trig.setAttribute('aria-label', lbl.textContent);
+  }
   const list = $('#mode-list');
   if (list && state.modes?.length) {
     list.replaceChildren(...state.modes.map(m => {
@@ -846,6 +944,42 @@ function fmtRelTime(iso) {
   return `${Math.round(hrs / 24)}d`;
 }
 
+function renderHomeActions() {
+  const bar = $('#home-actions');
+  const sub = $('#home-sub');
+  const proj = projectOf(state.newProjectId);
+  if (sub) {
+    sub.textContent = proj
+      ? `Pasta ativa: ${proj.name}. Envie uma tarefa abaixo ou use um atalho do projeto.`
+      : 'Abra uma pasta, retome uma conversa ou escreva abaixo.';
+  }
+  if (!bar) return;
+  const defs = [
+    { label: proj ? 'Adicionar pasta' : 'Abrir pasta', ico: 'folder', onClick: () => $('#add-project')?.click() },
+    ...(proj ? [{ label: 'Status Git', ico: 'fork', onClick: () => openGitDialog() }] : []),
+    ...(proj?.check_cmd?.trim() ? [{ label: 'Checar projeto', ico: 'check', title: `Rodar: ${proj.check_cmd}`, onClick: () => runProjectCheck() }] : []),
+    { label: 'Buscar', ico: 'search', kbd: 'Ctrl K', onClick: () => $('#open-search')?.click() },
+    { label: 'Estúdio', ico: 'radar', onClick: () => studio.open('radar') },
+    { label: 'Artefatos', ico: 'layers', onClick: () => $('#open-artifacts')?.click() },
+    ...(!state.conversations.length ? [{
+      label: 'Importar histórico',
+      ico: 'upload',
+      onClick: () => { paintIcons($('#settings')); setSettingsTab('import'); $('#settings').showModal(); },
+    }] : []),
+  ];
+  bar.replaceChildren(...defs.map(d => {
+    const b = el('button', 'home-action');
+    b.type = 'button';
+    if (d.title) b.title = d.title;
+    const ic = el('span');
+    ic.dataset.icon = d.ico;
+    b.append(ic, el('span', null, d.label), ...(d.kbd ? [el('kbd', null, d.kbd)] : []));
+    b.onclick = d.onClick;
+    return b;
+  }));
+  paintIcons(bar);
+}
+
 function renderHomeResume() {
   const box = $('#home-resume');
   if (!box) return;
@@ -876,7 +1010,8 @@ function renderHomeResume() {
         card.append(files);
       }
       const foot = el('div', 'hr-foot');
-      const aiBadge = el('span', 'hr-time', r.model === 'gemini' ? 'Antigravity' : 'Claude');
+      const aiLabel = r.model === 'gemini' ? 'Antigravity' : r.model === 'chatgpt' ? 'ChatGPT' : 'Claude';
+      const aiBadge = el('span', 'hr-time', aiLabel);
       const go = el('button', 'hr-go', 'Continuar');
       go.type = 'button';
       go.onclick = () => openConversation(r.conversationId);
@@ -887,10 +1022,12 @@ function renderHomeResume() {
     box.replaceChildren(el('div', 'recent-head', 'Onde parei'), grid);
   }).catch(() => {
     box.hidden = true;
+    box.replaceChildren();
   });
 }
 
 function renderHomeProjects() {
+  renderHomeActions();
   renderHomeResume();
   const box = $('#home-projects');
   if (!box) return;
@@ -1063,8 +1200,16 @@ function openFolderPicker() {
   function renderList(errorMsg = '') {
     if (errorMsg) {
       listEl.replaceChildren();
-      statusEl.textContent = errorMsg;
-      statusEl.className = 'fp-status error';
+      statusEl.className = 'fp-status';
+      statusEl.replaceChildren(errorCard({
+        compact: true,
+        title: 'Não foi possível abrir esta pasta',
+        detail: errorMsg,
+        actions: [
+          { label: 'Tentar novamente', onClick: () => loadDir(pathInput.value.trim() || fp.path) },
+          { label: 'Pasta inicial', ghost: true, onClick: () => loadDir('', { includeRoots: true }) },
+        ],
+      }));
       statusEl.hidden = false;
       updateTarget();
       return;
@@ -1119,9 +1264,8 @@ function openFolderPicker() {
 
   async function loadDir(targetPath = '', { includeRoots = false } = {}) {
     const seq = ++fp.seq;
-    statusEl.textContent = 'Carregando pastas…';
-    statusEl.className = 'fp-status';
-    statusEl.hidden = false;
+    statusEl.hidden = true;
+    listEl.replaceChildren(makeSkeleton('sidebar', 5));
     const qs = new URLSearchParams();
     if (targetPath) qs.set('path', targetPath);
     if (includeRoots) qs.set('roots', '1');
@@ -1228,7 +1372,10 @@ $('#add-project').onclick = async () => {
   const d = $('#search'), input = $('#search-input'), list = $('#search-results');
   let sel = 0, timer, seq = 0, actionsMap = [], rowMeta = [];
   const items = () => [...list.querySelectorAll('li[data-idx]')];
-  const mark = i => items().forEach((li, j) => li.setAttribute('aria-selected', String(j === i)));
+  const mark = i => items().forEach((li, j) => {
+    li.setAttribute('aria-selected', String(j === i));
+    if (j === i) input.setAttribute('aria-activedescendant', li.id);
+  });
   const exec = idx => { const fn = actionsMap[idx]; if (fn) { d.close(); fn(); } };
 
   function renderHighlighted(text, needle) {
@@ -1248,6 +1395,8 @@ $('#add-project').onclick = async () => {
     const curAi = $('#ai')?.value;
     const cmds = [
       { title: 'Nova conversa', sub: 'Começar chat limpo', kbd: 'Ctrl+Shift+O', ico: 'plus', run: () => newConversation(state.current ? state.current.project_id : state.newProjectId) },
+      { title: 'Trocar modelo', sub: 'Escolher IA, modelo e raciocínio', ico: 'code', run: () => $('#model-trigger').click() },
+      { title: 'Alternar tema claro / escuro', sub: 'Muda a aparência da interface', ico: 'theme', run: () => $('#theme').click() },
       { title: 'Abrir Estúdio · Radar do repositório', sub: 'Mapa de arquivos ao vivo em Canvas', kbd: '', ico: 'radar', run: () => studio.open('radar') },
       { title: 'Abrir Estúdio · Replay do turno', sub: 'Gravador de voo e exportação em .html único', kbd: '', ico: 'play', run: () => studio.open('replay') },
       { title: 'Abrir Estúdio · Duelo cego (A vs B)', sub: 'Claude vs Antigravity em git worktree isolados', kbd: '', ico: 'fork', run: () => studio.open('duel') },
@@ -1260,7 +1409,6 @@ $('#add-project').onclick = async () => {
       { title: 'Trocar para ChatGPT', sub: curAi === 'chatgpt' ? 'Ativo agora' : (state.models.find(m => m.id === 'chatgpt')?.available === false ? 'CLI Codex ainda não instalado' : 'Alternar assistente'), kbd: 'Alt+3', ico: 'code', run: () => { const s = $('#ai'); if (s) { s.value = 'chatgpt'; s.dispatchEvent(new Event('change')); } } },
       { title: 'Alternar som procedural', sub: isSoundEnabled() ? 'Ligado (Web Audio)' : 'Desligado', kbd: '', ico: 'volume', run: () => $('#sound-toggle')?.click() },
       { title: 'Alternar densidade da barra lateral', sub: 'Compacta (28px) ou confortável (34px)', kbd: '', ico: 'list', run: () => $('#density-toggle')?.click() },
-      { title: 'Alternar tema claro / escuro', sub: 'Muda a aparência da interface', kbd: '', ico: 'theme', run: () => $('#theme')?.click() },
       { title: 'Abrir Configurações', sub: 'Tema, voz, Tailscale e padrões', kbd: '', ico: 'settings', run: () => $('#open-settings')?.click() },
       { title: 'Ver uso dos planos', sub: 'Cotas do Claude e Antigravity', kbd: '', ico: 'clock', run: () => $('#limits')?.click() },
       { title: 'Biblioteca de artefatos', sub: 'Ver códigos e previews salvos', kbd: 'Ctrl+Shift+A', ico: 'layers', run: () => $('#open-artifacts')?.click() },
@@ -1272,6 +1420,21 @@ $('#add-project').onclick = async () => {
     }
     if (!$('#git-chip')?.hidden) {
       cmds.splice(2, 0, { title: 'Ver status Git e diff local', sub: $('#git-branch')?.textContent || 'Repositório atual', kbd: '', ico: 'fork', run: () => $('#git-chip')?.click() });
+    }
+    for (const ai of state.models) {
+      if (ai.available === false) continue;
+      for (const variant of ai.variants) {
+        cmds.push({
+          title: `Modelo: ${variant.name}`, sub: ai.name, ico: 'code',
+          run: () => {
+            $('#ai').value = ai.id;
+            $('#ai').dispatchEvent(new Event('change'));
+            $('#model').value = variant.id;
+            $('#model').dispatchEvent(new Event('change'));
+            $('#input').focus();
+          },
+        });
+      }
     }
     return cmds;
   }
@@ -1286,13 +1449,14 @@ $('#add-project').onclick = async () => {
     actionsMap.push(onPick);
     rowMeta.push({ conv });
     const li = el('li', 's-row');
+    li.id = `search-option-${idx}`;
     li.dataset.idx = String(idx);
     li.setAttribute('role', 'option');
     const ic = el('span', 's-ico'); ic.innerHTML = icon(ico);
     const body = el('span', 's-body');
     body.append(renderHighlighted(title, needle), ...(sub ? [el('span', 's-snippet', sub)] : []));
     li.append(ic, body, ...(kbd ? [el('kbd', 's-kbd', kbd)] : []));
-    li.onclick = () => exec(idx);
+    li.onclick = e => { e.stopPropagation(); exec(idx); };
     list.append(li);
   }
 
@@ -1329,26 +1493,41 @@ $('#add-project').onclick = async () => {
     pinBtn.focus();
   }
 
-  async function run() {
+  let pendingEnter = false;
+  function invalidateResults() {
+    pendingEnter = false;
+    clearTimeout(timer);
+    seq++;
     removeSubactions();
-    const raw = input.value.trim(), my = ++seq;
+    input.removeAttribute('aria-activedescendant');
+    list.inert = true;
+  }
+
+  function resetResults() {
+    list.inert = false;
+    list.replaceChildren();
+    list.scrollTop = 0;
+    actionsMap = [];
+    rowMeta = [];
+  }
+
+  async function run() {
+    const raw = input.value.trim(), my = seq;
     const prefix = /^[>@#]/.test(raw) ? raw[0] : '';
     const q = prefix ? raw.slice(1).trim() : raw;
     const ql = q.toLowerCase();
-
-    list.replaceChildren();
-    actionsMap = [];
-    rowMeta = [];
 
     // Prefixo @: busca arquivos do projeto atual
     if (prefix === '@') {
       const pid = activeProjectId();
       if (!pid) {
+        resetResults();
         list.append(el('li', 's-empty', 'Selecione um projeto para buscar arquivos com @'));
         return;
       }
       const files = await api(`/api/projects/${pid}/files?q=${encodeURIComponent(q)}`).catch(() => []);
       if (my !== seq) return;
+      resetResults();
       if (files.length) {
         addSection('Arquivos do projeto');
         for (const f of files.slice(0, 12)) {
@@ -1371,6 +1550,7 @@ $('#add-project').onclick = async () => {
         list.append(el('li', 's-empty', 'Nenhum arquivo encontrado'));
       }
       sel = 0; mark(0);
+      if (pendingEnter && actionsMap.length && d.open) exec(0);
       return;
     }
 
@@ -1380,12 +1560,13 @@ $('#add-project').onclick = async () => {
 
     const rows = (showConvs && q) ? await api(`/api/search?q=${encodeURIComponent(q)}`).catch(() => []) : [];
     if (my !== seq) return;
+    resetResults();
 
     if (showCmds) {
       const cmds = buildCommands().filter(c => !ql || c.title.toLowerCase().includes(ql) || c.sub.toLowerCase().includes(ql));
       if (cmds.length) {
         addSection('Ações rápidas (prefixo >)');
-        for (const c of cmds.slice(0, prefix === '>' ? 14 : (q ? 5 : 6))) {
+        for (const c of (prefix === '>' || q ? cmds : cmds.slice(0, 6))) {
           addRow({ title: c.title, sub: c.sub, kbd: c.kbd, ico: c.ico, needle: q, onPick: c.run });
         }
       }
@@ -1421,19 +1602,30 @@ $('#add-project').onclick = async () => {
 
     if (!actionsMap.length) list.append(el('li', 's-empty', 'Nada encontrado'));
     sel = 0; mark(0);
+    if (pendingEnter && actionsMap.length && d.open) exec(0);
   }
-  const open = () => { input.value = ''; input.placeholder = 'Buscar… (> ações, @ arquivos, # conversas · Tab para sub-ações)'; d.showModal(); input.focus(); run(); };
+  const open = () => { input.value = ''; d.showModal(); input.focus(); run(); };
   $('#open-search').onclick = open;
-  input.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 100); };
+  d.onclose = () => { if (!d.open) invalidateResults(); };
+  input.oninput = () => { invalidateResults(); timer = setTimeout(run, 100); };
   input.onkeydown = e => {
+    if (e.isComposing) return;
+    if (list.inert) {
+      if (e.key === 'Enter') { e.preventDefault(); pendingEnter = true; }
+      return;
+    }
     const n = items().length;
-    if (e.key === 'Tab' && n) { e.preventDefault(); toggleSubactions(); return; }
+    if (e.key === 'Tab' && !e.shiftKey && rowMeta[sel]?.conv) { e.preventDefault(); toggleSubactions(); return; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); removeSubactions(); if (n) { sel = (sel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; mark(sel); items()[sel].scrollIntoView({ block: 'nearest' }); } }
     if (e.key === 'Enter' && n) { e.preventDefault(); exec(Number(items()[sel].dataset.idx)); }
   };
   d.onclick = e => { if (e.target === d) d.close(); };
   document.addEventListener('keydown', e => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); d.open ? d.close() : open(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      if (d.open) d.close();
+      else if (!document.querySelector('dialog[open]')) { closeComposerPopovers(); open(); }
+    }
   });
 }
 
@@ -1444,6 +1636,7 @@ const isMobileViewport = () => matchMedia('(max-width: 760px)').matches;
 function syncSidebarUi() {
   const mobile = isMobileViewport();
   const expanded = mobile ? document.body.classList.contains('side-open') : !document.body.classList.contains('side-collapsed');
+  $('#sidebar').inert = !expanded;
   $('#menu')?.setAttribute('aria-expanded', String(expanded));
   const bd = $('#side-backdrop');
   if (bd) bd.hidden = !(mobile && expanded);
@@ -1607,6 +1800,8 @@ function renderModelPick() {
       if (modShort && modShort !== 'Padrão') pieces.push(modShort);
       if (effShort) pieces.push(effShort);
       labelEl.textContent = pieces.join(' · ');
+      labelEl.dataset.short = pieces[1] && modShort !== 'Padrão' ? modShort : pieces[0];
+      $('#model-trigger').setAttribute('aria-label', labelEl.textContent);
     }
     if (!pop) return;
     const aisWrap = $('#mp-ais');
@@ -1766,6 +1961,7 @@ function usageTips(tips) {
 }
 
 let usage = null;
+let usageError = '';
 function renderUsage() {
   const claude = usage?.claude.groups[0]?.windows || [];
   const gpt = usage?.chatgpt?.groups?.[0]?.windows || [];
@@ -1780,7 +1976,7 @@ function renderUsage() {
       gpt[0] && { name: 'GPT', w: gpt[0] },
     ].filter(Boolean);
     if (!usage) {
-      limBtn.textContent = 'Uso dos planos…';
+      limBtn.textContent = usageError ? 'Uso dos planos' : 'Uso dos planos…';
     } else if (!bars.length) {
       limBtn.textContent = 'Uso dos planos';
     } else {
@@ -1801,7 +1997,19 @@ function renderUsage() {
   }
 
   const body = $('#usage-body');
-  if (!usage) { body.replaceChildren(el('p', 'usage-note', 'Consultando os CLIs…')); return; }
+  if (!usage) {
+    if (usageError) {
+      body.replaceChildren(errorCard({
+        compact: true,
+        title: 'Não foi possível consultar o uso dos planos',
+        detail: usageError,
+        actions: [{ label: 'Tentar novamente', onClick: () => loadUsage(true) }],
+      }));
+    } else {
+      body.replaceChildren(makeSkeleton('lines', 4, 'padded'));
+    }
+    return;
+  }
   const rawSections = [
     ['Claude', '/ai-claude.svg', usage.claude],
     ['Antigravity', '/ai-gemini.svg', usage.gemini],
@@ -1810,7 +2018,14 @@ function renderUsage() {
   const sections = rawSections.map(([name, img, src]) => {
     const sec = el('section', 'usage-sec');
     const h = el('h3'); h.innerHTML = `<img src="${img}" alt="">`; h.append(name); sec.append(h);
-    if (src.error) sec.append(el('p', 'usage-note warn', `Não consegui ler o uso: ${src.error}`));
+    if (src.error) {
+      sec.append(errorCard({
+        compact: true,
+        title: `Não foi possível ler o uso de ${name}`,
+        detail: src.error,
+        actions: [{ label: 'Atualizar', onClick: () => loadUsage(true) }],
+      }));
+    }
     for (const g of src.groups || []) {
       if (src.groups.length > 1) sec.append(el('div', 'usage-group', g.group));
       for (const w of g.windows) {
@@ -1831,7 +2046,7 @@ function renderUsage() {
       if (src.note) {
         sec.append(el('p', 'usage-note', src.note));
       } else if (src.formatChanged) {
-        sec.append(el('p', 'usage-note warn', 'O formato do /usage mudou: não reconheci nenhuma janela.'));
+        sec.append(el('p', 'usage-note warn', 'Formato do /usage alterado: nenhuma janela reconhecida.'));
         if (src.sample) {
           const pre = el('pre', 'usage-sample mono');
           pre.textContent = src.sample;
@@ -1848,7 +2063,14 @@ function renderUsage() {
 }
 async function loadUsage(force = false) {
   $('#usage-refresh').disabled = true;
-  try { usage = await api(`/api/usage${force ? '?force' : ''}`); } catch (err) { toast(`Uso dos planos: ${err.message}`, 'error'); }
+  usageError = '';
+  if (!usage) renderUsage();
+  try {
+    usage = await api(`/api/usage${force ? '?force' : ''}`);
+  } catch (err) {
+    usageError = err.message;
+    toast(`Uso dos planos: ${err.message}`, 'error');
+  }
   $('#usage-refresh').disabled = false;
   renderUsage();
   if (usage) warnLimits();
@@ -2856,19 +3078,28 @@ function openStandaloneArtifact(item) {
     }));
   };
 
-  $('#open-artifacts')?.addEventListener('click', async () => {
-    setMobileSideOpen(false);
-    paintIcons(dlg);
-    grid.replaceChildren(el('div', 'art-lib-empty', 'Carregando artefatos…'));
-    dlg.showModal();
-    searchIn.value = '';
-    searchIn.focus();
+  const loadArtifactsLib = async () => {
+    grid.replaceChildren(makeSkeleton('cards', 3, 'full-span'));
     try {
       libItems = await api('/api/artifacts');
       paintLib();
     } catch (err) {
-      grid.replaceChildren(el('div', 'art-lib-empty', `Erro ao carregar: ${err.message}`));
+      grid.replaceChildren(errorCard({
+        fullSpan: true,
+        title: 'Não foi possível carregar os artefatos',
+        detail: err.message,
+        actions: [{ label: 'Tentar novamente', onClick: loadArtifactsLib }],
+      }));
     }
+  };
+
+  $('#open-artifacts')?.addEventListener('click', async () => {
+    setMobileSideOpen(false);
+    paintIcons(dlg);
+    if (!dlg.open) dlg.showModal();
+    searchIn.value = '';
+    searchIn.focus();
+    await loadArtifactsLib();
   });
   $('#art-lib-close')?.addEventListener('click', () => dlg.close());
   dlg?.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
@@ -2950,7 +3181,7 @@ $('#conn-transport').onchange = () => {
 
 async function loadConnectorsUi() {
   const listEl = $('#ext-conn-list'), presetsEl = $('#ext-presets');
-  listEl.replaceChildren(el('p', 'usage-note', 'Carregando conectores…'));
+  listEl.replaceChildren(makeSkeleton('sidebar', 2));
   try {
     const data = await api('/api/extensions/connectors');
     presetsEl.replaceChildren(...(data.presets || []).map(p => {
@@ -3007,7 +3238,12 @@ async function loadConnectorsUi() {
     }
     listEl.replaceChildren(...(rows.length ? rows : [el('p', 'usage-note', 'Nenhum conector MCP configurado ainda. Use um preset acima ou adicione manualmente.')]));
   } catch (err) {
-    listEl.replaceChildren(el('p', 'usage-note warn', err.message));
+    listEl.replaceChildren(errorCard({
+      compact: true,
+      title: 'Não foi possível carregar os conectores',
+      detail: err.message,
+      actions: [{ label: 'Tentar novamente', onClick: loadConnectorsUi }],
+    }));
   }
 }
 
@@ -3027,7 +3263,7 @@ $('#ext-conn-form').onsubmit = async e => {
     $('#ext-conn-form').reset();
     $('#conn-claude').checked = $('#conn-gemini').checked = true;
     $('#conn-transport').onchange();
-    toast('Conector salvo! Será aplicado na próxima mensagem.');
+    toast('Conector salvo. Será aplicado na próxima mensagem.', 'ok');
     loadConnectorsUi();
   } catch (err) {
     toast(err.message, 'error');
@@ -3038,7 +3274,7 @@ async function loadSkillsUi() {
   const listEl = $('#ext-skill-list');
   const pid = activeProjectIdForExt();
   $('#skill-project').disabled = !pid;
-  listEl.replaceChildren(el('p', 'usage-note', 'Carregando skills…'));
+  listEl.replaceChildren(makeSkeleton('sidebar', 2));
   try {
     const qs = pid ? `?projectId=${pid}` : '';
     const { skills } = await api(`/api/extensions/skills${qs}`);
@@ -3078,7 +3314,12 @@ async function loadSkillsUi() {
     });
     listEl.replaceChildren(...(rows.length ? rows : [el('p', 'usage-note', 'Nenhuma skill encontrada.')]));
   } catch (err) {
-    listEl.replaceChildren(el('p', 'usage-note warn', err.message));
+    listEl.replaceChildren(errorCard({
+      compact: true,
+      title: 'Não foi possível carregar as skills',
+      detail: err.message,
+      actions: [{ label: 'Tentar novamente', onClick: loadSkillsUi }],
+    }));
   }
 }
 
@@ -3105,7 +3346,7 @@ $('#ext-skill-form').onsubmit = async e => {
     $('#ext-skill-form').reset();
     $('#skill-claude').checked = $('#skill-gemini').checked = true;
     $('#skill-reset').hidden = true;
-    toast('Skill salva com sucesso!');
+    toast('Skill salva', 'ok');
     loadSkillsUi();
   } catch (err) {
     toast(err.message, 'error');
@@ -3114,7 +3355,7 @@ $('#ext-skill-form').onsubmit = async e => {
 
 async function loadPluginsUi() {
   const listEl = $('#ext-plugin-list');
-  listEl.replaceChildren(el('p', 'usage-note', 'Consultando plugins nos CLIs…'));
+  listEl.replaceChildren(makeSkeleton('sidebar', 2));
   try {
     const data = await api('/api/extensions/plugins');
     const all = [...(data.claude || []), ...(data.gemini || [])];
@@ -3150,7 +3391,12 @@ async function loadPluginsUi() {
     if (data.errors?.gemini) notes.push(el('p', 'usage-note warn', `Antigravity: ${data.errors.gemini}`));
     listEl.replaceChildren(...notes, ...(rows.length ? rows : [el('p', 'usage-note', 'Nenhum plugin instalado.')]));
   } catch (err) {
-    listEl.replaceChildren(el('p', 'usage-note warn', err.message));
+    listEl.replaceChildren(errorCard({
+      compact: true,
+      title: 'Não foi possível consultar os plugins',
+      detail: err.message,
+      actions: [{ label: 'Tentar novamente', onClick: loadPluginsUi }],
+    }));
   }
 }
 
@@ -3299,6 +3545,7 @@ function renderHeader() {
     if (hasCheck) checkBtn.title = `Rodar checagem: ${p.check_cmd}`;
   }
   refreshGitChip();
+  if (!c) renderHomeActions();
   updateDocumentTitle();
 }
 
@@ -3599,7 +3846,10 @@ function newConversation(projectId = null) {
   clearActivity();
   renderQueue();
   renderTotals();
+  $('#messages').classList.remove('history', 'history-fade');
   $('#messages').replaceChildren(emptyEl);
+  cancelAnimationFrame(scrollFrame);
+  $('#messages').scrollTop = 0;
   setBusy(false);
   renderHeader();
   renderSidebar();
@@ -3620,6 +3870,18 @@ async function openConversation(id) {
   const seq = ++state.openSeq;
   const c = await api(`/api/conversations/${id}`);
   if (seq !== state.openSeq) return;
+  const animate = document.startViewTransition && document.visibilityState === 'visible' &&
+    !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const swap = () => { if (seq === state.openSeq) showConversation(c, animate); };
+  if (!animate) return swap();
+  let vt;
+  try { vt = document.startViewTransition(swap); } catch { return showConversation(c, false); }
+  vt.finished.catch(() => {});
+  await vt.updateCallbackDone;
+}
+
+function showConversation(c, animate) {
+  state.scrollUnpinned = false;
   state.viewKey = null;
   state.current = c;
   store.set('lastConvId', c.id);
@@ -3636,7 +3898,8 @@ async function openConversation(id) {
   const box = $('#messages');
   box.replaceChildren();
   // histórico entra com um fade único; só mensagens novas animam uma a uma
-  box.classList.remove('history'); void box.offsetWidth; box.classList.add('history');
+  box.classList.add('history');
+  box.classList.toggle('history-fade', !animate);
   for (const m of c.messages) {
     if (m.role === 'user') box.append(userMsg(m.content, m.id));
     else {
@@ -4176,7 +4439,7 @@ function assistantMsg(model, msgId = null) {
     try {
       const op = await postJson(`/api/conversations/${state.current.id}/second-opinion`, { messageId: mid });
       setSecondOpinion(op);
-      opinionBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      opinionBox.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
     } catch (err) {
       toast(`Segunda opinião falhou: ${err.message}`, 'error');
     } finally {
@@ -4221,22 +4484,39 @@ function assistantMsg(model, msgId = null) {
     updateToolsBox();
   };
   toolsToggle.onclick = () => setToolsOpen(!toolsOpen);
-  let text = '', frame = 0;
-  const born = []; // quando cada bloco surgiu, para o fade continuar entre um repaint e outro
+  let text = '', frame = 0, tail = '', stable = 0;
+  const born = [];
   const paint = () => {
     frame = 0;
-    body.innerHTML = render(text);
+    const next = renderTail(tail);
+    // Preserva o foco, a seleção e o estado dos blocos de código já concluídos.
+    while (body.childElementCount > stable) body.lastElementChild.remove();
+    body.insertAdjacentHTML('beforeend', next.blocks.join(''));
     const now = performance.now();
-    [...body.children].forEach((b, i) => {
-      born[i] ??= born.length ? now : 0; // o primeiro bloco já entra junto com a mensagem
+    for (let i = stable; i < body.childElementCount; i++) {
+      const b = body.children[i];
+      born[i] ??= i ? now : 0;
       const age = now - born[i];
-      if (age < 350) { b.classList.add('fresh'); b.style.animationDelay = `${-age}ms`; }
-    });
+      if (i && age < 350) { b.classList.add('fresh'); b.style.animationDelay = `${-age}ms`; }
+    }
+    stable += next.stable;
+    tail = next.tail;
   };
   return {
     wrap,
-    setText(t) { text = t; wrap._rawText = t; if (!frame) frame = requestAnimationFrame(paint); },
-    addText(t) { this.setText(text + t); },
+    setText(t) {
+      text = wrap._rawText = t;
+      if (frame) cancelAnimationFrame(frame);
+      frame = stable = 0;
+      tail = t;
+      body.innerHTML = render(t);
+    },
+    addText(t) {
+      text += t;
+      wrap._rawText = text;
+      tail += t;
+      if (!frame) frame = requestAnimationFrame(paint);
+    },
     get text() { return text; },
     // Modelo que o CLI disse ter respondido, tempo e tokens gastos; avisa se não for o escolhido.
     setMeta(m) {
@@ -4311,12 +4591,25 @@ function assistantMsg(model, msgId = null) {
       updateToolsBox();
     },
     finishTools() { for (const [id, entry] of rows) if (entry.row.classList.contains('running')) this.setTool(id, 'stopped'); },
-    askPermission(p, modelName, { getConvId = () => state.current?.id, isViewing = () => true, onAnswered } = {}) {
+    askPermission(p, modelName, { projectId, getConvId = () => state.current?.id, isViewing = () => true, onAnswered } = {}) {
       const card = el('div', `permission${p.outside ? ' outside' : ''}`);
       card.dataset.permId = p.id;
       card.append(el('div', 'q', `${modelName} quer: ${toolName(p.name)}`));
       if (p.outside) card.append(el('div', 'warn', '⚠ Fora da pasta do projeto. "Permitir tudo" não vale aqui.'));
       if (p.title) card.append(el('div', 'what', p.title));
+      // Ação, local e risco pelo tipo da ferramenta; só leitura conhecida é "baixo", desconhecida fica "médio", fora da pasta sobe para alto.
+      const pn = p.name || '';
+      const [acao, risco] = /bash|shell|command|exec|powershell/i.test(pn) ? ['Executa comando', 'alto']
+        : /edit|write|replace|patch|create|delete|move|notebook/i.test(pn) ? ['Altera arquivo', 'médio']
+        : /^(read|grep|glob|ls|search|fetch|websearch|webfetch)$/i.test(pn) ? ['Lê ou consulta', 'baixo']
+        : ['Usa ferramenta', 'médio'];
+      const nivel = p.outside ? 'alto' : risco;
+      const onde = p.input?.file_path || p.input?.path || p.input?.Path || p.input?.TargetFile || p.input?.notebook_path || p.input?.cwd || state.projects.find(pr => pr.id === projectId)?.path;
+      const pm = el('div', 'perm-meta');
+      pm.append(el('span', null, acao));
+      if (onde && String(onde) !== p.title) pm.append(el('span', 'mono', String(onde)));
+      pm.append(el('span', `perm-risk ${nivel === 'médio' ? 'medio' : nivel}`, `Risco ${nivel}`));
+      card.append(pm);
 
       // Revisão de diff: se houver múltiplos blocos (Edit com >=2 hunks ou MultiEdit), permite aceitar/rejeitar cada bloco (j/k, y/n)
       const diffSpec = extractDiffSpec(p.input);
@@ -4467,7 +4760,8 @@ function assistantMsg(model, msgId = null) {
         try {
           await postJson('/api/permission', { id: p.id, allow: finalAllow, ...(updatedInput ? { updatedInput } : {}) });
           card.classList.add('collapsing');
-          setTimeout(() => card.remove(), 180);
+          const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+          setTimeout(() => card.remove(), reduced ? 0 : 200);
         } catch (err) {
           buttons.replaceWith(el('div', 'answer', err.message));
         }
@@ -4598,6 +4892,8 @@ function renderActivityDrawer() {
   const active = [...items].reverse().find(i => i.status === 'running') || items[items.length - 1];
   const label = active ? `${toolName(active.name)}${active.title ? `: ${active.title}` : ''}` : 'Executando…';
   $('#activity-summary').textContent = label;
+  $('#activity-ai').textContent = runningCount ? active?.ai || '' : '';
+  renderActivityPlan(items);
   const doneCount = items.length - runningCount;
   $('#activity-count').textContent = runningCount > 0
     ? `${items.length} ${items.length === 1 ? 'ação' : 'ações'} · ${runningCount} em andamento`
@@ -4625,6 +4921,23 @@ function renderActivityDrawer() {
   body.scrollTop = body.scrollHeight;
 }
 
+// Plano = última lista do TodoWrite enviada pela IA; o progresso vem dos status dela, nada é estimado.
+function renderActivityPlan(items) {
+  const box = $('#activity-plan');
+  const todos = items.findLast(i => i.name === 'TodoWrite' && Array.isArray(i.input?.todos))?.input.todos?.filter(t => t && typeof t.content === 'string');
+  box.hidden = !todos?.length;
+  if (box.hidden) return;
+  const done = todos.filter(t => t.status === 'completed').length;
+  const head = el('div', 'plan-head', `Plano · ${done}/${todos.length}`);
+  const list = el('ol', 'plan-list');
+  for (const t of todos) {
+    const li = el('li', `plan-item ${t.status || 'pending'}`, (t.status === 'in_progress' && t.activeForm) || t.content || '');
+    if (t.status === 'in_progress') li.setAttribute('aria-current', 'step');
+    list.append(li);
+  }
+  box.replaceChildren(head, list);
+}
+
 $('#activity-toggle').onclick = () => {
   state.activityOpen = !state.activityOpen;
   renderActivityDrawer();
@@ -4635,9 +4948,24 @@ $('#activity-close').onclick = () => {
   renderActivityDrawer();
 };
 
+// Só o scroll do usuário solta a âncora; conteúdo crescendo não dispara 'scroll', então o streaming segue sem saltos.
+let scrollFrame;
 function scrollDown(force) {
   const box = $('#messages');
-  if (force || box.scrollHeight - box.scrollTop - box.clientHeight < 160) box.scrollTop = box.scrollHeight;
+  if (force) state.scrollUnpinned = false;
+  cancelAnimationFrame(scrollFrame);
+  if (!emptyEl.isConnected && !state.scrollUnpinned) scrollFrame = requestAnimationFrame(() => {
+    if (!state.scrollUnpinned) {
+      box.scrollTop = box.scrollHeight;
+      $('#scroll-bottom').hidden = true;
+    }
+  });
+}
+function announceStatus(text) {
+  const live = $('#run-status');
+  if (!live) return;
+  live.textContent = '';
+  requestAnimationFrame(() => { live.textContent = text; });
 }
 
 // Lê o stream SSE (retorna id sequencial para reconexão via Last-Event-ID / ?after=N)
@@ -4662,9 +4990,11 @@ async function* sse(res) {
 function stopRun(run) {
   if (!run) return;
   run.explicitStop = true;
-  if (run.runId) {
-    fetch(`/api/runs/${run.runId}/stop`, { method: 'POST', keepalive: true }).catch(() => {});
-  }
+  // Se o usuário parou antes do primeiro evento, espere o id para cancelar também no servidor.
+  if (!run.runId) return;
+  api(`/api/runs/${run.runId}/stop`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', keepalive: true,
+  }).catch(err => toast(err.message, 'error'));
   run.abort?.abort();
 }
 
@@ -4742,6 +5072,7 @@ function takeDraftPayload() {
   };
   input.value = '';
   autosize();
+  updateComposerStats();
   state.attachments = [];
   renderAttachments();
   updateComposerActions();
@@ -4800,7 +5131,7 @@ async function send(queuedPayload = null, targetConv = null) {
   let userWrap = null;
   if (viewingAtStart && action === 'chat') {
     $('#empty')?.remove();
-    $('#messages').classList.remove('history');
+    $('#messages').classList.remove('history', 'history-fade');
     userWrap = userMsg(message, null, names, attachments);
     $('#messages').append(userWrap);
   }
@@ -4876,6 +5207,7 @@ async function send(queuedPayload = null, targetConv = null) {
             if (pending) { store.set(`allow:${data.conversationId}`, pending); localStorage.removeItem('allow:new'); }
             if (state.viewKey === initialKey) {
               state.viewKey = null;
+              store.set('lastConvId', data.conversationId);
               state.current = { id: data.conversationId, title: run.title, project_id: data.projectId, messages: [] };
               renderHeader();
               renderQueue();
@@ -4890,15 +5222,17 @@ async function send(queuedPayload = null, targetConv = null) {
               meta: data.hasCheckpoint ? { checkpoint: true } : null,
             });
           }
+          if (event === 'start' && run.explicitStop) stopRun(run);
           if (event === 'start') store.set(`conv:${data.conversationId}`, { ai: model, variant });
           if (event === 'end') {
             finishedStream = true;
+            if (isViewing()) announceStatus('Resposta concluída');
             if (data.assistantMessageId) {
               assistantMessageId = data.assistantMessageId;
               a.wrap.dataset.msgId = String(data.assistantMessageId);
             }
           }
-          if (event === 'aborted') { finishedStream = true; }
+          if (event === 'aborted') { finishedStream = true; if (isViewing()) announceStatus('Resposta interrompida'); }
           if (event === 'text') a.addText(data.text);
           if (event === 'model') { Object.assign(meta, { modelId: data.id, mismatch: data.mismatch }); a.setMeta(meta); }
           if (event === 'usage') { meta.usage = { input: (meta.usage?.input || 0) + data.input, cached: (meta.usage?.cached || 0) + (data.cached || 0), output: (meta.usage?.output || 0) + data.output }; a.setMeta(meta); }
@@ -4920,7 +5254,7 @@ async function send(queuedPayload = null, targetConv = null) {
               studio.notifyFileActivity(fp, isEditTool ? 'edit' : 'read', model);
             }
             if (!run.activity.some(x => x.id === data.id)) {
-              run.activity.push({ id: data.id, name: data.name, title: data.title || '', input: data.input || null, output: '', status: 'running', startedAt: Date.now(), endedAt: null });
+              run.activity.push({ id: data.id, name: data.name, title: data.title || '', input: data.input || null, output: '', status: 'running', startedAt: Date.now(), endedAt: null, ai: modelName });
               if (isViewing()) { state.activityItems = run.activity; renderActivityDrawer(); }
             }
           }
@@ -4957,7 +5291,7 @@ async function send(queuedPayload = null, targetConv = null) {
                 convId: run.convId,
                 viewing,
               });
-              a.askPermission(data, modelName, {
+              a.askPermission(data, modelName, { projectId: run.projectId,
                 getConvId: () => run.convId,
                 isViewing,
                 onAnswered: () => {
@@ -5215,6 +5549,7 @@ function toggleDictation() {
       const willOpen = moreMenu.hidden;
       moreMenu.hidden = !willOpen;
       moreBtn.setAttribute('aria-expanded', String(willOpen));
+      if (willOpen) focusPopoverFirst(moreMenu);
     };
     moreMenu.onclick = e => { if (e.target.closest('button')) closeMore(); };
     document.addEventListener('click', () => { if (!moreMenu.hidden) closeMore(); });
@@ -5228,12 +5563,6 @@ function toggleDictation() {
   $('#shortcuts-close').onclick = () => shortcutsDialog.close();
   shortcutsDialog.onclick = e => { if (e.target === shortcutsDialog) shortcutsDialog.close(); };
 
-  const isTypingTarget = target => {
-    if (!target) return false;
-    const tag = target.tagName;
-    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
-  };
-  const anyDialogOpen = () => Boolean(document.querySelector('dialog[open]'));
 
   document.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'd') {
@@ -5324,7 +5653,14 @@ function updateComposerStats() {
   const stats = $('#composer-stats');
   const val = $('#input')?.value || '';
   if (!stats) return;
-  if (val.length < 500) { stats.hidden = true; return; }
+  stats.classList.toggle('is-hint', val.length < 500);
+  if (val.length < 500) {
+    stats.textContent = state.settings?.general?.sendKey === 'ctrl-enter'
+      ? 'Ctrl+Enter envia · Enter quebra linha'
+      : 'Enter envia · Shift+Enter quebra linha';
+    stats.hidden = !val;
+    return;
+  }
   const approxTokens = Math.ceil(val.length / 4);
   stats.textContent = `${val.length.toLocaleString('pt-BR')} car. · ~${approxTokens.toLocaleString('pt-BR')} tok`;
   stats.hidden = false;
@@ -5353,8 +5689,15 @@ function userPromptHistory() {
 
 function autosize() {
   const input = $('#input');
+  const before = input.offsetHeight;
   input.style.height = 'auto';
-  input.style.height = `${input.scrollHeight}px`;
+  input.style.height = input.scrollHeight + 'px';
+  const delta = input.offsetHeight - before;
+  if (before && delta && document.activeElement === input && scrollBehavior() === 'smooth') {
+    const offset = Math.sign(delta) * Math.min(8, Math.abs(delta));
+    $('#composer').animate([{ transform: 'translateY(' + offset + 'px)' }, { transform: 'none' }], { duration: 120, easing: 'ease-out' });
+  }
+  scrollDown(); // composer cresceu e encolheu a conversa: mantém o fim à vista se estava ancorado
 }
 $('#input').addEventListener('input', () => {
   promptHistIdx = -1;
@@ -5746,12 +6089,16 @@ $('#split-select')?.addEventListener('change', e => renderSplitConv(e.target.val
 $('#split-swap')?.addEventListener('click', () => { if (splitConvId) openConversation(splitConvId); });
 
 // Trilho de turnos à direita + faixa sticky + J/K
+let turnMessages = [], stickyMessage = null;
 function syncTurnRail() {
   const rail = $('#turn-rail');
   const sticky = $('#sticky-turn');
   const box = $('#messages');
   if (!rail || !box) return;
   const userMsgs = [...box.querySelectorAll('.msg.user')];
+  turnMessages = userMsgs;
+  stickyMessage = null;
+  if (sticky) sticky.onclick = null;
   if (userMsgs.length < 2) {
     rail.hidden = true;
     if (sticky) sticky.hidden = true;
@@ -5763,7 +6110,7 @@ function syncTurnRail() {
     t.type = 'button';
     const preview = (m.dataset.rawText || m.querySelector('.bubble')?.textContent || '').replace(/\s+/g, ' ').trim();
     t.title = `Turno ${idx + 1}: ${preview.slice(0, 70)}`;
-    t.onclick = () => m.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    t.onclick = () => m.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
     return t;
   }));
   updateStickyTurn();
@@ -5774,20 +6121,26 @@ function updateStickyTurn() {
   const sticky = $('#sticky-turn');
   const rail = $('#turn-rail');
   if (!box || !sticky) return;
-  const userMsgs = [...box.querySelectorAll('.msg.user')];
-  if (userMsgs.length < 2) { sticky.hidden = true; return; }
+  if (turnMessages.length < 2) { sticky.hidden = true; return; }
   const top = box.scrollTop + 24;
-  let activeIdx = -1;
-  for (let i = 0; i < userMsgs.length; i++) {
-    if (userMsgs[i].offsetTop <= top) activeIdx = i;
+  let lo = 0, hi = turnMessages.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (turnMessages[mid].offsetTop <= top) lo = mid + 1;
+    else hi = mid;
   }
-  rail?.querySelectorAll('.turn-tick').forEach((tk, i) => tk.classList.toggle('active', i === activeIdx));
-  if (activeIdx >= 0 && box.scrollTop > userMsgs[activeIdx].offsetTop + 48) {
-    const m = userMsgs[activeIdx];
+  const m = turnMessages[lo - 1];
+  const show = !!m && box.scrollTop > m.offsetTop + 48;
+  if (stickyMessage !== m) {
+    stickyMessage = m;
+    rail?.querySelector('.turn-tick.active')?.classList.remove('active');
+    if (m) rail?.children[lo - 1]?.classList.add('active');
+  } else if (sticky.hidden === !show) return;
+  if (show) {
     const txt = (m.dataset.rawText || m.querySelector('.bubble')?.textContent || '').replace(/\s+/g, ' ').trim();
     sticky.textContent = txt.slice(0, 120);
     sticky.hidden = false;
-    sticky.onclick = () => m.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    sticky.onclick = () => m.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
   } else {
     sticky.hidden = true;
   }
@@ -5820,32 +6173,41 @@ document.addEventListener('keydown', e => {
       let cur = 0;
       for (let i = 0; i < userMsgs.length; i++) if (userMsgs[i].offsetTop <= top) cur = i;
       const next = e.key === 'j' ? Math.min(userMsgs.length - 1, cur + 1) : Math.max(0, cur - 1);
-      userMsgs[next]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      userMsgs[next]?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
     }
   }
 });
 
 // Botão flutuante "ir para o final"
+function scrollBehavior() {
+  return matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+}
 function updateScrollBottomBtn() {
   const box = $('#messages');
   const btn = $('#scroll-bottom');
   if (!box || !btn) return;
   const dist = box.scrollHeight - box.scrollTop - box.clientHeight;
-  btn.hidden = dist < 220;
-  if (!btn.hidden) {
-    let bottomOffset = 16;
-    for (const sel of ['#composer', '#activity-drawer', '#queue-box', '#check-result']) {
-      const node = $(sel);
-      if (node && !node.hidden) bottomOffset += node.offsetHeight + 8;
-    }
-    btn.style.setProperty('--scroll-btn-bottom', `${Math.max(108, bottomOffset)}px`);
+  btn.hidden = emptyEl.isConnected || dist < 80;
+  if (!btn.hidden && btn.offsetParent) {
+    const bottom = btn.offsetParent.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom;
+    btn.style.setProperty('--scroll-btn-bottom', (bottom + 12) + 'px');
   }
 }
-$('#messages')?.addEventListener('scroll', updateScrollBottomBtn, { passive: true });
+let lastScrollDist = 0;
+$('#messages')?.addEventListener('scroll', () => {
+  const box = $('#messages');
+  const dist = box.scrollHeight - box.scrollTop - box.clientHeight;
+  // Afastar do fim solta a âncora (até passo pequeno de trackpad); voltar perto do fim prende de novo.
+  if (dist > lastScrollDist + 2) state.scrollUnpinned = true;
+  else if (dist < 80) state.scrollUnpinned = false;
+  lastScrollDist = dist;
+  updateScrollBottomBtn();
+}, { passive: true });
 window.addEventListener('resize', updateScrollBottomBtn, { passive: true });
 $('#scroll-bottom')?.addEventListener('click', () => {
   const box = $('#messages');
-  box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+  state.scrollUnpinned = false;
+  box.scrollTo({ top: box.scrollHeight, behavior: scrollBehavior() });
 });
 
 // ---------- início ----------
@@ -5905,7 +6267,7 @@ async function attachToActiveServerRuns() {
             if (event === 'tool') {
               a.addTool(data);
               if (!run.activity.some(x => x.id === data.id)) {
-                run.activity.push({ id: data.id, name: data.name, title: data.title || '', input: data.input || null, output: '', status: 'running', startedAt: Date.now(), endedAt: null });
+                run.activity.push({ id: data.id, name: data.name, title: data.title || '', input: data.input || null, output: '', status: 'running', startedAt: Date.now(), endedAt: null, ai: modelName });
                 if (isViewing()) { state.activityItems = run.activity; renderActivityDrawer(); }
               }
             }
@@ -5924,7 +6286,7 @@ async function attachToActiveServerRuns() {
                 run.pendingPerms++;
                 run.permIds.push(data.id);
                 renderSidebar();
-                a.askPermission(data, modelName, {
+                a.askPermission(data, modelName, { projectId: run.projectId,
                   getConvId: () => run.convId,
                   isViewing,
                   onAnswered: () => {
@@ -5935,7 +6297,10 @@ async function attachToActiveServerRuns() {
                 });
               }
             }
-            if (event === 'end' || event === 'aborted' || event === 'error') break;
+            if (event === 'end' || event === 'aborted' || event === 'error') {
+              if (isViewing() && event !== 'error') announceStatus(event === 'end' ? 'Resposta concluída' : 'Resposta interrompida');
+              break;
+            }
             if (isViewing()) scrollDown();
           }
         } catch {} finally {
@@ -5961,6 +6326,9 @@ if ('serviceWorker' in navigator) {
 paintIcons();
 setTheme(document.documentElement.dataset.theme);
 greet();
+renderHomeActions();
+$('#projects')?.replaceChildren(makeSkeleton('sidebar', 3));
+$('#chats')?.replaceChildren(makeSkeleton('sidebar', 3));
 setBusy(false);
 try {
   const { models, modes, efforts } = await api('/api/models');
@@ -5978,6 +6346,12 @@ try {
   }
   await attachToActiveServerRuns();
 } catch (err) {
-  $('#messages').append(el('p', 'hint', `Não consegui falar com o servidor: ${err.message}`));
+  $('#projects')?.replaceChildren();
+  $('#chats')?.replaceChildren();
+  $('#messages').replaceChildren(errorCard({
+    title: 'Não foi possível iniciar o Aquino Code',
+    detail: err.message,
+    actions: [{ label: 'Tentar novamente', onClick: () => location.reload() }],
+  }));
 }
 $('#input').focus();

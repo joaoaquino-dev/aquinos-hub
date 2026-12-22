@@ -152,10 +152,11 @@
     <div id="sticky-turn" class="sticky-turn" hidden></div>
     <nav id="turn-rail" class="turn-rail" hidden aria-label="Navegação por turnos"></nav>
     <div id="stage-split" class="stage-split">
-    <section id="messages" aria-live="polite">
+    <section id="messages" aria-label="Conversa">
       <div id="empty">
         <h1 id="greeting">Olá, João</h1>
-        <p>Claude, Antigravity e ChatGPT trabalhando na sua pasta, com aprovação a cada ação.</p>
+        <p id="home-sub">Abra uma pasta, retome uma conversa ou escreva abaixo.</p>
+        <div id="home-actions" class="home-actions" role="group" aria-label="Ações rápidas"></div>
         <div id="home-resume" hidden></div>
         <div id="home-projects" hidden></div>
         <div id="recent" hidden></div>
@@ -181,12 +182,14 @@
       <div class="activity-bar">
         <button id="activity-toggle" class="activity-toggle" type="button" aria-expanded="false" aria-controls="activity-body">
           <span id="activity-dot" class="activity-dot"></span>
+          <span id="activity-ai" class="activity-ai"></span>
           <span id="activity-summary" class="activity-summary"></span>
           <span id="activity-count" class="activity-count"></span>
           <span class="activity-chev" data-icon="chevron"></span>
         </button>
         <button id="activity-close" class="icon-btn" type="button" title="Fechar painel de atividade" aria-label="Fechar painel de atividade" hidden><span data-icon="x"></span></button>
       </div>
+      <div id="activity-plan" class="activity-plan" hidden></div>
       <div id="activity-body" class="activity-body" hidden></div>
     </section>
 
@@ -374,7 +377,9 @@
         <li><span>Alternar IA (Claude / Antigravity / ChatGPT)</span><kbd>Alt + 1 / 2 / 3</kbd></li>
         <li><span>Próxima IA</span><kbd>Ctrl + Shift + M</kbd></li>
         <li><span>Ditar por voz</span><kbd>Ctrl + Shift + D</kbd></li>
-        <li><span>Buscar nas conversas</span><kbd>Ctrl + K</kbd></li>
+        <li><span>Buscar conversas, ações e modelos</span><kbd>Ctrl + K</kbd></li>
+        <li><span>Na busca, filtrar ações, arquivos ou conversas</span><kbd>&gt; / @ / #</kbd></li>
+        <li><span>Ações da conversa selecionada na busca</span><kbd>Tab</kbd></li>
         <li><span>Focar campo de mensagem</span><kbd>/</kbd></li>
         <li><span>Histórico de prompts no campo vazio</span><kbd>↑ / ↓</kbd></li>
         <li><span>Reiniciar servidor e recarregar</span><kbd>Ctrl + R</kbd></li>
@@ -388,8 +393,8 @@
     </div>
   </dialog>
   <dialog id="search" aria-label="Paleta de comandos e busca">
-    <input id="search-input" type="search" placeholder="Buscar conversas, projetos ou comandos…" autocomplete="off" aria-controls="search-results">
-    <ul id="search-results" role="listbox"></ul>
+    <input id="search-input" type="search" role="combobox" aria-label="Buscar conversas, ações e modelos" placeholder="Buscar… (&gt; ações, @ arquivos, # conversas)" autocomplete="off" aria-autocomplete="list" aria-expanded="true" aria-controls="search-results">
+    <ul id="search-results" role="listbox" aria-label="Resultados da busca"></ul>
   </dialog>
   <dialog id="artifacts-lib" aria-labelledby="artifacts-lib-title">
     <div class="art-lib-shell">
@@ -890,6 +895,7 @@
     </div>
   </dialog>
   <div id="toasts" aria-live="polite"></div>
+  <div id="run-status" class="sr-only" role="status"></div>
 
   <script type="module" src="/app.js"></script>
 </body>
