@@ -85,6 +85,85 @@ addColumn('messages', 'tools', 'TEXT'); // JSON: ações que o agente fez naquel
 addColumn('messages', 'meta', 'TEXT'); // JSON: modelo que respondeu e tokens gastos
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_source ON conversations(source, source_id) WHERE source IS NOT NULL AND source_id IS NOT NULL');
 
+// ---- Memória central: índice de busca (FTS5) mantido por triggers ----
+// Toda escrita em messages/memories atualiza o índice na mesma transação, então editar, apagar, rebobinar e apagar conversa
+// nunca deixam texto antigo para trás. Só SQL puro nos triggers: outro processo (versão antiga do app) escreve sem quebrar. Segredos são mascarados na saída (memory-search.js).
+addColumn('conversations', 'memory_off', 'INTEGER NOT NULL DEFAULT 0');
+db.exec(`
+  CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(text, kind UNINDEXED, conv UNINDEXED, role UNINDEXED, tokenize = 'unicode61 remove_diacritics 2');
+  CREATE TABLE IF NOT EXISTS memory_facts (
+    id INTEGER PRIMARY KEY,
+    layer TEXT NOT NULL CHECK (layer IN ('professional', 'global', 'project', 'temporary')),
+    project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'current' CHECK (status IN ('current', 'paused', 'historical')),
+    source TEXT NOT NULL DEFAULT 'user',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at TEXT
+  );
+  CREATE TRIGGER IF NOT EXISTS mem_msg_ai AFTER INSERT ON messages WHEN NEW.role IN ('user', 'assistant') BEGIN
+    INSERT INTO memory_fts (rowid, text, kind, conv, role)
+    SELECT NEW.id, substr(NEW.content, 1, 6000), 'm', NEW.conversation_id, NEW.role
+    WHERE length(trim(NEW.content)) >= 3 AND NOT EXISTS (SELECT 1 FROM conversations WHERE id = NEW.conversation_id AND memory_off = 1);
+  END;
+  CREATE TRIGGER IF NOT EXISTS mem_msg_au AFTER UPDATE OF content ON messages WHEN NEW.role IN ('user', 'assistant') BEGIN
+    DELETE FROM memory_fts WHERE rowid = OLD.id AND kind = 'm';
+    INSERT INTO memory_fts (rowid, text, kind, conv, role)
+    SELECT NEW.id, substr(NEW.content, 1, 6000), 'm', NEW.conversation_id, NEW.role
+    WHERE length(trim(NEW.content)) >= 3 AND NOT EXISTS (SELECT 1 FROM conversations WHERE id = NEW.conversation_id AND memory_off = 1);
+  END;
+  CREATE TRIGGER IF NOT EXISTS mem_msg_ad AFTER DELETE ON messages BEGIN
+    DELETE FROM memory_fts WHERE rowid = OLD.id AND kind = 'm';
+  END;
+  CREATE TRIGGER IF NOT EXISTS mem_mem_ai AFTER INSERT ON memories BEGIN
+    INSERT INTO memory_fts (rowid, text, kind, conv, role)
+    SELECT -NEW.id, substr(NEW.content, 1, 6000), CASE NEW.scope WHEN 'project' THEN 'n' ELSE 's' END, NEW.conversation_id, NULL
+    WHERE length(trim(NEW.content)) >= 3 AND NOT EXISTS (SELECT 1 FROM conversations WHERE id = NEW.conversation_id AND memory_off = 1);
+  END;
+  CREATE TRIGGER IF NOT EXISTS mem_mem_au AFTER UPDATE OF content ON memories BEGIN
+    DELETE FROM memory_fts WHERE rowid = -OLD.id AND kind IN ('n', 's');
+    INSERT INTO memory_fts (rowid, text, kind, conv, role)
+    SELECT -NEW.id, substr(NEW.content, 1, 6000), CASE NEW.scope WHEN 'project' THEN 'n' ELSE 's' END, NEW.conversation_id, NULL
+    WHERE length(trim(NEW.content)) >= 3 AND NOT EXISTS (SELECT 1 FROM conversations WHERE id = NEW.conversation_id AND memory_off = 1);
+  END;
+  CREATE TRIGGER IF NOT EXISTS mem_mem_ad AFTER DELETE ON memories BEGIN
+    DELETE FROM memory_fts WHERE rowid = -OLD.id AND kind IN ('n', 's');
+  END;
+  CREATE TRIGGER IF NOT EXISTS mem_conv_toggle AFTER UPDATE OF memory_off ON conversations BEGIN
+    DELETE FROM memory_fts WHERE conv = NEW.id;
+    INSERT INTO memory_fts (rowid, text, kind, conv, role)
+    SELECT id, substr(content, 1, 6000), 'm', conversation_id, role FROM messages
+    WHERE NEW.memory_off = 0 AND conversation_id = NEW.id AND role IN ('user', 'assistant') AND length(trim(content)) >= 3;
+    INSERT INTO memory_fts (rowid, text, kind, conv, role)
+    SELECT -id, substr(content, 1, 6000), 's', conversation_id, NULL FROM memories
+    WHERE NEW.memory_off = 0 AND conversation_id = NEW.id AND length(trim(content)) >= 3;
+  END;
+`);
+
+export function rebuildMemoryIndex() {
+  db.exec('BEGIN');
+  try {
+    db.exec(`
+      DELETE FROM memory_fts;
+      INSERT INTO memory_fts (rowid, text, kind, conv, role)
+        SELECT id, substr(content, 1, 6000), 'm', conversation_id, role FROM messages
+        WHERE role IN ('user', 'assistant') AND length(trim(content)) >= 3
+          AND conversation_id NOT IN (SELECT id FROM conversations WHERE memory_off = 1);
+      INSERT INTO memory_fts (rowid, text, kind, conv, role)
+        SELECT -id, substr(content, 1, 6000), CASE scope WHEN 'project' THEN 'n' ELSE 's' END, conversation_id, NULL FROM memories
+        WHERE length(trim(content)) >= 3
+          AND (conversation_id IS NULL OR conversation_id NOT IN (SELECT id FROM conversations WHERE memory_off = 1));
+    `);
+    db.exec('COMMIT');
+  } catch (err) { db.exec('ROLLBACK'); throw err; }
+  return memoryIndexStats();
+}
+export const memoryIndexStats = () => ({ ...db.prepare("SELECT COUNT(*) AS docs, COUNT(DISTINCT conv) AS conversations FROM memory_fts").get(),
+  excluded: db.prepare('SELECT COUNT(*) AS n FROM conversations WHERE memory_off = 1').get().n });
+// Primeira subida com histórico e índice vazio (ou banco antigo): constrói uma vez.
+if (db.prepare('SELECT COUNT(*) AS n FROM memory_fts').get().n === 0 && db.prepare('SELECT COUNT(*) AS n FROM messages').get().n > 0) rebuildMemoryIndex();
+
 const s = {
   projects: db.prepare('SELECT id, name, path, instructions, check_cmd FROM projects ORDER BY name COLLATE NOCASE'),
   project: db.prepare('SELECT id, name, path, instructions, check_cmd FROM projects WHERE id = ?'),
@@ -104,7 +183,7 @@ const s = {
   lastMessagesOfConv: db.prepare(`SELECT id, role, content, model, tools, meta, created_at
     FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 4`),
   removeProject: db.prepare('DELETE FROM projects WHERE id = ?'),
-  list: db.prepare('SELECT id, title, model, project_id, pinned, archived, parent_id, updated_at FROM conversations ORDER BY pinned DESC, updated_at DESC, id DESC'),
+  list: db.prepare('SELECT id, title, model, project_id, pinned, archived, parent_id, updated_at, memory_off FROM conversations ORDER BY pinned DESC, updated_at DESC, id DESC'),
   get: db.prepare('SELECT * FROM conversations WHERE id = ?'),
   childrenOf: db.prepare('SELECT id, title, model, parent_id, parent_message_id, updated_at FROM conversations WHERE parent_id = ? ORDER BY id'),
   recordDuel: db.prepare('INSERT INTO duels (project_id, prompt, winner_model, loser_model) VALUES (?, ?, ?, ?)'),
@@ -188,6 +267,31 @@ export function registerFile(convId, path, pathKey, source = 'tool') {
 export const findFile = (convId, pathKey) => s.fileByKey.get(convId, pathKey);
 export const getFile = id => s.fileGet.get(id);
 export const listFiles = convId => s.fileList.all(convId);
+
+// ---- Memória central: busca, fatos e controles ----
+// Resultado bruto da busca: já com data, título e projeto da origem. `match` vem de buildMatchQuery().
+export function searchMemoryRaw(match, limit = 60) {
+  return db.prepare(`
+    SELECT memory_fts.rowid AS rid, memory_fts.kind AS kind, memory_fts.conv AS conv, memory_fts.role AS role,
+      bm25(memory_fts) AS rank, snippet(memory_fts, 0, '', '', '…', 40) AS snippet,
+      COALESCE(m.created_at, mm.updated_at) AS at, COALESCE(c.project_id, mm.project_id) AS project_id, c.title AS title
+    FROM memory_fts
+    LEFT JOIN messages m ON memory_fts.kind = 'm' AND m.id = memory_fts.rowid
+    LEFT JOIN memories mm ON memory_fts.kind IN ('s', 'n') AND mm.id = -memory_fts.rowid
+    LEFT JOIN conversations c ON c.id = memory_fts.conv
+    WHERE memory_fts MATCH ? ORDER BY rank LIMIT ?`).all(match, limit);
+}
+export const setMemoryOff = (id, off) => db.prepare('UPDATE conversations SET memory_off = ? WHERE id = ?').run(off ? 1 : 0, id).changes > 0;
+export const listFacts = ({ projectId = null, all = false } = {}) => db.prepare(`
+  SELECT * FROM memory_facts WHERE ${all ? '1' : "(layer IN ('professional', 'global') OR (layer = 'project' AND project_id = ?)) AND status IN ('current', 'paused') AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)"}
+  ORDER BY layer, id`).all(...(all ? [] : [projectId ?? -1]));
+export function addFact({ layer, text, status = 'current', projectId = null, expiresAt = null }) {
+  return Number(db.prepare('INSERT INTO memory_facts (layer, project_id, text, status, expires_at) VALUES (?, ?, ?, ?, ?)').run(layer, projectId, text, status, expiresAt).lastInsertRowid);
+}
+export const updateFact = (id, { text, status }) => db.prepare('UPDATE memory_facts SET text = COALESCE(?, text), status = COALESCE(?, status), updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(text ?? null, status ?? null, id).changes > 0;
+export const removeFact = id => db.prepare('DELETE FROM memory_facts WHERE id = ?').run(id).changes > 0;
+// Resumo gerado antes de uma edição ou rebobinação já não descreve a conversa: apaga (o índice acompanha por trigger).
+const dropStaleSummary = (convId, keptUpToId) => db.prepare("DELETE FROM memories WHERE scope = 'conversation' AND conversation_id = ? AND upto_message_id > ?").run(convId, keptUpToId);
 
 // ---- Memória compartilhada ----
 export const listProjectNotes = projectId => s.memProjectNotes.all(projectId ?? null);
@@ -381,6 +485,7 @@ export function rewindForEdit(conversationId, messageId, content) {
     if (!msg || msg.role !== 'user') { db.exec('ROLLBACK'); return null; }
     s.updateMessageContent.run(content, messageId, conversationId);
     s.deleteMessagesAfter.run(conversationId, messageId);
+    dropStaleSummary(conversationId, messageId - 1);
     s.clearSessions.run(conversationId);
     const history = getMessages(conversationId).filter(m => m.id < messageId);
     db.exec('COMMIT');
@@ -398,6 +503,7 @@ export function rewindForRegenerate(conversationId) {
     const msg = s.lastUserMessage.get(conversationId);
     if (!msg) { db.exec('ROLLBACK'); return null; }
     s.deleteMessagesAfter.run(conversationId, msg.id);
+    dropStaleSummary(conversationId, msg.id);
     s.clearSessions.run(conversationId);
     const history = getMessages(conversationId).filter(m => m.id < msg.id);
     db.exec('COMMIT');

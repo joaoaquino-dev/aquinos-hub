@@ -27,7 +27,9 @@ import { browser } from './src/browser.js';
 import { createWinNotifier } from './src/win-notify.js';
 import { VIEWPORTS, STREAM_QUALITIES, getSettings, updateSettings, getSystemInfo, clearUploads, clearBrowserCaches } from './src/settings.js';
 import { readProfile, saveLearnings, saveFullProfile, syncProfileNow } from './src/profile.js';
-import { buildMemoryBlock, createSummaryScheduler, shouldSummarize, MEMORY_LIMITS } from './src/memory.js';
+import { buildMemoryBlock, createSummaryScheduler, shouldSummarize, MEMORY_LIMITS, RESUME_LIMITS } from './src/memory.js';
+import { recallMemory } from './src/memory-recall.js';
+import { queryTerms } from './src/memory-search.js';
 import {
   REMOTE_COOKIE,
   isLoopbackIp,
@@ -47,6 +49,7 @@ const SCRATCH = join(db.DATA_DIR, 'workspace'); // pasta das conversas sem proje
 mkdirSync(SCRATCH, { recursive: true });
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.png': 'image/png', '.json': 'application/json' };
 const pendingPermissions = new Map(); // id → resolve(boolean | { allow, updatedInput })
+const injectedMemory = new Map();     // convId → chaves de trechos já entregues à IA (não repetir a cada mensagem)
 const activeRuns = new Map();         // runId → runEntry (rodando no servidor, desacoplado do SSE)
 const recentRuns = new Map();         // runId → runEntry (mantido por 60s após terminar para reconexão SSE)
 const BROWSER_TOKEN = randomUUID();
@@ -258,10 +261,19 @@ async function streamTurn({
     if (!session) prefixParts.push(`[Regras do Aquino Code]\n${HUB_GUARD}`);
     if (!session && sysPrompt) prefixParts.push(`[Instruções do usuário]\n${sysPrompt}`);
     if (!session && projPrompt) prefixParts.push(`[Instruções do projeto]\n${projPrompt}`);
-    const memory = session ? '' : buildMemoryBlock({
+    // Busca por assunto em todas as conversas permitidas. Sessão retomada recebe só o que ainda não entregou nesta conversa.
+    const lastUser = [...history].reverse().find(m => m.role === 'user')?.content || '';
+    const recall = recallMemory({ query: queryTerms(rawMessage).length >= 3 ? rawMessage : `${rawMessage} ${lastUser}`, convId: id, projectId, exclude: session ? injectedMemory.get(id) : undefined });
+    const seen = injectedMemory.get(id) || injectedMemory.set(id, new Set()).get(id);
+    if (!session) seen.clear(); // sessão nova (ou outro modelo) ainda não viu nada
+    for (const h of recall.hits) seen.add(h.key);
+    if (seen.size > 300) seen.clear();
+    const memory = session ? buildMemoryBlock({ hits: recall.hits }, RESUME_LIMITS) : buildMemoryBlock({
       notes: projectId ? db.listProjectNotes(projectId) : [],
-      // Conversas avulsas não têm assunto em comum: só herdam resumos quando há projeto.
+      // Resumos recentes só do mesmo projeto; o resto da conversa solta vem da busca por assunto.
       summaries: projectId ? db.listSummaries(projectId, { exceptConversationId: id, limit: MEMORY_LIMITS.summaries }) : [],
+      facts: recall.facts,
+      hits: recall.hits,
     });
     if (memory) prefixParts.push(`[Memória compartilhada do Aquino Code]\n${memory}`);
     const finalMessage = prefixParts.length ? `${prefixParts.join('\n\n')}\n\n${text}` : text;
@@ -749,6 +761,32 @@ export function createServer() {
         const projectId = Number(searchParams.get('projectId')) || null;
         return json(res, 200, { notes: db.listProjectNotes(projectId), summaries: db.listSummaries(projectId) });
       }
+      if (method === 'GET' && pathname === '/api/memory/search') {
+        const q = String(searchParams.get('q') || '').slice(0, 300);
+        const projectId = Number(searchParams.get('projectId')) || null;
+        return json(res, 200, { hits: recallMemory({ query: q, projectId, limit: 10 }).hits, stats: db.memoryIndexStats() });
+      }
+      if (method === 'POST' && pathname === '/api/memory/reindex') return json(res, 200, db.rebuildMemoryIndex());
+      if (method === 'GET' && pathname === '/api/memory/facts') return json(res, 200, db.listFacts({ all: true }));
+      if (method === 'POST' && pathname === '/api/memory/facts') {
+        const b = await readJson(req);
+        const text = String(b.text || '').trim().slice(0, 600);
+        if (!text) return json(res, 400, { error: 'fato vazio' });
+        if (!['professional', 'global', 'project', 'temporary'].includes(b.layer)) return json(res, 400, { error: 'camada inválida' });
+        const projectId = b.layer === 'project' ? Number(b.projectId) || null : null;
+        if (b.layer === 'project' && (!projectId || !db.getProject(projectId))) return json(res, 400, { error: 'escolha um projeto' });
+        const days = Number(b.expiresInDays);
+        const expiresAt = b.layer === 'temporary' ? new Date(Date.now() + (days > 0 ? days : 7) * 86_400_000).toISOString().slice(0, 19).replace('T', ' ') : null;
+        return json(res, 200, { id: db.addFact({ layer: b.layer, text, projectId, expiresAt, status: ['current', 'paused', 'historical'].includes(b.status) ? b.status : 'current' }) });
+      }
+      const factMatch = pathname.match(/^\/api\/memory\/facts\/(\d+)$/);
+      if (factMatch && method === 'PATCH') {
+        const b = await readJson(req);
+        const status = ['current', 'paused', 'historical'].includes(b.status) ? b.status : undefined;
+        const text = typeof b.text === 'string' && b.text.trim() ? b.text.trim().slice(0, 600) : undefined;
+        return db.updateFact(Number(factMatch[1]), { text, status }) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'fato não encontrado' });
+      }
+      if (factMatch && method === 'DELETE') return db.removeFact(Number(factMatch[1])) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'fato não encontrado' });
       if (method === 'POST' && pathname === '/api/memories') {
         const body = await readJson(req);
         const content = String(body.content || '').trim().slice(0, 4000);
@@ -1199,13 +1237,15 @@ export function createServer() {
         const hasProject = Object.hasOwn(body, 'projectId');
         const hasPinned = typeof body.pinned === 'boolean';
         const hasArchived = typeof body.archived === 'boolean';
-        if (!hasTitle && !hasProject && !hasPinned && !hasArchived) return json(res, 400, { error: 'nada para atualizar' });
+        const hasMemoryOff = typeof body.memoryOff === 'boolean';
+        if (!hasTitle && !hasProject && !hasPinned && !hasArchived && !hasMemoryOff) return json(res, 400, { error: 'nada para atualizar' });
         if (hasTitle) {
           if (typeof body.title !== 'string' || !body.title.trim()) return json(res, 400, { error: 'título vazio' });
           if (!db.renameConversation(convId, body.title.trim().slice(0, 120))) return json(res, 404, { error: 'conversa não encontrada' });
         }
         if (hasPinned && !db.pinConversation(convId, body.pinned)) return json(res, 404, { error: 'conversa não encontrada' });
         if (hasArchived && !db.archiveConversation(convId, body.archived)) return json(res, 404, { error: 'conversa não encontrada' });
+        if (hasMemoryOff && !db.setMemoryOff(convId, body.memoryOff)) return json(res, 404, { error: 'conversa não encontrada' });
         if (hasProject) {
           const targetProjectId = body.projectId === null ? null : Number(body.projectId);
           if (targetProjectId !== null && (!Number.isInteger(targetProjectId) || targetProjectId <= 0 || !db.getProject(targetProjectId))) {
