@@ -31,3 +31,7 @@ Não corrigi: é efeito de perguntas repetidas palavra por palavra (típico de t
 ## Não verificado
 
 Acesso remoto pelo celular, ditado, PDF anexado, conversas grandes, aprovação com ferramenta real (os testes usaram modo plano).
+
+## Context Mode nos 3 CLIs
+
+Prova: pedir a cada CLI que chame `ctx_stats`. Claude e Codex (plugin `context-mode@context-mode`) responderam. O Antigravity falhou: o `agy` não lê `~/.gemini/antigravity/mcp_config.json` (`agy mcp list` vinha vazio). Corrigido com `agy mcp add context-mode npx -- -y context-mode@latest server --agent gemini`; depois respondeu. A configuração é da máquina, não do repositório.
