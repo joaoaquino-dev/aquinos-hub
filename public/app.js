@@ -5178,7 +5178,10 @@ async function sendNowWhileRunning(payload) {
     try {
       const r = await postJson('/api/chat/steer', { runId: run.runId, message: payload.message, attachments: payload.attachments || [] });
       if (r.injected) {
-        $('#messages').append(userMsg(payload.names?.length ? `${payload.message}\n\n📎 ${payload.names.join(', ')}` : payload.message));
+        // A resposta em andamento fica depois da mensagem injetada, igual à ordem gravada no banco.
+        const wrap = userMsg(payload.message, r.messageId, payload.names, payload.attachments);
+        if (run.assistant?.wrap?.isConnected) run.assistant.wrap.before(wrap); else $('#messages').append(wrap);
+        if (state.current?.id === run.convId) (state.current.messages ||= []).push({ id: r.messageId, role: 'user', content: payload.message });
         scrollDown(true);
         toast('Mensagem enviada para a IA em execução');
         return;
