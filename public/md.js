@@ -8,6 +8,9 @@ const localPath = u => {
   return /^[a-zA-Z]:[\\/]/.test(s) ? s : null;
 };
 
+// Caminho entre crases (absoluto ou relativo, sem espaço) de tipo que o painel sabe abrir.
+const CODE_PATH = /^(?:[a-zA-Z]:[\\/]|\.{0,2}[\\/])?(?:[\w.@-]+[\\/])*[\w@-][\w.@-]*\.(?:pdf|docx|txt|log|md|csv|json|html?|svg|png|jpe?g|webp|gif)$/i;
+
 export function inline(src) {
   const codes = [], files = [];
   let s = src.replace(/`([^`\n]+)`/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`);
@@ -25,7 +28,10 @@ export function inline(src) {
     .replace(/(?<!\w)_(?![\s_])(.+?)(?<!\s)_(?!\w)/g, '<em>$1</em>');
   return s.replace(/\u0001(\d+)\u0001/g, (_, i) => `<a href="#" class="file-link" data-file="${esc(files[i])}" title="${esc(files[i])}">`)
     .replace(/\u0002/g, '</a>')
-    .replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[i])}</code>`);
+    .replace(/\u0000(\d+)\u0000/g, (_, i) => {
+      const code = `<code>${esc(codes[i])}</code>`;
+      return CODE_PATH.test(codes[i]) ? `<a href="#" class="file-link" data-file="${esc(codes[i])}" title="Abrir no painel">${code}</a>` : code;
+    });
 }
 
 // Fecha com a mesma marca e tamanho igual ou maior (cerca de 4 crases pode conter blocos de 3).
