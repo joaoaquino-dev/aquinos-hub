@@ -44,3 +44,10 @@ test('streaming mantém o mesmo HTML do texto completo a cada fragmento', () => 
   }
   assert.ok(fixed.length >= 4);
 });
+
+test('cerca de 4 crases vira um bloco só e guarda blocos de 3 dentro', () => {
+  const html = render('````\nlinha 1\n```js\nx\n```\nlinha 2\n````\n\ndepois');
+  assert.equal((html.match(/<pre /g) || []).length, 1);
+  assert.ok(html.includes('linha 2'));
+  assert.ok(html.includes('depois'));
+});
