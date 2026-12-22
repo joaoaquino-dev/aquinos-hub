@@ -1,4 +1,4 @@
-import { render, inline } from './md.js';
+import { render, renderTail, inline } from './md.js';
 import { DEFAULT_PREFS, normalizePrefs, previewText, formatTabTitle, projectAttention, createNotifier, limitAlerts } from './notify.js';
 import { createQueue } from './queue.js';
 import { exportFilename, formatConversationMarkdown } from './export.js';
@@ -4221,22 +4221,39 @@ function assistantMsg(model, msgId = null) {
     updateToolsBox();
   };
   toolsToggle.onclick = () => setToolsOpen(!toolsOpen);
-  let text = '', frame = 0;
-  const born = []; // quando cada bloco surgiu, para o fade continuar entre um repaint e outro
+  let text = '', frame = 0, tail = '', stable = 0;
+  const born = [];
   const paint = () => {
     frame = 0;
-    body.innerHTML = render(text);
+    const next = renderTail(tail);
+    // Preserva o foco, a seleção e o estado dos blocos de código já concluídos.
+    while (body.childElementCount > stable) body.lastElementChild.remove();
+    body.insertAdjacentHTML('beforeend', next.blocks.join(''));
     const now = performance.now();
-    [...body.children].forEach((b, i) => {
-      born[i] ??= born.length ? now : 0; // o primeiro bloco já entra junto com a mensagem
+    for (let i = stable; i < body.childElementCount; i++) {
+      const b = body.children[i];
+      born[i] ??= i ? now : 0;
       const age = now - born[i];
-      if (age < 350) { b.classList.add('fresh'); b.style.animationDelay = `${-age}ms`; }
-    });
+      if (i && age < 350) { b.classList.add('fresh'); b.style.animationDelay = `${-age}ms`; }
+    }
+    stable += next.stable;
+    tail = next.tail;
   };
   return {
     wrap,
-    setText(t) { text = t; wrap._rawText = t; if (!frame) frame = requestAnimationFrame(paint); },
-    addText(t) { this.setText(text + t); },
+    setText(t) {
+      text = wrap._rawText = t;
+      if (frame) cancelAnimationFrame(frame);
+      frame = stable = 0;
+      tail = t;
+      body.innerHTML = render(t);
+    },
+    addText(t) {
+      text += t;
+      wrap._rawText = text;
+      tail += t;
+      if (!frame) frame = requestAnimationFrame(paint);
+    },
     get text() { return text; },
     // Modelo que o CLI disse ter respondido, tempo e tokens gastos; avisa se não for o escolhido.
     setMeta(m) {
@@ -5746,12 +5763,16 @@ $('#split-select')?.addEventListener('change', e => renderSplitConv(e.target.val
 $('#split-swap')?.addEventListener('click', () => { if (splitConvId) openConversation(splitConvId); });
 
 // Trilho de turnos à direita + faixa sticky + J/K
+let turnMessages = [], stickyMessage = null;
 function syncTurnRail() {
   const rail = $('#turn-rail');
   const sticky = $('#sticky-turn');
   const box = $('#messages');
   if (!rail || !box) return;
   const userMsgs = [...box.querySelectorAll('.msg.user')];
+  turnMessages = userMsgs;
+  stickyMessage = null;
+  if (sticky) sticky.onclick = null;
   if (userMsgs.length < 2) {
     rail.hidden = true;
     if (sticky) sticky.hidden = true;
@@ -5774,16 +5795,22 @@ function updateStickyTurn() {
   const sticky = $('#sticky-turn');
   const rail = $('#turn-rail');
   if (!box || !sticky) return;
-  const userMsgs = [...box.querySelectorAll('.msg.user')];
-  if (userMsgs.length < 2) { sticky.hidden = true; return; }
+  if (turnMessages.length < 2) { sticky.hidden = true; return; }
   const top = box.scrollTop + 24;
-  let activeIdx = -1;
-  for (let i = 0; i < userMsgs.length; i++) {
-    if (userMsgs[i].offsetTop <= top) activeIdx = i;
+  let lo = 0, hi = turnMessages.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (turnMessages[mid].offsetTop <= top) lo = mid + 1;
+    else hi = mid;
   }
-  rail?.querySelectorAll('.turn-tick').forEach((tk, i) => tk.classList.toggle('active', i === activeIdx));
-  if (activeIdx >= 0 && box.scrollTop > userMsgs[activeIdx].offsetTop + 48) {
-    const m = userMsgs[activeIdx];
+  const m = turnMessages[lo - 1];
+  const show = !!m && box.scrollTop > m.offsetTop + 48;
+  if (stickyMessage !== m) {
+    stickyMessage = m;
+    rail?.querySelector('.turn-tick.active')?.classList.remove('active');
+    if (m) rail?.children[lo - 1]?.classList.add('active');
+  } else if (sticky.hidden === !show) return;
+  if (show) {
     const txt = (m.dataset.rawText || m.querySelector('.bubble')?.textContent || '').replace(/\s+/g, ' ').trim();
     sticky.textContent = txt.slice(0, 120);
     sticky.hidden = false;

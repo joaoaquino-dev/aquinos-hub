@@ -24,8 +24,14 @@ const isBlockStart = (line, next = '') => FENCE.test(line) || /^#{1,6}\s/.test(l
 const cells = row => row.trim().replace(/^\||\|$/g, '').split('|').map(c => inline(c.trim()));
 
 export function render(src) {
+  return renderTail(src).blocks.join('\n');
+}
+
+// Se a resposta ainda está chegando, só a parte após os blocos estáveis precisa ser relida.
+export function renderTail(src) {
   const lines = String(src).replace(/\r\n?/g, '\n').split('\n');
   const out = [];
+  let stable = 0, start = 0;
   for (let i = 0; i < lines.length;) {
     const line = lines[i];
     const fence = line.match(FENCE);
@@ -92,6 +98,14 @@ export function render(src) {
       for (; i < lines.length && lines[i].trim() && !(para.length && isBlockStart(lines[i], lines[i + 1])); i++) para.push(lines[i]);
       out.push(`<p>${para.map(inline).join('<br>')}</p>`);
     }
+    // Tabelas e listas consultam a linha seguinte. Ambas precisam estar completas.
+    if (i + 2 < lines.length) {
+      stable = out.length;
+      start = i;
+    }
   }
-  return out.join('\n');
+  let tail = lines.slice(start).join('\n');
+  // O próximo fragmento pode completar um CRLF.
+  if (String(src).endsWith('\r')) tail = tail.slice(0, -1) + '\r';
+  return { blocks: out, stable, tail };
 }
