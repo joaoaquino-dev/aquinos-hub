@@ -557,6 +557,18 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
 .activity-count { flex: none; font-size: 12px; color: var(--muted); }
 .activity-chev { width: 16px; height: 16px; color: var(--muted); transition: transform var(--dur-base) var(--ease-out); }
 .activity-drawer.open .activity-chev { transform: rotate(90deg); }
+.activity-ai { flex: none; font-size: 12px; font-weight: 600; color: var(--muted); }
+.activity-drawer.running .activity-ai { color: var(--signal); }
+.activity-plan { border-top: 1px solid var(--border); padding: 6px 12px 8px; font-size: 12.5px; }
+.activity-plan[hidden] { display: none; }
+.plan-head { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.plan-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; max-height: 132px; overflow-y: auto; }
+.plan-item { position: relative; padding-left: 16px; color: var(--muted); overflow-wrap: anywhere; }
+.plan-item::before { content: ""; position: absolute; left: 2px; top: .5em; width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--border-strong); box-sizing: border-box; }
+.plan-item.in_progress { color: var(--text); }
+.plan-item.in_progress::before { background: var(--signal); border-color: var(--signal); }
+.plan-item.completed { text-decoration: line-through; }
+.plan-item.completed::before { background: var(--muted); border-color: var(--muted); }
 .activity-body {
   max-height: 260px; overflow-y: auto; border-top: 1px solid var(--border);
   padding: 8px 10px; display: grid; gap: 6px; background: color-mix(in srgb, var(--bg) 75%, transparent);
@@ -588,6 +600,14 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
 }
 .permission .q { font-weight: 600; margin-bottom: 6px; }
 .permission .what { font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; background: var(--code); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow-y: auto; }
+.perm-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 0; font-size: 12.5px; color: var(--muted); }
+.perm-meta .mono { font-family: "Cascadia Code", Consolas, monospace; color: var(--text); overflow-wrap: anywhere; }
+@media (max-width: 540px) {
+  .activity-count { display: none; }
+  .plan-list { max-height: 72px; }
+}
+.perm-risk.alto { color: var(--danger); }
+.perm-risk.medio { color: var(--warn); }
 .permission .preview { margin: 6px 0 0; padding: 8px 10px; background: var(--code); border: 1px solid var(--border); border-radius: 8px; max-height: 220px; overflow: auto; font-size: 12.5px; }
 .permission details { margin-top: 6px; font-size: 13px; color: var(--muted); }
 .permission details pre { margin: 6px 0 0; padding: 8px 10px; background: var(--code); border-radius: 8px; max-height: 240px; overflow: auto; font-size: 12px; }
