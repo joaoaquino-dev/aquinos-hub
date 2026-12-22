@@ -11,7 +11,7 @@ import { getGitStatus, getGitDiff, createCheckpoint, restoreCheckpoint } from '.
 import { createReplayRecorder, listReplays, readReplay, exportReplayHtml } from './src/replay.js';
 import { getRepoTree, getSessionChanges, revertProjectFile, getFileProvenance } from './src/radar.js';
 import { runBlindDuel, pickDuelWinner, cancelDuel } from './src/duel.js';
-import { FILE_TYPES, pathKey, writtenPathFromTool, checkViewable } from './src/files.js';
+import { FILE_TYPES, pathKey, writtenPathFromTool, checkViewable, checkUploadable } from './src/files.js';
 import { docxPage, errorPage } from './src/docx.js';
 import { getUsage, invalidateUsage } from './src/usage.js';
 import { scanLocalSources, importClaudeCode, importClaudeExport, importAntigravity, importGeminiTakeout } from './src/importer.js';
@@ -295,20 +295,7 @@ async function streamTurn({
         }
         runEntry.emit(e.type, e);
       },
-      askPermission: e => new Promise(ok => {
-        const pid = randomUUID();
-        const permPayload = { id: pid, runId, toolId: e.id, name: e.name, input: e.input, ...scopeTitle(e.title, cwd, e.input) };
-        runEntry.mine.add(pid);
-        runEntry.pendingPerms.set(pid, permPayload);
-        pendingPermissions.set(pid, decision => {
-          runEntry.mine.delete(pid);
-          runEntry.pendingPerms.delete(pid);
-          const allowed = typeof decision === 'object' && decision !== null ? decision.allow === true : Boolean(decision);
-          runEntry.emit('permission_resolved', { id: pid, allow: allowed });
-          ok(decision);
-        });
-        runEntry.emit('permission', permPayload);
-      }),
+      askPermission: e => requestApproval(runEntry, { toolId: e.id, name: e.name, input: e.input, ...scopeTitle(e.title, cwd, e.input) }),
       signal: runEntry.abort.signal,
     });
     if (result.sessionId) db.setSession(id, model, result.sessionId);
@@ -594,6 +581,49 @@ async function handleImportFile(req, res) {
   res.end();
 }
 
+// Cartão de aprovação do chat. Devolve a decisão crua (true/false ou { allow, ... }).
+function requestApproval(runEntry, fields) {
+  return new Promise(ok => {
+    const pid = randomUUID();
+    const payload = { id: pid, runId: runEntry.runId, ...fields };
+    runEntry.mine.add(pid);
+    runEntry.pendingPerms.set(pid, payload);
+    pendingPermissions.set(pid, decision => {
+      runEntry.mine.delete(pid);
+      runEntry.pendingPerms.delete(pid);
+      const allowed = typeof decision === 'object' && decision !== null ? decision.allow === true : Boolean(decision);
+      runEntry.emit('permission_resolved', { id: pid, allow: allowed });
+      ok(decision);
+    });
+    runEntry.emit('permission', payload);
+  });
+}
+
+// Upload num formulário: só arquivos da pasta do projeto e sempre com o ok do usuário (outside: nunca é aprovado em automático).
+async function uploadToPage({ runId, ref, selector, paths }) {
+  const run = runId ? activeRuns.get(runId) : null;
+  if (!run) throw new Error('upload só funciona durante uma conversa em andamento');
+  const conv = db.getConversation(run.convId);
+  const root = conv?.project_id ? db.getProject(conv.project_id)?.path : run.cwd;
+  const list = Array.isArray(paths) ? paths : [];
+  if (!list.length || list.length > 5) throw new Error('informe de 1 a 5 arquivos');
+  const files = list.map(p => {
+    const c = checkUploadable(p, root);
+    if (!c.ok) throw new Error(`${basename(String(p))}: ${c.error}`);
+    return c;
+  });
+  let host = '';
+  try { host = new URL(browser.getStatus().url).host; } catch { /* página sem URL */ }
+  const names = files.map(f => f.name);
+  const decision = await requestApproval(run, {
+    toolId: `upload-${randomUUID()}`, name: 'browser_upload', outside: true,
+    input: { arquivos: names, pagina: host },
+    title: `Anexar ${names.join(', ')} em ${host || 'página aberta'}`,
+  });
+  if (!(typeof decision === 'object' && decision !== null ? decision.allow === true : Boolean(decision))) throw new Error('o usuário não autorizou o envio do arquivo');
+  return browser.uploadFiles({ ref, selector, files: files.map(f => f.full) }, { byAi: true });
+}
+
 // Salva o PDF na pasta do projeto (ou na pasta das conversas soltas), sem sobrescrever, e registra na conversa.
 async function htmlToPdf({ html, filename, runId, conversationId = null }) {
   if (typeof html !== 'string' || html.length < 10) throw new Error('html vazio');
@@ -629,6 +659,8 @@ async function handleBrowserMcp(req, res) {
       browser_wait: () => browser.wait(args, { byAi: true }),
       browser_screenshot: () => browser.screenshot({ byAi: true }),
       browser_eval: () => browser.evaluate(args.expression, { byAi: true }),
+      browser_select: () => browser.select(args, { byAi: true }),
+      browser_upload: () => uploadToPage({ runId: body.runId, ref: args.ref, selector: args.selector, paths: args.paths }),
       html_to_pdf: () => htmlToPdf({ html: args.html, filename: args.filename, runId: body.runId }),
     };
     const fn = map[action];

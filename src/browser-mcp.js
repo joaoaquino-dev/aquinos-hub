@@ -17,7 +17,7 @@ export const BROWSER_TOOLS = [
   },
   {
     name: 'browser_snapshot',
-    description: 'Lê a página atual: URL, título, texto visível e lista numerada de elementos interativos ([e1], [e2]...) para clicar ou digitar.',
+    description: 'Lê a página atual: URL, título, texto visível e lista numerada de elementos interativos ([e1], [e2]...). Campos de formulário mostram rótulo, obrigatório, valor atual e opções; campos de arquivo aparecem mesmo escondidos.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -89,6 +89,32 @@ export const BROWSER_TOOLS = [
     name: 'browser_screenshot',
     description: 'Captura a tela atual do navegador como imagem para inspeção visual.',
     inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'browser_select',
+    description: 'Escolhe uma opção de um <select> (ref do snapshot ou selector), pelo texto ou pelo valor da opção.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string', description: 'Referência do snapshot (ex.: e4)' },
+        selector: { type: 'string', description: 'Seletor CSS alternativo' },
+        label: { type: 'string', description: 'Texto da opção' },
+        value: { type: 'string', description: 'Valor da opção (alternativa ao texto)' },
+      },
+    },
+  },
+  {
+    name: 'browser_upload',
+    description: 'Anexa arquivos a um campo input type=file (ref do snapshot). Só arquivos da pasta do projeto, e o usuário aprova cada envio.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string', description: 'Referência do campo de arquivo no snapshot' },
+        selector: { type: 'string', description: 'Seletor CSS alternativo' },
+        paths: { type: 'array', items: { type: 'string' }, description: 'Caminhos absolutos dos arquivos, dentro da pasta do projeto' },
+      },
+      required: ['paths'],
+    },
   },
   {
     name: 'html_to_pdf',

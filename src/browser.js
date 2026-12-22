@@ -113,27 +113,50 @@ const SNAPSHOT_SCRIPT = `(() => {
   const MAX_REFS = 100;
   const sel = 'a[href], button, input, textarea, select, [role="button"], [role="link"], [role="textbox"], [role="tab"], [role="menuitem"], [contenteditable="true"]';
   const els = [...document.querySelectorAll(sel)];
+  const clip = (t, n) => String(t || '').replace(/\\s+/g, ' ').trim().slice(0, n);
+  const labelOf = el => {
+    const aria = el.getAttribute('aria-label');
+    if (aria) return clip(aria, 80);
+    const by = el.getAttribute('aria-labelledby');
+    if (by) {
+      const t = clip(by.split(/\\s+/).map(i => document.getElementById(i)?.innerText || '').join(' '), 80);
+      if (t) return t;
+    }
+    if (el.labels && el.labels.length) return clip([...el.labels].map(l => l.innerText).join(' '), 80);
+    return clip(el.getAttribute('placeholder') || el.getAttribute('title') || '', 80);
+  };
   const items = [];
   let idx = 0;
   for (const el of els) {
     if (idx >= MAX_REFS) break;
+    const tag = el.tagName.toLowerCase();
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    const isFile = tag === 'input' && type === 'file';
     const rect = el.getBoundingClientRect();
     const style = getComputedStyle(el);
-    if (rect.width < 2 || rect.height < 2 || style.visibility === 'hidden' || style.display === 'none') continue;
+    const hidden = rect.width < 2 || rect.height < 2 || style.visibility === 'hidden' || style.display === 'none';
+    if (hidden && !isFile) continue; // campo de arquivo escondido continua na lista: é por ele que o upload acontece
     const ref = 'e' + (++idx);
     el.setAttribute('data-hub-ref', ref);
-    const tag = el.tagName.toLowerCase();
-    const type = el.getAttribute('type') || '';
     const role = el.getAttribute('role') || '';
-    const label = (
-      el.getAttribute('aria-label') ||
-      el.getAttribute('placeholder') ||
-      el.getAttribute('title') ||
-      (tag === 'input' || tag === 'textarea' ? el.value : el.innerText) ||
-      ''
-    ).replace(/\\s+/g, ' ').trim().slice(0, 80);
+    const isButtonInput = tag === 'input' && ['submit', 'button', 'reset'].includes(type);
+    const isField = (tag === 'input' || tag === 'textarea' || tag === 'select') && !isButtonInput;
+    const label = isButtonInput ? clip(el.value, 80) : isField ? labelOf(el) : clip(el.getAttribute('aria-label') || el.getAttribute('title') || el.innerText, 80);
     const desc = tag + (type ? '[' + type + ']' : role ? '[' + role + ']' : '');
-    items.push('[' + ref + '] ' + desc + (label ? ' "' + label + '"' : ''));
+    const flags = [];
+    if (isField) {
+      if (el.required || el.getAttribute('aria-required') === 'true') flags.push('obrigatório');
+      if (el.disabled) flags.push('desativado');
+      if (type === 'checkbox' || type === 'radio') flags.push(el.checked ? 'marcado' : 'desmarcado');
+      else if (isFile) flags.push('arquivo=' + (el.files && el.files.length ? [...el.files].map(f => f.name).join(',') : 'nenhum') + (hidden ? ' (campo escondido)' : ''));
+      else if (tag === 'select') {
+        const cur = el.selectedOptions[0];
+        flags.push('valor="' + clip(cur ? cur.text : '', 60) + '"');
+        flags.push('opções=[' + [...el.options].slice(0, 15).map(o => clip(o.text, 40)).join(' | ') + ']');
+      } else if (type === 'password') flags.push(el.value ? 'valor=(preenchido)' : 'valor=(vazio)');
+      else flags.push('valor="' + clip(el.value, 60) + '"');
+    }
+    items.push('[' + ref + '] ' + desc + (label ? ' "' + label + '"' : '') + (flags.length ? ' ' + flags.join(' ') : ''));
   }
   const text = (document.body?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, 3500);
   return {
@@ -704,6 +727,55 @@ class BrowserManager {
       try { ws.close(); } catch {}
       fetch(`${base}/json/close/${tab.id}`).catch(() => {});
     }
+  }
+
+  _selector({ ref, selector }) {
+    const sel = ref ? '[data-hub-ref="' + String(ref).replace(/"/g, '') + '"]' : selector;
+    if (!sel) throw new Error('Informe ref ou selector');
+    return sel;
+  }
+
+  async select({ ref, selector, value, label }, { byAi = true } = {}) {
+    await this.ensureStarted();
+    const sel = this._selector({ ref, selector });
+    const want = String(label ?? value ?? '').trim().toLowerCase();
+    if (!want) throw new Error('Informe value ou label da opção');
+    this.markAction('Escolhendo opção', want, { byAi });
+    const expr = '(() => {' +
+      'const el = document.querySelector(' + JSON.stringify(sel) + ');' +
+      "if (!el || el.tagName !== 'SELECT') return { error: 'elemento não é um <select>' };" +
+      'const opts = [...el.options];' +
+      'let j = opts.findIndex(o => o.value.toLowerCase() === ' + JSON.stringify(want) + ' || o.text.trim().toLowerCase() === ' + JSON.stringify(want) + ');' +
+      'if (j < 0) j = opts.findIndex(o => o.text.trim().toLowerCase().includes(' + JSON.stringify(want) + '));' +
+      "if (j < 0) return { error: 'opção não encontrada', options: opts.map(o => o.text.trim()).slice(0, 30) };" +
+      "if (opts[j].disabled) return { error: 'opção desativada' };" +
+      'el.selectedIndex = j;' +
+      "el.dispatchEvent(new Event('input', { bubbles: true }));" +
+      "el.dispatchEvent(new Event('change', { bubbles: true }));" +
+      'return { selected: opts[j].text.trim() };' +
+      '})()';
+    const res = await this.cdp('Runtime.evaluate', { expression: expr, returnByValue: true });
+    const val = res?.result?.value;
+    if (!val) throw new Error('Elemento não encontrado: ' + (ref || selector));
+    if (val.error) throw new Error(val.error + (val.options ? ': ' + val.options.join(' | ') : ''));
+    return { ok: true, ...val };
+  }
+
+  // Quem chama já validou os caminhos e obteve a aprovação do usuário (server.js).
+  async uploadFiles({ ref, selector, files }, { byAi = true } = {}) {
+    await this.ensureStarted();
+    const sel = this._selector({ ref, selector });
+    this.markAction('Anexando arquivo', files.map(f => f.split(/[\\/]/).pop()).join(', '), { byAi });
+    const found = await this.cdp('Runtime.evaluate', { expression: 'document.querySelector(' + JSON.stringify(sel) + ')', returnByValue: false });
+    const objectId = found?.result?.objectId;
+    if (!objectId) throw new Error('Elemento não encontrado: ' + (ref || selector));
+    const check = await this.cdp('Runtime.callFunctionOn', { objectId, returnByValue: true,
+      functionDeclaration: "function () { return this.tagName === 'INPUT' && this.type === 'file' ? { multiple: this.multiple } : null; }" });
+    const info = check?.result?.value;
+    if (!info) throw new Error('Elemento não é um campo de arquivo (input type=file)');
+    if (files.length > 1 && !info.multiple) throw new Error('Este campo aceita só um arquivo');
+    await this.cdp('DOM.setFileInputFiles', { objectId, files });
+    return { ok: true, attached: files.map(f => f.split(/[\\/]/).pop()) };
   }
 
   async evaluate(expression, { byAi = true } = {}) {

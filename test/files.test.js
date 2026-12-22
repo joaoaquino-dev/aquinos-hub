@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkViewable, localPathFromHref, writtenPathFromTool, pathKey } from '../src/files.js';
+import { checkViewable, checkUploadable, localPathFromHref, writtenPathFromTool, pathKey } from '../src/files.js';
 import { docxToHtml, docxPage } from '../src/docx.js';
 import { inline } from '../public/md.js';
 
@@ -83,4 +83,22 @@ test('ferramenta de escrita informa o caminho; leitura e caminho relativo não',
   assert.equal(writtenPathFromTool({ name: 'Write', input: { file_path: win } }), win);
   assert.equal(writtenPathFromTool({ name: 'Read', input: { file_path: win } }), null);
   assert.equal(writtenPathFromTool({ name: 'Write', input: { file_path: 'rel.txt' } }), null);
+});
+
+test('upload: só documento ou imagem de dentro da pasta do projeto', () => {
+  const root = mkdtempSync(join(tmpdir(), 'hub-up-root-'));
+  const outside = mkdtempSync(join(tmpdir(), 'hub-up-out-'));
+  try {
+    writeFileSync(join(root, 'cv.pdf'), '%PDF');
+    writeFileSync(join(root, 'run.exe'), 'MZ');
+    writeFileSync(join(root, '.env.txt'), 'X=1');
+    writeFileSync(join(outside, 'cv.pdf'), '%PDF');
+    assert.equal(checkUploadable(join(root, 'cv.pdf'), root).ok, true);
+    assert.match(checkUploadable(join(outside, 'cv.pdf'), root).error, /dentro da pasta/);
+    assert.match(checkUploadable(join(root, '..', 'x.pdf'), root).error, /não encontrado|dentro da pasta/);
+    assert.match(checkUploadable(join(root, 'run.exe'), root).error, /não pode ser anexado/);
+    assert.match(checkUploadable(join(root, '.env.txt'), root).error, /sensível/);
+    assert.match(checkUploadable('cv.pdf', root).error, /absoluto/);
+    assert.match(checkUploadable(root, root).error, /dentro da pasta/);
+  } finally { rmSync(root, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }); }
 });
