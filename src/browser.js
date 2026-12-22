@@ -666,6 +666,46 @@ class BrowserManager {
     return { ok: false, found: false };
   }
 
+  // PDF de um HTML numa aba temporária (a página que o usuário vê não muda). Sem scripts e sem rede: o HTML não lê arquivo
+  // local nem carrega nada de fora; imagens precisam estar embutidas (data:).
+  async printPdf(html, { byAi = true } = {}) {
+    await this.ensureStarted();
+    this.markAction('Gerando PDF', '', { byAi });
+    const base = `http://127.0.0.1:${this.port}`;
+    const tab = await (await fetch(`${base}/json/new?about:blank`, { method: 'PUT' })).json();
+    const ws = new WebSocket(tab.webSocketDebuggerUrl);
+    await new Promise((ok, no) => { ws.addEventListener('open', ok); ws.addEventListener('error', () => no(new Error('Não consegui abrir a aba do PDF'))); });
+    let n = 0;
+    const pending = new Map();
+    ws.addEventListener('message', ev => {
+      const m = JSON.parse(String(ev.data));
+      const p = pending.get(m.id);
+      if (!p) return;
+      pending.delete(m.id);
+      if (m.error) p.reject(new Error(m.error.message)); else p.resolve(m.result);
+    });
+    const rpc = (method, params = {}) => new Promise((resolve, reject) => {
+      const id = ++n;
+      const t = setTimeout(() => { pending.delete(id); reject(new Error(`Timeout em ${method}`)); }, 30000);
+      pending.set(id, { resolve: v => { clearTimeout(t); resolve(v); }, reject: e => { clearTimeout(t); reject(e); } });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+    try {
+      await rpc('Emulation.setScriptExecutionDisabled', { value: true });
+      await rpc('Network.enable');
+      await rpc('Network.setBlockedURLs', { urls: ['http://*', 'https://*', 'file://*', 'ftp://*', 'ws://*', 'wss://*'] });
+      await rpc('Page.enable');
+      const { frameTree } = await rpc('Page.getFrameTree');
+      await rpc('Page.setDocumentContent', { frameId: frameTree.frame.id, html: String(html) });
+      await sleep(400); // imagens data: e fontes do sistema assentam
+      const { data } = await rpc('Page.printToPDF', { printBackground: true, preferCSSPageSize: true, paperWidth: 8.27, paperHeight: 11.69, marginTop: 0.4, marginBottom: 0.4, marginLeft: 0.4, marginRight: 0.4 });
+      return Buffer.from(data, 'base64');
+    } finally {
+      try { ws.close(); } catch {}
+      fetch(`${base}/json/close/${tab.id}`).catch(() => {});
+    }
+  }
+
   async evaluate(expression, { byAi = true } = {}) {
     await this.ensureStarted();
     this.markAction('Executando script', String(expression).slice(0, 60), { byAi });

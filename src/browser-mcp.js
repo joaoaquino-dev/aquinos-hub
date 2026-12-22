@@ -91,6 +91,18 @@ export const BROWSER_TOOLS = [
     inputSchema: { type: 'object', properties: {} },
   },
   {
+    name: 'html_to_pdf',
+    description: 'Gera um PDF A4 a partir de HTML (sem scripts e sem rede: imagens só embutidas em data:). Salva na pasta do projeto e devolve o caminho. Cite o arquivo na resposta como link Markdown com o caminho devolvido.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        html: { type: 'string', description: 'Documento HTML completo, com o CSS dentro de <style>' },
+        filename: { type: 'string', description: 'Nome do arquivo, sem pasta (ex.: curriculo-empresa.pdf)' },
+      },
+      required: ['html'],
+    },
+  },
+  {
     name: 'browser_eval',
     description: 'Executa uma expressão JavaScript na página atual e devolve o resultado.',
     inputSchema: {
@@ -108,7 +120,7 @@ async function callHub(action, args = {}) {
       'Content-Type': 'application/json',
       'X-Hub-Browser-Token': HUB_TOKEN,
     },
-    body: JSON.stringify({ action, args }),
+    body: JSON.stringify({ action, args, runId: process.env.HUB_RUN_ID || null }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Erro HTTP ${res.status}`);

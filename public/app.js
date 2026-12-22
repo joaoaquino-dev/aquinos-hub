@@ -3026,6 +3026,8 @@ function renderActiveArtifact() {
   const art = artifactState.items[artifactState.activeIndex] || null;
   const fileFrame = $('#art-file-frame');
   const isFile = !!art?.file;
+  const pdfBtn = $('#art-pdf');
+  if (pdfBtn) pdfBtn.hidden = isFile || art?.lang !== 'html';
   for (const id of ['#art-open', '#art-folder']) { const b = $(id); if (b) b.hidden = !isFile || !art.file.exists; }
   if (fileFrame) {
     fileFrame.hidden = !isFile;
@@ -6220,12 +6222,29 @@ Permitir visualizar "${data.name}" aqui?`)) return;
     data = await res.json().catch(() => ({}));
   }
   if (!res.ok) { toast(data.error || `Erro ${res.status}`, 'error'); return; }
+  showFileInPanel(data);
+}
+
+function showFileInPanel(data) {
   artifactState.files = [...artifactState.files.filter(f => f.id !== data.id), data];
   syncArtifactsUi();
   artifactState.activeIndex = artifactState.items.findIndex(a => a.file?.id === data.id);
   if (!data.exists) toast(`${data.error}: ${data.name}`, 'warn');
   setArtifactPanelOpen(true);
 }
+
+$('#art-pdf')?.addEventListener('click', async e => {
+  const art = artifactState.items[artifactState.activeIndex];
+  if (!art || art.file || state.current?.id == null) { toast('Abra uma conversa salva para exportar', 'warn'); return; }
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    const data = await postJson('/api/artifacts/pdf', { conversationId: state.current.id, html: art.code, title: art.title });
+    toast(`PDF salvo: ${data.name}`, 'ok');
+    showFileInPanel(data);
+  } catch (err) { toast(`Não consegui gerar o PDF: ${err.message}`, 'error'); }
+  btn.disabled = false;
+});
 
 $('#messages').addEventListener('click', async e => {
   const fileLink = e.target.closest('a.file-link');
