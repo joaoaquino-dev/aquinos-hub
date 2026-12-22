@@ -11,6 +11,7 @@ test('fallbackTitle remove saudações, muletas e markdown e corta em palavra in
 
 test('cleanGeneratedTitle limpa aspas, prefixos e pontuação final', () => {
   assert.equal(cleanGeneratedTitle('Título: "Correção do login no Supabase."'), 'Correção do login no Supabase');
+  assert.equal(cleanGeneratedTitle('Título da conversa: Teste da branch'), 'Teste da branch');
   assert.equal(cleanGeneratedTitle('  '), null);
   assert.equal(cleanGeneratedTitle('Refatoração da sidebar\nExplicação extra'), 'Refatoração da sidebar');
 });

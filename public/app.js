@@ -5328,7 +5328,6 @@ async function send(queuedPayload = null, targetConv = null) {
           }
           if (event === 'tool') {
             a.addTool(data);
-            sound.tick();
             const fp = data.input?.file_path || data.input?.path || data.input?.Path || data.input?.TargetFile;
             if (fp) {
               const isEditTool = /edit|write|replace|patch|create/i.test(data.name || '');
@@ -5357,13 +5356,12 @@ async function send(queuedPayload = null, targetConv = null) {
           if (event === 'permission') {
             if (autoAllowed(data, run.convId)) postJson('/api/permission', { id: data.id, allow: true }).catch(err => toast(err.message, 'error'));
             else {
-              sound.attention();
               run.pendingPerms++;
               run.permIds.push(data.id);
               renderSidebar();
               updateDocumentTitle();
               const viewing = isViewing();
-              notifier.notify({
+              const permSound = notifier.notify({
                 event: 'permission',
                 title: `${modelName} aguarda aprovação`,
                 body: [toolName(data.name), data.title].filter(Boolean).join(': '),
@@ -5372,6 +5370,7 @@ async function send(queuedPayload = null, targetConv = null) {
                 convId: run.convId,
                 viewing,
               });
+              if (!permSound.sounded) sound.attention();
               a.askPermission(data, modelName, { projectId: run.projectId,
                 getConvId: () => run.convId,
                 isViewing,
@@ -5409,11 +5408,10 @@ async function send(queuedPayload = null, targetConv = null) {
     a.setMeta(meta);
     const viewingEnd = isViewing();
     if (viewingEnd) {
-      sound.done();
       requestAnimationFrame(() => { syncArtifactsUi({ selectLatest: !$('#artifact-panel')?.hidden }); syncTurnRail(); });
     }
     if ((!viewingEnd || !notifier.isFocused()) && run.convId != null) state.unread.add(run.convId);
-    notifier.notify({
+    const replySound = notifier.notify({
       event: 'reply',
       title: `${modelName} respondeu`,
       body: previewText(a.text) || run.title,
@@ -5422,6 +5420,7 @@ async function send(queuedPayload = null, targetConv = null) {
       convId: run.convId,
       viewing: viewingEnd,
     });
+    if (viewingEnd && !replySound.sounded) sound.done(); // um som só: o do aviso, se tocou; senão o discreto
     if (run.projectId && run.projectId === activeProjectId()) refreshGitChip(true);
     if (!viewingEnd && notifier.isFocused()) {
       toast(`${modelName} respondeu em "${run.title}"`, '', run.convId != null ? {

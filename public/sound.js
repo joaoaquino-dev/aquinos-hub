@@ -48,28 +48,24 @@ function tone({ freq = 220, freqEnd = null, duration = 0.06, type = 'sine', gain
 }
 
 export const sound = {
-  // Tique curto e grave a cada ação/tool call
-  tick() {
-    tone({ freq: 180, freqEnd: 110, duration: 0.045, type: 'triangle', gain: 0.04 });
-  },
-  // Nota baixa sustentada quando aguarda aprovação
+  // Duas notas suaves quando aguarda aprovação
   attention() {
-    tone({ freq: 260, duration: 0.22, type: 'sine', gain: 0.05 });
-    tone({ freq: 329.6, duration: 0.24, type: 'sine', gain: 0.035, delay: 0.08 });
+    tone({ freq: 523.25, duration: 0.16, gain: 0.035 });
+    tone({ freq: 659.25, duration: 0.22, gain: 0.03, delay: 0.1 });
   },
   // Acorde curto e limpo quando teste passa
   pass() {
-    tone({ freq: 392, duration: 0.14, type: 'sine', gain: 0.04 });
-    tone({ freq: 493.9, duration: 0.16, type: 'sine', gain: 0.04, delay: 0.07 });
-    tone({ freq: 587.3, duration: 0.22, type: 'sine', gain: 0.045, delay: 0.14 });
+    tone({ freq: 392, duration: 0.14, gain: 0.035 });
+    tone({ freq: 493.9, duration: 0.16, gain: 0.035, delay: 0.07 });
+    tone({ freq: 587.3, duration: 0.22, gain: 0.04, delay: 0.14 });
   },
-  // Dissonância seca quando teste falha
+  // Duas notas descendo quando teste falha (seno, sem chiado)
   fail() {
-    tone({ freq: 196, duration: 0.16, type: 'sawtooth', gain: 0.03 });
-    tone({ freq: 185, duration: 0.22, type: 'sawtooth', gain: 0.03, delay: 0.06 });
+    tone({ freq: 440, duration: 0.14, gain: 0.035 });
+    tone({ freq: 329.6, duration: 0.24, gain: 0.03, delay: 0.1 });
   },
-  // Pulso discreto ao finalizar turno
+  // Nota única e curta ao finalizar turno
   done() {
-    tone({ freq: 330, freqEnd: 440, duration: 0.11, type: 'sine', gain: 0.035 });
+    tone({ freq: 659.25, duration: 0.18, gain: 0.03 });
   },
 };
