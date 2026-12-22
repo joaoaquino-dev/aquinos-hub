@@ -109,3 +109,9 @@ test('normalizeSettings normaliza comandos / personalizados e ignora inválidos'
     { cmd: '/java-review', desc: 'Revisar Java', template: 'Revise este código Java:' },
   ]);
 });
+
+test('pesquisa na web: padrão ligado nos 3 CLIs e só o valor desligado explícito vale', async () => {
+  const { normalizeSettings } = await import('../src/settings.js');
+  assert.deepEqual(normalizeSettings({}).agent.webSearch, { claude: true, gemini: true, chatgpt: true });
+  assert.deepEqual(normalizeSettings({ agent: { webSearch: { gemini: false, claude: 'x' } } }).agent.webSearch, { claude: true, gemini: false, chatgpt: true });
+});

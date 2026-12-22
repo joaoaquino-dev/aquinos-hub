@@ -1768,6 +1768,8 @@ body.resizing-panel iframe { pointer-events: none; }
 .notify-row > span { display: grid; gap: 2px; min-width: 0; }
 .notify-row strong { font-size: 14px; font-weight: 500; }
 .notify-row small { font-size: 12.5px; color: var(--muted); }
+.web-switches { display: flex; gap: 14px; flex-wrap: wrap; }
+.web-switches label { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
 .switch {
   appearance: none; -webkit-appearance: none;
   position: relative; width: 38px; height: 22px; flex: none; margin: 0;
