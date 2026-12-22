@@ -358,7 +358,7 @@ function setAllow(a, id = state.current?.id) {
 }
 const autoAllowed = (p, id = state.current?.id) => {
   const a = getAllow(id);
-  return !p.outside && (a.all || a.tools.includes(toolName(p.name)));
+  return !p.outside && !p.alwaysAsk && (a.all || a.tools.includes(toolName(p.name)));
 };
 const MODE_DESC = {
   default: 'Confirma antes de editar arquivos ou rodar comandos',
@@ -4827,6 +4827,7 @@ function assistantMsg(model, msgId = null) {
       card.dataset.permId = p.id;
       card.append(el('div', 'q', `${modelName} quer: ${toolName(p.name)}`));
       if (p.outside) card.append(el('div', 'warn', '⚠ Fora da pasta do projeto. "Permitir tudo" não vale aqui.'));
+      if (p.alwaysAsk) card.append(el('div', 'warn', '⚠ Envio de arquivo para um site: sempre pede o seu ok.'));
       if (p.title) card.append(el('div', 'what', p.title));
       // Ação, local e risco pelo tipo da ferramenta; só leitura conhecida é "baixo", desconhecida fica "médio", fora da pasta sobe para alto.
       const pn = p.name || '';
@@ -4834,7 +4835,7 @@ function assistantMsg(model, msgId = null) {
         : /edit|write|replace|patch|create|delete|move|notebook/i.test(pn) ? ['Altera arquivo', 'médio']
         : /^(read|grep|glob|ls|search|fetch|websearch|webfetch)$/i.test(pn) ? ['Lê ou consulta', 'baixo']
         : ['Usa ferramenta', 'médio'];
-      const nivel = p.outside ? 'alto' : risco;
+      const nivel = p.outside || p.alwaysAsk ? 'alto' : risco;
       const onde = p.input?.file_path || p.input?.path || p.input?.Path || p.input?.TargetFile || p.input?.notebook_path || p.input?.cwd || state.projects.find(pr => pr.id === projectId)?.path;
       const pm = el('div', 'perm-meta');
       pm.append(el('span', null, acao));
@@ -4932,7 +4933,7 @@ function assistantMsg(model, msgId = null) {
       const deny = el('button', 'btn ghost');
       deny.innerHTML = 'Negar <kbd>Esc</kbd>';
       allow.type = always.type = all.type = deny.type = 'button';
-      buttons.append(allow, ...(p.outside ? [] : [always, all]), deny);
+      buttons.append(allow, ...(p.outside || p.alwaysAsk ? [] : [always, all]), deny);
       card.append(det, buttons);
       tools.append(card);
       if (isViewing()) {

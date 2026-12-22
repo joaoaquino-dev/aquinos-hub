@@ -118,7 +118,7 @@ export const BROWSER_TOOLS = [
   },
   {
     name: 'html_to_pdf',
-    description: 'Gera um PDF A4 a partir de HTML (sem scripts e sem rede: imagens só embutidas em data:). Salva na pasta do projeto e devolve o caminho. Cite o arquivo na resposta como link Markdown com o caminho devolvido.',
+    description: 'Gera um PDF A4 a partir de HTML (sem scripts e sem rede: imagens só embutidas em data:). Salva na pasta do projeto e devolve caminho e número de páginas. Cite o arquivo na resposta como link Markdown com o caminho devolvido.',
     inputSchema: {
       type: 'object',
       properties: {
