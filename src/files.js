@@ -1,7 +1,7 @@
 // Arquivos locais que o usuário pode visualizar no app. O caminho dito pelo modelo nunca autoriza nada sozinho:
 // só entram arquivos escritos por ferramenta da conversa ou confirmados pelo usuário (ver server.js).
-import { statSync } from 'node:fs';
-import { extname, isAbsolute, resolve, sep, basename } from 'node:path';
+import { statSync, realpathSync } from 'node:fs';
+import { extname, isAbsolute, resolve, sep, basename, relative } from 'node:path';
 
 export const FILE_TYPES = {
   '.docx': { mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', kind: 'docx' },
@@ -58,4 +58,24 @@ export function checkViewable(rawPath) {
   if (!st.isFile()) return { ok: false, status: 400, error: 'não é um arquivo' };
   if (st.size > MAX_FILE_BYTES) return { ok: false, status: 413, error: 'arquivo maior que 50 MB' };
   return { ok: true, full, ext, type, size: st.size, mtimeMs: st.mtimeMs };
+}
+
+// Arquivo que o agente pode anexar num formulário: só documentos e imagens de dentro da pasta do projeto (links simbólicos resolvidos).
+export const UPLOAD_EXTS = new Set([...Object.keys(FILE_TYPES), '.doc', '.odt', '.rtf']);
+export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+export function checkUploadable(rawPath, root) {
+  const p = String(rawPath || '');
+  if (!isAbsolute(p)) return { ok: false, error: 'caminho precisa ser absoluto' };
+  let full, base;
+  try { full = realpathSync(resolve(p)); } catch { return { ok: false, error: 'arquivo não encontrado' }; }
+  try { base = realpathSync(resolve(root)); } catch { return { ok: false, error: 'pasta do projeto não encontrada' }; }
+  const rel = relative(base, full);
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return { ok: false, error: 'o arquivo precisa estar dentro da pasta do projeto' };
+  const ext = extname(full).toLowerCase();
+  if (!UPLOAD_EXTS.has(ext)) return { ok: false, error: 'tipo ' + (ext || 'sem extensão') + ' não pode ser anexado' };
+  if (full.split(sep).some(x => SENSITIVE_SEGMENTS.has(x.toLowerCase())) || basename(full).toLowerCase().startsWith('.env')) return { ok: false, error: 'arquivo sensível' };
+  const st = statSync(full);
+  if (!st.isFile()) return { ok: false, error: 'não é um arquivo' };
+  if (st.size > MAX_UPLOAD_BYTES) return { ok: false, error: 'arquivo maior que 25 MB' };
+  return { ok: true, full, name: basename(full), size: st.size };
 }
