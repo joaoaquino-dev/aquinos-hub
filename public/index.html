@@ -10,6 +10,7 @@
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#0b0b0c">
   <script>document.documentElement.dataset.theme = localStorage.theme || 'dark';</script>
+  <link rel="stylesheet" href="/tokens.css">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -210,9 +211,9 @@
         <span id="voice-status">Ouvindo… fale "vírgula", "ponto final" ou Ctrl+Shift+D para parar</span>
         <button id="voice-stop" class="voice-stop" type="button">Parar</button>
       </div>
-      <textarea id="input" rows="1" placeholder="Pergunte qualquer coisa..." autocomplete="off"></textarea>
+      <textarea id="input" rows="1" placeholder="Pergunte qualquer coisa..." autocomplete="off" aria-label="Mensagem para a IA"></textarea>
       <div class="composer-bar">
-        <label class="icon-btn" title="Anexar arquivos" aria-label="Anexar arquivos"><span data-icon="clip"></span><input id="file" type="file" multiple hidden></label>
+        <label class="icon-btn" title="Anexar arquivos" aria-label="Anexar arquivos"><span data-icon="clip"></span><input id="file" class="sr-only" type="file" multiple></label>
         <button id="mic" class="icon-btn" type="button" title="Ditar por voz (Ctrl+Shift+D)" aria-label="Ditar por voz" aria-pressed="false"><span data-icon="mic"></span></button>
         <select id="project-pick" title="Pasta de trabalho" hidden></select>
         <div id="proj-picker" class="composer-picker">
@@ -297,7 +298,7 @@
       <button id="bp-fwd" class="icon-btn" type="button" title="Avançar" aria-label="Avançar"><span data-icon="arrowRight"></span></button>
       <button id="bp-reload" class="icon-btn" type="button" title="Recarregar" aria-label="Recarregar"><span data-icon="refresh"></span></button>
       <form id="bp-url-form" class="bp-url-form">
-        <input id="bp-url" type="text" class="mono" placeholder="Digite uma URL e aperte Enter" autocomplete="off" spellcheck="false">
+        <input id="bp-url" type="text" class="mono" placeholder="Digite uma URL e aperte Enter" autocomplete="off" spellcheck="false" aria-label="Endereço URL do navegador">
       </form>
     </div>
     <div id="bp-stage" class="bp-stage" tabindex="0">
@@ -357,7 +358,7 @@
     <button id="img-lightbox-close" class="icon-btn img-lightbox-close" type="button" aria-label="Fechar"><span data-icon="x"></span></button>
     <img id="img-lightbox-src" alt="">
   </dialog>
-  <dialog id="modal">
+  <dialog id="modal" aria-label="Confirmação">
     <form method="dialog">
       <h2></h2>
       <p></p>
@@ -405,7 +406,7 @@
         <button id="art-lib-close" class="icon-btn" type="button" aria-label="Fechar"><span data-icon="x"></span></button>
       </header>
       <div class="art-lib-controls">
-        <input id="art-lib-search" type="search" placeholder="Filtrar por título, linguagem ou conversa…" autocomplete="off">
+        <input id="art-lib-search" type="search" placeholder="Filtrar por título, linguagem ou conversa…" autocomplete="off" aria-label="Filtrar artefatos">
         <div class="art-tabs" role="tablist" aria-label="Filtro de artefatos">
           <button id="art-lib-all" class="art-tab" type="button" role="tab" aria-selected="true">Todos</button>
           <button id="art-lib-prev" class="art-tab" type="button" role="tab" aria-selected="false">Visualizáveis</button>
@@ -414,9 +415,9 @@
       <div id="art-lib-grid" class="art-lib-grid"></div>
     </div>
   </dialog>
-  <dialog id="usage">
+  <dialog id="usage" aria-labelledby="usage-title">
     <form method="dialog">
-      <div class="usage-head"><h2>Uso dos planos</h2><button value="" class="icon-btn" aria-label="Fechar"><span data-icon="x"></span></button></div>
+      <div class="usage-head"><h2 id="usage-title">Uso dos planos</h2><button value="" class="icon-btn" aria-label="Fechar"><span data-icon="x"></span></button></div>
       <div id="usage-body"></div>
       <div class="usage-foot"><span id="usage-at"></span><button id="usage-refresh" type="button" class="btn">Atualizar</button></div>
     </form>
@@ -454,7 +455,7 @@
         <h2 id="settings-title">Configurações</h2>
         <button id="settings-close" class="icon-btn" type="button" aria-label="Fechar"><span data-icon="x"></span></button>
       </header>
-      <div class="settings-tabs" role="tablist">
+      <div class="settings-tabs" role="tablist" aria-label="Seções de configurações">
         <button class="settings-tab active" type="button" role="tab" data-tab="general" aria-selected="true">Geral</button>
         <button class="settings-tab" type="button" role="tab" data-tab="profile" aria-selected="false">Perfil e atalhos</button>
         <button class="settings-tab" type="button" role="tab" data-tab="browser" aria-selected="false">Navegador</button>
@@ -721,10 +722,10 @@
 
         <div class="settings-panel" data-panel="extensions" hidden>
           <p class="settings-intro">Gerencie conectores MCP, skills (<code class="mono">SKILL.md</code>) e plugins para Claude Code e Antigravity.</p>
-          <div class="ext-subtabs" role="tablist">
-            <button class="ext-subtab active" type="button" data-ext="connectors">Conectores (MCP)</button>
-            <button class="ext-subtab" type="button" data-ext="skills">Skills</button>
-            <button class="ext-subtab" type="button" data-ext="plugins">Plugins</button>
+          <div class="ext-subtabs" role="tablist" aria-label="Categorias de extensões">
+            <button class="ext-subtab active" type="button" role="tab" data-ext="connectors">Conectores (MCP)</button>
+            <button class="ext-subtab" type="button" role="tab" data-ext="skills">Skills</button>
+            <button class="ext-subtab" type="button" role="tab" data-ext="plugins">Plugins</button>
           </div>
 
           <section class="ext-view" data-ext-panel="connectors">
@@ -830,7 +831,7 @@
             </div>
             <p class="import-desc">No claude.ai, vá em Configurações → Privacidade → Exportar dados e envie o ZIP ou o <code class="mono">conversations.json</code>.</p>
             <div class="import-actions">
-              <label class="btn" id="imp-lbl-claude-export"><span data-icon="upload"></span> Escolher arquivo<input id="imp-file-claude" type="file" accept=".json,.zip" hidden></label>
+              <label class="btn" id="imp-lbl-claude-export"><span data-icon="upload"></span> Escolher arquivo<input id="imp-file-claude" class="sr-only" type="file" accept=".json,.zip"></label>
             </div>
           </section>
 
@@ -844,7 +845,7 @@
             </div>
             <p class="import-desc">Exporte "Minha Atividade → Gemini Apps" pelo Google Takeout e envie o arquivo JSON, HTML ou o ZIP.</p>
             <div class="import-actions">
-              <label class="btn" id="imp-lbl-gemini-takeout"><span data-icon="upload"></span> Escolher arquivo<input id="imp-file-gemini" type="file" accept=".json,.html,.htm,.zip" hidden></label>
+              <label class="btn" id="imp-lbl-gemini-takeout"><span data-icon="upload"></span> Escolher arquivo<input id="imp-file-gemini" class="sr-only" type="file" accept=".json,.html,.htm,.zip"></label>
             </div>
           </section>
         </div>
@@ -903,12 +904,12 @@
     <div class="studio-shell">
       <header class="studio-head">
         <h2 id="studio-title">Estúdio Aquino Code</h2>
-        <nav class="studio-tabs" role="tablist">
-          <button class="studio-tab active" type="button" data-tab="radar">Radar</button>
-          <button class="studio-tab" type="button" data-tab="replay">Replay</button>
-          <button class="studio-tab" type="button" data-tab="duel">Duelo cego</button>
-          <button class="studio-tab" type="button" data-tab="changes">Alterações &amp; Blame</button>
-          <button class="studio-tab" type="button" data-tab="tree">Forks</button>
+        <nav class="studio-tabs" role="tablist" aria-label="Ferramentas do Estúdio">
+          <button class="studio-tab active" type="button" role="tab" data-tab="radar">Radar</button>
+          <button class="studio-tab" type="button" role="tab" data-tab="replay">Replay</button>
+          <button class="studio-tab" type="button" role="tab" data-tab="duel">Duelo cego</button>
+          <button class="studio-tab" type="button" role="tab" data-tab="changes">Alterações &amp; Blame</button>
+          <button class="studio-tab" type="button" role="tab" data-tab="tree">Forks</button>
         </nav>
         <button id="studio-close" class="icon-btn" type="button" aria-label="Fechar Estúdio"><span data-icon="x"></span></button>
       </header>
