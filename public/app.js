@@ -2253,6 +2253,7 @@ function setSettingsTab(tab) {
   document.querySelectorAll('#settings .settings-panel').forEach(p => { p.hidden = p.dataset.panel !== tab; });
   if (tab === 'import') scanImports();
   if (tab === 'notifications') renderNotifySettings();
+  if (tab === 'schedules') loadSchedulesUi();
   if (tab === 'extensions') loadExtensions(activeExtTab);
   if (tab === 'profile') loadProfileAndSlashUi();
   if (tab === 'general' || tab === 'browser') loadSettingsUi();
@@ -2477,6 +2478,46 @@ async function loadFactsUi() {
     list.append(li);
   }
 }
+
+// Agendamentos: prompts que o servidor roda sozinho no horário.
+const REPEAT_LABEL = { '': 'uma vez', daily: 'todo dia', weekly: 'toda semana' };
+async function loadSchedulesUi() {
+  const list = $('#schedule-list');
+  const items = await api('/api/schedules').catch(() => []);
+  list.replaceChildren();
+  if (!items.length) list.append(el('li', 'empty-note', 'Nenhum agendamento.'));
+  for (const t of items) {
+    const li = el('li', 'profile-item');
+    const when = new Date(t.run_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+    li.append(el('span', 'profile-item-text', `${t.done ? 'Feito' : when} · ${REPEAT_LABEL[t.repeat]} · ${t.model}: ${t.title}`));
+    const acts = el('div', 'profile-item-actions');
+    if (t.last_conversation_id) {
+      const open = el('button', 'btn ghost', 'Abrir resultado');
+      open.type = 'button';
+      open.onclick = () => { $('#settings').close?.(); openConversation(t.last_conversation_id); };
+      acts.append(open);
+    }
+    const del = el('button', 'icon-btn');
+    del.type = 'button';
+    del.title = del.ariaLabel = 'Apagar agendamento';
+    del.innerHTML = icon('x');
+    del.onclick = async () => { await api(`/api/schedules/${t.id}`, { method: 'DELETE' }); loadSchedulesUi(); };
+    acts.append(del);
+    li.append(acts);
+    list.append(li);
+  }
+}
+$('#schedule-form').onsubmit = async e => {
+  e.preventDefault();
+  const prompt = $('#schedule-prompt').value.trim();
+  const runAt = new Date($('#schedule-when').value).getTime();
+  if (!prompt || !Number.isFinite(runAt)) return toast('Escreva o prompt e escolha data e hora.', 'error');
+  try {
+    await postJson('/api/schedules', { prompt, runAt, repeat: $('#schedule-repeat').value, model: $('#schedule-model').value });
+    $('#schedule-prompt').value = '';
+    loadSchedulesUi();
+  } catch (err) { toast(err.message, 'error'); }
+};
 
 async function loadMemoryExtras() {
   loadFactsUi();

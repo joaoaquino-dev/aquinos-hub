@@ -617,3 +617,29 @@ export function importConversation({
     throw err;
   }
 }
+
+// Tarefas agendadas: um prompt que o servidor roda sozinho no horário (modo plano, só leitura).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS schedules (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    model TEXT NOT NULL,
+    variant TEXT NOT NULL DEFAULT '',
+    run_at INTEGER NOT NULL,
+    repeat TEXT NOT NULL DEFAULT '',
+    last_run_at INTEGER,
+    last_conversation_id INTEGER,
+    done INTEGER NOT NULL DEFAULT 0
+  );
+`);
+export const listSchedules = () => db.prepare('SELECT * FROM schedules ORDER BY done, run_at').all();
+export const addSchedule = ({ title, prompt, model, variant = '', runAt, repeat = '' }) =>
+  Number(db.prepare('INSERT INTO schedules (title, prompt, model, variant, run_at, repeat) VALUES (?, ?, ?, ?, ?, ?)').run(title, prompt, model, variant, runAt, repeat).lastInsertRowid);
+export const removeSchedule = id => db.prepare('DELETE FROM schedules WHERE id = ?').run(id).changes > 0;
+export const dueSchedules = (now = Date.now()) => db.prepare('SELECT * FROM schedules WHERE done = 0 AND run_at <= ? ORDER BY run_at').all(now);
+// Marca a execução e já grava o próximo horário (ou encerra), antes de rodar: um crash não repete a tarefa.
+export const markScheduleRan = (id, { nextAt = null, conversationId = null, now = Date.now() } = {}) =>
+  db.prepare('UPDATE schedules SET last_run_at = ?, last_conversation_id = COALESCE(?, last_conversation_id), run_at = COALESCE(?, run_at), done = ? WHERE id = ?')
+    .run(now, conversationId, nextAt, nextAt == null ? 1 : 0, id).changes > 0;
+export const setScheduleConversation = (id, conversationId) => db.prepare('UPDATE schedules SET last_conversation_id = ? WHERE id = ?').run(conversationId, id).changes > 0;
