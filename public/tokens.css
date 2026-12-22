@@ -1,4 +1,4 @@
-/* Aquino Code: tokens de tema, superfícies, escala, tipografia e movimento (Fase 1). */
+/* Aquino Code: tokens de tema, superfícies, escala, tipografia e movimento (Fases 1 a 3). */
 :root, [data-theme="dark"] {
   --theme-scheme: dark;
   color-scheme: var(--theme-scheme);
@@ -17,7 +17,7 @@
   --specular: rgba(255, 255, 255, 0.11);
   --specular-soft: rgba(255, 255, 255, 0.06);
   --text: #ededf0;
-  --muted: #8b8b94;
+  --muted: #9696a0;
   --user: #1b1b20;
   --code: #0b0b0d;
   --code-head-bg: #131317;
@@ -45,7 +45,12 @@
   --shadow-composer-focus: inset 0 1px 0 var(--specular), 0 0 0 1px var(--border-strong), 0 20px 46px -18px rgba(0, 0, 0, 0.92);
   --shadow-send: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 1px 2px rgba(0, 0, 0, 0.55), 0 4px 10px -4px rgba(0, 0, 0, 0.75);
   --shadow-press: inset 0 1px 3px rgba(0, 0, 0, 0.45);
-  --danger-text: #ffffff;
+  --shadow-drawer: -8px 0 32px rgba(0, 0, 0, 0.45);
+  --shadow-sidebar: 0 0 40px rgba(0, 0, 0, 0.45);
+  --backdrop: rgba(3, 6, 12, 0.64);
+  --backdrop-soft: rgba(0, 0, 0, 0.45);
+  --backdrop-strong: rgba(0, 0, 0, 0.78);
+  --danger-text: #09090a;
   --preview-bg: #ffffff;
   --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a90' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --folder-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a90' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'/%3E%3C/svg%3E");
@@ -68,7 +73,7 @@
   --specular: rgba(255, 255, 255, 0.98);
   --specular-soft: rgba(255, 255, 255, 0.7);
   --text: #121214;
-  --muted: #66666d;
+  --muted: #5e5e65;
   --user: #f1f0ec;
   --code: #f0f0ec;
   --code-head-bg: #e9e8e3;
@@ -83,10 +88,10 @@
   --accent-2: #121214;
   --accent-text: #ffffff;
   --accent-glow: transparent;
-  --signal: #c4560a;
-  --ok: #2f8a4c;
+  --signal: #b84d06;
+  --ok: #24753e;
   --danger: #c4372f;
-  --warn: #a8700f;
+  --warn: #8f5d08;
   --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.08), 0 8px 24px -10px rgba(0, 0, 0, 0.16);
   --shadow-raise: inset 0 1px 0 var(--specular), 0 1px 2px rgba(0, 0, 0, 0.12), 0 5px 12px -6px rgba(0, 0, 0, 0.18);
   --shadow-well: inset 0 1px 3px rgba(0, 0, 0, 0.13);
@@ -96,10 +101,15 @@
   --shadow-composer-focus: inset 0 1px 0 var(--specular), 0 0 0 1px var(--border-strong), 0 18px 38px -16px rgba(0, 0, 0, 0.18);
   --shadow-send: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(0, 0, 0, 0.22), 0 4px 10px -4px rgba(0, 0, 0, 0.25);
   --shadow-press: inset 0 1px 2px rgba(0, 0, 0, 0.16);
+  --shadow-drawer: -8px 0 28px rgba(0, 0, 0, 0.16);
+  --shadow-sidebar: 0 0 32px rgba(0, 0, 0, 0.18);
+  --backdrop: rgba(15, 17, 22, 0.36);
+  --backdrop-soft: rgba(15, 17, 22, 0.28);
+  --backdrop-strong: rgba(15, 17, 22, 0.72);
   --danger-text: #ffffff;
   --preview-bg: #ffffff;
-  --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2366666d' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  --folder-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2366666d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'/%3E%3C/svg%3E");
+  --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235e5e65' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --folder-ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235e5e65' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'/%3E%3C/svg%3E");
 }
 
 :root {
@@ -121,6 +131,7 @@
   --radius-composer: 26px;
   --radius-pill: 999px;
   --shadow-highlight: inset 0 1px 0 var(--specular);
+  --shadow-highlight-soft: inset 0 1px 0 var(--specular-soft);
 
   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "Cascadia Code", Consolas, ui-monospace, monospace;
