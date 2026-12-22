@@ -599,7 +599,7 @@ function requestApproval(runEntry, fields) {
   });
 }
 
-// Upload num formulário: só arquivos da pasta do projeto e sempre com o ok do usuário (outside: nunca é aprovado em automático).
+// Upload num formulário: só arquivos da pasta do projeto e sempre com o ok do usuário (alwaysAsk: nunca é aprovado em automático).
 async function uploadToPage({ runId, ref, selector, paths }) {
   const run = runId ? activeRuns.get(runId) : null;
   if (!run) throw new Error('upload só funciona durante uma conversa em andamento');
@@ -616,7 +616,7 @@ async function uploadToPage({ runId, ref, selector, paths }) {
   try { host = new URL(browser.getStatus().url).host; } catch { /* página sem URL */ }
   const names = files.map(f => f.name);
   const decision = await requestApproval(run, {
-    toolId: `upload-${randomUUID()}`, name: 'browser_upload', outside: true,
+    toolId: `upload-${randomUUID()}`, name: 'browser_upload', alwaysAsk: true,
     input: { arquivos: names, pagina: host },
     title: `Anexar ${names.join(', ')} em ${host || 'página aberta'}`,
   });
@@ -639,7 +639,8 @@ async function htmlToPdf({ html, filename, runId, conversationId = null }) {
   const pdf = await browser.printPdf(html, { byAi: Boolean(run) });
   await writeFile(out, pdf);
   const row = convId ? db.registerFile(convId, out, pathKey(out), 'tool') : null;
-  return { path: out, name: basename(out), bytes: pdf.length, ...(row ? { fileId: row.id } : {}) };
+  const pages = Number(pdf.toString('latin1').match(/\/Count\s+(\d+)/)?.[1]) || null; // o Chrome grava a contagem no nó raiz
+  return { path: out, name: basename(out), bytes: pdf.length, pages, ...(row ? { fileId: row.id } : {}) };
 }
 
 async function handleBrowserMcp(req, res) {
