@@ -345,6 +345,10 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
 
 /* ---------- mensagens ---------- */
 .msg { margin-top: 24px; }
+.msg.assistant[data-msg-id]:not(:last-child) > .body {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 160px;
+}
 .msg.user { display: flex; flex-direction: column; align-items: flex-end; }
 .msg.user .bubble {
   max-width: 84%; padding: 11px 17px; border-radius: 18px 18px 6px 18px;

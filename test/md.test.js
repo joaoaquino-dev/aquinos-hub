@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { render, inline } from '../public/md.js';
+import { render, renderTail, inline } from '../public/md.js';
 
 test('markdown escapa HTML (a saída vai para innerHTML)', () => {
   assert.equal(render('<img src=x onerror=alert(1)>'), '<p>&lt;img src=x onerror=alert(1)&gt;</p>');
@@ -29,4 +29,18 @@ test('blocos: título, lista, código, citação e tabela', () => {
   assert.equal(render('> citado'), '<blockquote><p>citado</p></blockquote>');
   assert.match(render('| a | b |\n|---|---|\n| 1 | 2 |'), /<th>a<\/th><th>b<\/th>.*<td>1<\/td><td>2<\/td>/s);
   assert.equal(render('linha 1\nlinha 2\n\nnovo'), '<p>linha 1<br>linha 2</p>\n<p>novo</p>');
+});
+
+test('streaming mantém o mesmo HTML do texto completo a cada fragmento', () => {
+  const source = '# A\r\ntexto\r\n\r\n- a\n\n- b\n  - c\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n~~~js\n<x>\n\n~~~\n> fim\n';
+  const fixed = [];
+  let tail = '', text = '';
+  for (const char of source) {
+    text += char;
+    const next = renderTail(tail + char);
+    assert.equal([...fixed, ...next.blocks].join('\n'), render(text));
+    fixed.push(...next.blocks.slice(0, next.stable));
+    tail = next.tail;
+  }
+  assert.ok(fixed.length >= 4);
 });
