@@ -2,7 +2,7 @@ import { render, renderTail, inline } from './md.js';
 import { DEFAULT_PREFS, normalizePrefs, previewText, formatTabTitle, projectAttention, createNotifier, limitAlerts } from './notify.js';
 import { createQueue } from './queue.js';
 import { exportFilename, formatConversationMarkdown } from './export.js';
-import { normalizeLang, isPreviewable, inferTitle, artifactFilename, buildPreviewSrcdoc } from './artifacts.js';
+import { normalizeLang, isPreviewable, inferTitle, artifactFilename, artifactVersions, artifactMarkdown, buildPreviewSrcdoc } from './artifacts.js';
 import { extractDiffSpec, computeLineDiff, buildLineHunks, applySelectedLineHunks } from './diff.js';
 import { dictate } from './voice.js';
 import { parseChoiceMessage, formatChoiceReply } from './choices.js';
@@ -3069,6 +3069,10 @@ function renderActiveArtifact() {
   const isFile = !!art?.file;
   const pdfBtn = $('#art-pdf');
   if (pdfBtn) pdfBtn.hidden = isFile || art?.lang !== 'html';
+  for (const id of ['#art-md', '#art-docx']) { const b = $(id); if (b) b.hidden = isFile || !art; }
+  const vers = artifactVersions(artifactState.items, artifactState.activeIndex), at = vers.indexOf(artifactState.activeIndex);
+  const prevBtn = $('#art-prev');
+  if (prevBtn) { prevBtn.hidden = at < 1; prevBtn.textContent = `Versão anterior (${at} de ${vers.length})`; }
   for (const id of ['#art-open', '#art-folder']) { const b = $(id); if (b) b.hidden = !isFile || !art.file.exists; }
   if (fileFrame) {
     fileFrame.hidden = !isFile;
@@ -3240,6 +3244,22 @@ $('#art-select')?.addEventListener('change', e => {
   const art = artifactState.items[artifactState.activeIndex];
   if (art && !art.previewable) artifactState.mode = 'code';
   renderActiveArtifact();
+});
+$('#art-prev')?.addEventListener('click', () => {
+  const vers = artifactVersions(artifactState.items, artifactState.activeIndex), at = vers.indexOf(artifactState.activeIndex);
+  if (at < 1) return;
+  artifactState.activeIndex = vers[at - 1];
+  renderActiveArtifact();
+});
+$('#art-md')?.addEventListener('click', () => {
+  const art = artifactState.items[artifactState.activeIndex];
+  if (art && !art.file) saveBlob(new Blob([artifactMarkdown(art)], { type: 'text/markdown;charset=utf-8' }), artifactFilename({ ...art, lang: 'markdown' }));
+});
+$('#art-docx')?.addEventListener('click', async () => {
+  const art = artifactState.items[artifactState.activeIndex];
+  if (!art || art.file) return;
+  try { saveBlob(await docxBlob(artifactMarkdown(art)), artifactFilename({ ...art, lang: 'markdown' }).replace(/\.md$/, '.docx')); }
+  catch (err) { toast(`Não consegui gerar o DOCX: ${err.message}`, 'error'); }
 });
 $('#art-copy')?.addEventListener('click', async () => {
   const art = artifactState.items[artifactState.activeIndex];
@@ -3801,6 +3821,7 @@ function renderHeader() {
   $('#where').innerHTML = p ? `<span data-icon="folder"></span><span></span>` : '';
   if (p) { $('#where').lastChild.textContent = p.name; $('#where').title = p.path; paintIcons($('#where')); }
   const expBtn = $('#export-md');
+  for (const k of ['docx', 'pdf']) $(`#export-${k}`).hidden = !(c?.id && c.messages?.length);
   if (expBtn) expBtn.hidden = !(c?.id && c.messages?.length);
   const compBtn = $('#compact-conv');
   if (compBtn) compBtn.hidden = !(c?.id && (c.messages?.length || 0) >= 2 && !currentRun());
@@ -4071,26 +4092,44 @@ function fillPromptFromGit(text) {
 $('#git-ask-review').onclick = () => fillPromptFromGit('Revise as alterações atuais do git (git diff) e aponte bugs, riscos ou melhorias antes de commitar.');
 $('#git-ask-commit').onclick = () => fillPromptFromGit('Analise as alterações atuais do git e sugira uma mensagem de commit concisa em português (feat/fix/docs).');
 
-$('#export-md').onclick = async () => {
+function saveBlob(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+async function docxBlob(markdown) {
+  const res = await fetch('/api/export/docx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ markdown }) });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Erro ${res.status}`);
+  return res.blob();
+}
+
+// Um só caminho para os três formatos: monta o Markdown da conversa e converte.
+async function exportConversation(kind) {
   if (!state.current?.id) return;
   try {
     const conv = await api(`/api/conversations/${state.current.id}`);
     const modelNames = Object.fromEntries(state.models.map(m => [m.id, m.name]));
     const md = formatConversationMarkdown(conv, { project: projectOf(conv.project_id), modelNames });
-    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = exportFilename(conv.title);
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast('Conversa exportada em Markdown');
+    const name = exportFilename(conv.title);
+    if (kind === 'pdf') {
+      const html = `<!doctype html><meta charset="utf-8"><title>${String(conv.title).replace(/</g, "&lt;")}</title><style>body{font:14px/1.5 system-ui,sans-serif;max-width:760px;margin:24px auto}pre{background:#f3f3f3;padding:8px;white-space:pre-wrap}code{font-family:Consolas,monospace}</style>${render(md)}`;
+      const data = await postJson('/api/artifacts/pdf', { conversationId: conv.id, html, title: conv.title });
+      toast(`PDF salvo: ${data.name}`, 'ok');
+      showFileInPanel(data);
+      return;
+    }
+    saveBlob(kind === 'docx' ? await docxBlob(md) : new Blob([md], { type: 'text/markdown;charset=utf-8' }), kind === 'docx' ? name.replace(/\.md$/, '.docx') : name);
+    toast(`Conversa exportada em ${kind === 'docx' ? 'DOCX' : 'Markdown'}`);
   } catch (err) {
     toast(err.message, 'error');
   }
-};
+}
+for (const k of ['md', 'docx', 'pdf']) $(`#export-${k}`).onclick = () => exportConversation(k);
 
 async function renameConversation(c) {
   const title = (await ask({ title: 'Renomear conversa', value: c.title, ok: 'Salvar' }))?.trim();
@@ -6055,7 +6094,7 @@ const SLASH_COMMANDS = [
   { cmd: '/perfil', desc: 'Editar aprendizados do perfil e comandos /', run: () => { paintIcons($('#settings')); setSettingsTab('profile'); $('#settings').showModal(); } },
   { cmd: '/artefatos', desc: 'Abrir biblioteca de artefatos', run: () => $('#open-artifacts')?.click() },
   { cmd: '/navegador', desc: 'Alternar painel do navegador ao vivo', run: () => $('#browser-toggle')?.click() },
-  { cmd: '/exportar', desc: 'Exportar conversa atual em Markdown', run: () => $('#export-md')?.click() },
+  { cmd: '/exportar', desc: 'Exportar conversa atual em Markdown (menu ⋯ tem DOCX e PDF)', run: () => $('#export-md')?.click() },
   { cmd: '/limpar', desc: 'Iniciar nova conversa', run: () => newConversation(state.current ? state.current.project_id : state.newProjectId) },
 ];
 

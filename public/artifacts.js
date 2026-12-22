@@ -89,6 +89,23 @@ export function inferTitle(lang, code, explicitTitle = '', index = 1) {
   return `Artefato ${label} #${index}`;
 }
 
+// Versões = o mesmo artefato reemitido em mensagens seguintes (mesma linguagem e título, ignorando o " #n" automático).
+export function artifactVersions(items, index) {
+  const key = a => `${a.lang}|${String(a.title).replace(/ #\d+$/, '')}`;
+  const k = items[index] && !items[index].file ? key(items[index]) : null;
+  return k ? items.map((a, i) => (!a.file && key(a) === k ? i : -1)).filter(i => i >= 0) : [];
+}
+
+// Markdown do artefato: documento markdown vai como está, o resto vira bloco de código.
+export function artifactMarkdown(artifact) {
+  return artifact.lang === 'markdown' ? artifact.code : `# ${artifact.title}
+
+\`\`\`${artifact.lang}
+${artifact.code}
+\`\`\`
+`;
+}
+
 export function artifactFilename(artifact) {
   const base = String(artifact?.title || 'artefato')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')

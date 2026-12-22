@@ -14,6 +14,7 @@ import { getRepoTree, getSessionChanges, revertProjectFile, getFileProvenance } 
 import { runBlindDuel, pickDuelWinner, cancelDuel } from './src/duel.js';
 import { FILE_TYPES, pathKey, writtenPathFromTool, checkViewable, checkUploadable } from './src/files.js';
 import { docxPage, errorPage, textPage } from './src/docx.js';
+import { buildDocx } from './src/docx-write.js';
 import { getUsage, invalidateUsage } from './src/usage.js';
 import { scanLocalSources, importClaudeCode, importClaudeExport, importAntigravity, importGeminiTakeout } from './src/importer.js';
 import { MODELS, getModelsWithStatus, MODES, EFFORTS, isModel, isVariant, isMode, isEffort, run, scopeTitle } from './src/models.js';
@@ -947,6 +948,13 @@ export function createServer() {
           const r = await htmlToPdf({ html: b.html, filename: b.title, conversationId: Number(b.conversationId) || null });
           return json(res, 200, r.fileId ? fileInfo(db.getFile(r.fileId)) : r);
         } catch (e) { return json(res, 400, { error: e.message }); }
+      }
+      if (method === 'POST' && pathname === '/api/export/docx') {
+        const b = await readJson(req);
+        if (typeof b.markdown !== 'string' || b.markdown.length > 5_000_000) return json(res, 400, { error: 'texto inválido' });
+        const buf = buildDocx(b.markdown);
+        res.writeHead(200, { 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'Content-Length': buf.length });
+        return res.end(buf);
       }
       if (method === 'GET' && pathname === '/api/extensions/connectors') return json(res, 200, listConnectors());
       if (method === 'POST' && pathname === '/api/extensions/connectors') {
