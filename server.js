@@ -296,7 +296,7 @@ async function streamTurn({
     const assistantMessageId = db.addMessage(id, 'assistant', result.text, model, result.tools, result.meta);
     db.touchConversation(id, model);
     if (isNew && !runEntry.abort.signal.aborted) {
-      const smartTitle = await generateTitle({ userMessage: rawMessage, assistantReply: result.text, cwd }).catch(() => null);
+      const smartTitle = await generateTitle({ userMessage: rawMessage, assistantReply: result.text }).catch(() => null);
       const latest = db.getConversation(id);
       if (smartTitle && latest && latest.title === initialTitle) {
         db.renameConversation(id, smartTitle);
