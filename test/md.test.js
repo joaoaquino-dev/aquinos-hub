@@ -51,3 +51,11 @@ test('cerca de 4 crases vira um bloco só e guarda blocos de 3 dentro', () => {
   assert.ok(html.includes('linha 2'));
   assert.ok(html.includes('depois'));
 });
+
+test('caminho de arquivo entre crases vira link; código comum não', () => {
+  assert.ok(inline('`.conversas/exercicios/01-crud-pessoa.md`').includes('class="file-link"'));
+  assert.ok(inline('`C:\\dev\\x\\a.pdf`').includes('class="file-link"'));
+  assert.ok(inline('`docs/a.md`').includes('data-file="docs/a.md"'));
+  assert.ok(!inline('`obj.method`').includes('file-link'));
+  assert.ok(!inline('`npm test`').includes('file-link'));
+});
