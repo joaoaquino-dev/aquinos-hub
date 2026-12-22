@@ -53,7 +53,7 @@ const common = m => ({ model: m, variant: VARIANT[m], mode: 'plan', effort: 'low
 const png = await upload('vermelho.png', redPng());
 for (const m of models) {
   const code = `ZK-${Math.floor(Math.random() * 9000 + 1000)}`;
-  const tag = `${m}${Date.now() % 10000}`; // pergunta única: a busca acharia as cópias da própria pergunta
+  const tag = `${m}${Date.now() % 10000}`;
   try {
     const a = await chat({ ...common(m), message: 'Qual é a cor dominante da imagem anexada? Responda com uma palavra.', attachments: [png] });
     note(m, 'visao-imagem', /vermelh|red/i.test(a.text), a.error || a.text.slice(0, 80).replace(/\s+/g, ' '));
@@ -61,6 +61,9 @@ for (const m of models) {
     note(m, 'chat-basico', Boolean(b.text) && !b.error, b.error || b.text.slice(0, 60));
     const c = await chat({ ...common(m), message: `Qual senha abre o cofre ${tag}?` });
     note(m, 'memoria-nova-conversa', c.text.includes(code), c.error || c.text.slice(0, 100).replace(/\s+/g, ' '));
+    // Mesma pergunta de novo: a cópia da pergunta anterior não pode esconder a resposta.
+    const d = await chat({ ...common(m), message: `Qual senha abre o cofre ${tag}?` });
+    note(m, 'memoria-pergunta-repetida', d.text.includes(code), d.error || d.text.slice(0, 100).replace(/\s+/g, ' '));
   } catch (e) { note(m, 'execucao', false, String(e.message || e)); }
 }
 const falhas = results.filter(r => !r.ok).length;

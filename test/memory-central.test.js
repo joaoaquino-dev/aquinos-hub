@@ -64,12 +64,12 @@ test('edição, rebobinar e exclusão tiram o texto antigo do índice', () => {
 
 test('conversa marcada para não alimentar a memória some e volta', () => {
   const c = conv('Privada');
-  db.addMessage(c, 'user', 'conteudo-privado-qwe');
+  db.addMessage(c, 'user', 'anotei conteudo-privado-qwe ontem na reunião');
   const find = () => recallMemory({ query: 'conteudo-privado-qwe' }).hits.length;
   assert.equal(find(), 1);
   db.setMemoryOff(c, true);
   assert.equal(find(), 0);
-  db.addMessage(c, 'user', 'conteudo-privado-qwe de novo'); // mensagem nova também não entra
+  db.addMessage(c, 'user', 'anotei conteudo-privado-qwe de novo hoje'); // mensagem nova também não entra
   assert.equal(find(), 0);
   db.setMemoryOff(c, false);
   assert.equal(find(), 2);
@@ -125,4 +125,14 @@ test('fato profissional entra em pergunta de carreira e fica fora de pergunta so
   assert.ok(carreira.some(t => t.includes('Radar')));
   const jogo = recallMemory({ query: 'qual a melhor configuração gráfica do jogo' }).facts;
   assert.equal(jogo.length, 0);
+});
+
+test('cópias da própria pergunta em outras conversas não escondem a resposta', () => {
+  const q = 'qual porta o servidor de testes do Aquino usa para validar a interface';
+  for (let i = 0; i < 3; i++) db.addMessage(conv(`Repetida ${i}`), 'user', q);
+  const r = conv('Resposta');
+  db.addMessage(r, 'assistant', 'O servidor de testes do Aquino usa a porta 3790 para validar a interface, nunca a 3777.');
+  const { hits } = recallMemory({ query: q, convId: conv('Atual') });
+  assert.equal(hits[0].conv, r);
+  assert.ok(!hits.some(h => h.text === q));
 });
