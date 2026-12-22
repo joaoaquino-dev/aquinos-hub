@@ -17,6 +17,7 @@ App desktop pessoal de IA que roda só em 127.0.0.1 e usa as assinaturas do Clau
 - `server.js`: HTTP, rotas, ciclo dos CLIs (start/steer/kill), seletor de pasta.
 - `src/models.js`: descoberta e chamada dos CLIs `claude` e `agy` (cada um com seu protocolo).
 - `src/db.js`: SQLite (conversas, mensagens, rebobinar/editar, tabela `memories`).
+- `src/memory-search.js` + `src/memory-recall.js`: memória central. Índice FTS5 (`memory_fts`) mantido por triggers em `messages` e `memories`, busca por assunto entre conversas e IAs, fatos do usuário (`memory_facts`). Conversa de projeto só vê o próprio projeto e as soltas.
 - `src/memory.js`: memória compartilhada (bloco injetado no 1º turno de cada sessão de CLI + resumo automático da conversa parada). Global fica no `~/.aquino/perfil.md` via `src/profile.js` e `scripts/sync-perfil.js` (Claude, Antigravity e Codex).
 - `src/extensions.js`: skills, conectores MCP e plugins; lê `.claude/skills` e `.agents/skills`.
 - `src/browser.js` + `src/browser-mcp.js`: navegador ao vivo via CDP e o servidor MCP próprio.
@@ -53,3 +54,4 @@ Preto com profundidade visível (superfícies em camadas, realce de 1px no topo,
 
 ## Aprendizados
 <!-- Uma linha por regra: "- regra (motivo)". Mantenha curto. -->
+- Trigger do SQLite só com SQL puro (sem `db.function`): outro processo, como a versão antiga do app aberta, escreve no mesmo banco e quebraria. Nunca importe `src/db.js` fora do teste sem `HUB_DATA`: ele migra o banco real (2026-12-22).

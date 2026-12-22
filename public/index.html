@@ -579,7 +579,7 @@
             <div class="profile-head">
               <div>
                 <h3>Memória por projeto e entre conversas</h3>
-                <p class="import-meta">Guardada no banco local e entregue a Claude, Antigravity e Codex no começo de cada sessão: as notas do projeto e os resumos das 2 conversas mais recentes dele (conversas sem projeto não recebem resumos). O resumo é gerado sozinho quando a conversa fica 5 minutos parada.</p>
+                <p class="import-meta">Guardada no banco local e entregue a Claude, Antigravity e Codex: notas e resumos do projeto no começo de cada sessão, mais trechos de conversas anteriores sobre o assunto da mensagem (de qualquer IA). Conversa de projeto só enxerga o próprio projeto e as conversas soltas. O resumo é gerado sozinho quando a conversa fica 5 minutos parada.</p>
               </div>
               <select id="memory-project" aria-label="Projeto da memória"></select>
             </div>
@@ -592,6 +592,41 @@
             <ul id="memory-notes-list" class="profile-list"></ul>
             <h3 class="memory-sub">Resumos das conversas</h3>
             <ul id="memory-summaries-list" class="profile-list"></ul>
+            <h3 class="memory-sub">Fatos para todas as IAs</h3>
+            <p class="import-meta">Só você cria. Entram na conversa quando o assunto pede (profissional só em carreira e currículo). Marque o que está pausado ou ficou no passado para a IA não tratar como atual.</p>
+            <form id="memory-fact-form" class="ext-form">
+              <div class="ext-row">
+                <select id="memory-fact-layer" aria-label="Camada do fato">
+                  <option value="professional">Profissional</option>
+                  <option value="global">Geral</option>
+                  <option value="project">Deste projeto</option>
+                  <option value="temporary">Temporário (7 dias)</option>
+                </select>
+                <input id="memory-fact-input" type="text" placeholder="Ex.: Atuo no projeto X com a tecnologia Y; o projeto Z está pausado" autocomplete="off">
+                <button class="btn allow" type="submit">Adicionar fato</button>
+              </div>
+            </form>
+            <ul id="memory-facts-list" class="profile-list"></ul>
+            <h3 class="memory-sub">Buscar na memória</h3>
+            <form id="memory-search-form" class="ext-form">
+              <div class="ext-row">
+                <input id="memory-search-input" type="text" placeholder="Ex.: currículo, decisão sobre links, plano do voo" autocomplete="off">
+                <button class="btn" type="submit">Buscar</button>
+              </div>
+            </form>
+            <ul id="memory-search-list" class="profile-list"></ul>
+            <div class="profile-head">
+              <p id="memory-index-meta" class="import-meta"></p>
+              <button id="memory-reindex" class="btn" type="button">Reconstruir índice</button>
+            </div>
+            <h3 class="memory-sub">Conversas fora da memória</h3>
+            <div class="ext-form">
+              <div class="ext-row">
+                <select id="memory-off-pick" aria-label="Conversa a excluir da memória"></select>
+                <button id="memory-off-add" class="btn" type="button">Não alimentar memória</button>
+              </div>
+            </div>
+            <ul id="memory-off-list" class="profile-list"></ul>
           </section>
 
           <section class="profile-block">

@@ -2416,6 +2416,7 @@ function memoryActions(item, label) {
 async function loadMemoryUi() {
   const sel = $('#memory-project');
   if (!sel) return;
+  loadMemoryExtras();
   const keep = sel.options.length ? sel.value : null; // primeira abertura: começa no primeiro projeto
   sel.replaceChildren(new Option('Conversas sem projeto', ''), ...state.projects.map(p => new Option(p.name, String(p.id))));
   sel.value = keep !== null && [...sel.options].some(o => o.value === keep) ? keep : (state.projects[0] ? String(state.projects[0].id) : '');
@@ -2445,6 +2446,105 @@ async function loadMemoryUi() {
     sums.append(li);
   }
 }
+
+
+// Fatos, busca, índice e conversas fora da memória.
+const FACT_LAYER = { professional: 'Profissional', global: 'Geral', project: 'Projeto', temporary: 'Temporário' };
+const FACT_STATUS = { current: 'atual', paused: 'pausado', historical: 'histórico' };
+const NEXT_STATUS = { current: 'paused', paused: 'historical', historical: 'current' };
+
+async function loadFactsUi() {
+  const list = $('#memory-facts-list');
+  if (!list) return;
+  const facts = await api('/api/memory/facts').catch(() => []);
+  list.replaceChildren();
+  if (!facts.length) list.append(el('li', 'empty-note', 'Nenhum fato ainda.'));
+  for (const f of facts) {
+    const li = el('li', 'profile-item');
+    li.append(el('span', 'profile-item-text', `[${FACT_LAYER[f.layer]}, ${FACT_STATUS[f.status]}] ${f.text}`));
+    const acts = el('div', 'profile-item-actions');
+    const st = el('button', 'btn ghost', FACT_STATUS[NEXT_STATUS[f.status]]);
+    st.type = 'button';
+    st.title = 'Mudar o estado do fato';
+    st.onclick = async () => { await postJson(`/api/memory/facts/${f.id}`, { status: NEXT_STATUS[f.status] }, 'PATCH'); loadFactsUi(); };
+    const del = el('button', 'icon-btn');
+    del.type = 'button';
+    del.title = del.ariaLabel = 'Apagar fato';
+    del.innerHTML = icon('x');
+    del.onclick = async () => { await api(`/api/memory/facts/${f.id}`, { method: 'DELETE' }); loadFactsUi(); };
+    acts.append(st, del);
+    li.append(acts);
+    list.append(li);
+  }
+}
+
+async function loadMemoryExtras() {
+  loadFactsUi();
+  const meta = $('#memory-index-meta');
+  if (meta) {
+    const { stats } = await api('/api/memory/search?q=').catch(() => ({}));
+    meta.textContent = stats ? `Índice local: ${stats.docs} trechos de ${stats.conversations} conversas (${stats.excluded} fora da memória). Atualiza sozinho a cada mensagem.` : '';
+  }
+  const off = state.conversations.filter(c => c.memory_off);
+  const pick = $('#memory-off-pick');
+  pick.replaceChildren(...state.conversations.filter(c => !c.memory_off).slice(0, 300).map(c => new Option(c.title, String(c.id))));
+  const list = $('#memory-off-list');
+  list.replaceChildren();
+  for (const c of off) {
+    const li = el('li', 'profile-item');
+    li.append(el('span', 'profile-item-text', c.title));
+    const back = el('button', 'btn ghost', 'Voltar para a memória');
+    back.type = 'button';
+    back.onclick = async () => { await postJson(`/api/conversations/${c.id}`, { memoryOff: false }, 'PATCH'); await loadSidebar(); loadMemoryExtras(); };
+    const acts = el('div', 'profile-item-actions');
+    acts.append(back);
+    li.append(acts);
+    list.append(li);
+  }
+}
+
+$('#memory-fact-form').onsubmit = async e => {
+  e.preventDefault();
+  const inp = $('#memory-fact-input');
+  const text = inp.value.trim();
+  if (!text) return;
+  try {
+    await postJson('/api/memory/facts', { layer: $('#memory-fact-layer').value, text, projectId: Number($('#memory-project').value) || null });
+    inp.value = '';
+    loadFactsUi();
+  } catch (err) { toast(err.message, 'error'); }
+};
+$('#memory-search-form').onsubmit = async e => {
+  e.preventDefault();
+  const q = $('#memory-search-input').value.trim();
+  const list = $('#memory-search-list');
+  list.replaceChildren();
+  if (!q) return;
+  const { hits } = await api(`/api/memory/search?q=${encodeURIComponent(q)}`);
+  if (!hits.length) list.append(el('li', 'empty-note', 'Nada encontrado.'));
+  for (const h of hits) {
+    const li = el('li', 'profile-item');
+    const det = el('details');
+    const who = h.kind === 'n' ? 'nota' : h.kind === 's' ? 'resumo' : h.role === 'user' ? 'você' : 'IA';
+    det.append(el('summary', '', `${h.title || 'Conversa'} · ${h.date} · ${who}`), el('p', 'memory-summary-text', h.text), el('p', 'import-meta', `Recuperado porque casou: ${h.why.join(', ') || 'assunto'}`));
+    li.append(det);
+    if (h.conv) { const open = el('button', 'btn ghost', 'Abrir'); open.type = 'button'; open.onclick = () => { $('#settings-close')?.click(); openConversation(h.conv); }; const acts = el('div', 'profile-item-actions'); acts.append(open); li.append(acts); }
+    list.append(li);
+  }
+};
+$('#memory-reindex').onclick = async () => {
+  const st = await postJson('/api/memory/reindex', {});
+  toast(`Índice reconstruído: ${st.docs} trechos`);
+  loadMemoryExtras();
+};
+$('#memory-off-add').onclick = async () => {
+  const id = Number($('#memory-off-pick').value);
+  if (!id) return;
+  await postJson(`/api/conversations/${id}`, { memoryOff: true }, 'PATCH');
+  await loadSidebar();
+  toast('Conversa removida da memória (já não aparece nas buscas)');
+  loadMemoryExtras();
+};
 
 $('#memory-project').onchange = loadMemoryUi;
 $('#memory-note-form').onsubmit = async e => {
