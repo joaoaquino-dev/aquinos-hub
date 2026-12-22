@@ -4990,9 +4990,11 @@ async function* sse(res) {
 function stopRun(run) {
   if (!run) return;
   run.explicitStop = true;
-  if (run.runId) {
-    fetch(`/api/runs/${run.runId}/stop`, { method: 'POST', keepalive: true }).catch(() => {});
-  }
+  // Se o usuário parou antes do primeiro evento, espere o id para cancelar também no servidor.
+  if (!run.runId) return;
+  api(`/api/runs/${run.runId}/stop`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', keepalive: true,
+  }).catch(err => toast(err.message, 'error'));
   run.abort?.abort();
 }
 
@@ -5220,6 +5222,7 @@ async function send(queuedPayload = null, targetConv = null) {
               meta: data.hasCheckpoint ? { checkpoint: true } : null,
             });
           }
+          if (event === 'start' && run.explicitStop) stopRun(run);
           if (event === 'start') store.set(`conv:${data.conversationId}`, { ai: model, variant });
           if (event === 'end') {
             finishedStream = true;
