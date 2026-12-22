@@ -1,6 +1,8 @@
-import { execFile } from 'node:child_process';
-import { tmpdir } from 'node:os';
-import { CLAUDE_BIN, GEMINI_BIN, CODEX_BIN, isCliAvailable, cleanEnv } from './models.js';
+import { execFile, spawn } from 'node:child_process';
+import { tmpdir, homedir } from 'node:os';
+import { readdirSync, statSync, openSync, readSync, closeSync } from 'node:fs';
+import { join } from 'node:path';
+import { CLAUDE_BIN, GEMINI_BIN, getCodexBin, codexSpawnSpec, isCliAvailable, cleanEnv } from './models.js';
 
 // Uso dos planos lido dos próprios CLIs: o comando /usage não chama modelo nem gasta tokens.
 // Formato comum: [{ group, windows: [{ label, used (0 a 1), resetsAt (ms ou null), resetText }] }]
@@ -89,6 +91,145 @@ export function detectFormatChange(groups, raw = '') {
   return { formatChanged: true, sample };
 }
 
+const formatPlanGroup = plan => {
+  if (!plan) return 'Plano ChatGPT';
+  const s = String(plan).trim();
+  return s ? `Plano ${s[0].toUpperCase()}${s.slice(1)}` : 'Plano ChatGPT';
+};
+const codexWindowLabel = min => (min === 300 ? 'Janela de 5h' : min === 10080 ? 'Semana' : min >= 40000 ? 'Mês' : `Janela de ${Math.round((min || 60) / 60)}h`);
+
+// Resposta do `account/rateLimits/read` (codex app-server) → grupos no formato comum do hub.
+export function parseCodexAppRateLimits(result, now = Date.now()) {
+  const byId = result?.rateLimitsByLimitId && typeof result.rateLimitsByLimitId === 'object'
+    ? Object.values(result.rateLimitsByLimitId)
+    : [];
+  const entries = byId.length ? byId : (result?.rateLimits ? [result.rateLimits] : []);
+  const groups = [];
+  const seen = new Set();
+  for (const rl of entries) {
+    if (!rl) continue;
+    const key = rl.limitId || rl.limitName || 'default';
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const windows = [rl.primary, rl.secondary]
+      .filter(w => w && typeof w.usedPercent === 'number')
+      .map(w => {
+        const min = w.windowDurationMins;
+        const resetsAt = w.resetsAt ? w.resetsAt * 1000 : null;
+        return {
+          label: codexWindowLabel(min),
+          used: resetsAt && resetsAt < now ? 0 : w.usedPercent / 100,
+          resetsAt,
+          resetText: '',
+          windowMs: min ? min * 60e3 : null,
+        };
+      });
+    if (!windows.length) continue;
+    const base = formatPlanGroup(rl.planType);
+    groups.push({ group: rl.limitName ? `${base} (${rl.limitName})` : base, windows });
+  }
+  return groups;
+}
+
+// Fallback: lê a cota (rate_limits) gravada nas sessões locais (~/.codex/sessions/AAAA/MM/DD/rollout-*.jsonl).
+export function parseCodexRateLimits(text, now = Date.now()) {
+  const lines = text.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].includes('"rate_limits"')) continue;
+    let rl; try { rl = JSON.parse(lines[i])?.payload?.rate_limits; } catch { continue; }
+    if (!rl) continue;
+    const windows = [rl.primary, rl.secondary].filter(w => w && typeof w.used_percent === 'number').map(w => {
+      const min = w.window_minutes, resetsAt = w.resets_at ? w.resets_at * 1000 : null;
+      return { label: codexWindowLabel(min), used: resetsAt && resetsAt < now ? 0 : w.used_percent / 100, resetsAt, resetText: '', windowMs: min ? min * 60e3 : null };
+    });
+    if (windows.length) return [{ group: formatPlanGroup(rl.plan_type), windows }];
+  }
+  return [];
+}
+
+function recentRollouts(root, max = 60) {
+  const sub = d => { try { return readdirSync(d).sort().reverse(); } catch { return []; } };
+  const out = [];
+  for (const y of sub(root)) for (const m of sub(join(root, y))) for (const d of sub(join(root, y, m))) {
+    for (const f of sub(join(root, y, m, d))) {
+      if (f.endsWith('.jsonl')) out.push(join(root, y, m, d, f));
+      if (out.length >= max) return out;
+    }
+  }
+  return out;
+}
+
+function tail(file, bytes = 256 << 10) {
+  const size = statSync(file).size;
+  if (!size) return '';
+  const fd = openSync(file, 'r');
+  try { const buf = Buffer.alloc(Math.min(size, bytes)); readSync(fd, buf, 0, buf.length, size - buf.length); return buf.toString('utf8'); } finally { closeSync(fd); }
+}
+
+function killTree(child) {
+  if (!child || child.exitCode !== null) return;
+  if (process.platform === 'win32') execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], () => {});
+  else child.kill();
+}
+
+function codexAppUsage(bin, timeoutMs = 15_000) {
+  return new Promise((resolve, reject) => {
+    const spec = codexSpawnSpec(bin, ['app-server', '--stdio']);
+    const child = spawn(spec.bin, spec.args, { cwd: tmpdir(), env: cleanEnv(), windowsHide: true });
+    let buf = '', settled = false;
+    const finish = (err, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      killTree(child);
+      if (err) reject(err);
+      else resolve(val);
+    };
+    const timer = setTimeout(() => finish(new Error('timeout ao consultar cota do Codex')), timeoutMs);
+    const send = obj => child.stdin.writable && child.stdin.write(`${JSON.stringify(obj)}\n`);
+    child.stdin.on('error', () => {});
+    child.stderr?.resume();
+    child.on('error', err => finish(err));
+    child.on('close', code => finish(new Error(`codex saiu com código ${code}`)));
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => {
+      buf += chunk;
+      const lines = buf.split('\n');
+      buf = lines.pop();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        let msg; try { msg = JSON.parse(line); } catch { continue; }
+        if (msg.id === 1) {
+          if (msg.error) return finish(new Error(msg.error.message || 'erro ao iniciar codex'));
+          send({ jsonrpc: '2.0', method: 'initialized' });
+          send({ jsonrpc: '2.0', id: 2, method: 'account/rateLimits/read', params: {} });
+        } else if (msg.id === 2) {
+          if (msg.error) return finish(new Error(msg.error.message || 'erro ao ler cota do codex'));
+          return finish(null, paced(parseCodexAppRateLimits(msg.result)));
+        }
+      }
+    });
+    send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'aquino-code', version: '1.0.0' }, capabilities: { experimentalApi: true } } });
+  });
+}
+
+function codexRolloutUsage() {
+  const root = join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'sessions');
+  for (const f of recentRollouts(root)) {
+    const groups = parseCodexRateLimits(tail(f));
+    if (groups.length) return paced(groups);
+  }
+  return [];
+}
+
+async function codexUsage(bin) {
+  try {
+    const live = await codexAppUsage(bin);
+    if (live.length) return live;
+  } catch {}
+  return codexRolloutUsage();
+}
+
 const exec = (bin, args, input) => new Promise((resolve, reject) => {
   const child = execFile(bin, args, { cwd: tmpdir(), env: cleanEnv(), windowsHide: true, timeout: 60_000, maxBuffer: 4 << 20 }, (err, out) => err ? reject(err) : resolve(out));
   child.stdin.end(input || '');
@@ -115,15 +256,15 @@ const settle = p => p.then(r => (Array.isArray(r) ? { groups: r } : r), err => (
 let cache = null;
 export async function getUsage({ force = false } = {}) {
   if (!force && cache && Date.now() - cache.at < 60_000) return cache.data;
-  const chatgptAvailable = isCliAvailable(CODEX_BIN);
-  const chatgpt = {
-    groups: [],
-    available: chatgptAvailable,
-    note: chatgptAvailable
-      ? 'O Codex CLI ainda não informa percentual de cota do plano ChatGPT; o consumo de tokens aparece em cada conversa.'
-      : 'CLI do ChatGPT (Codex) não instalado. Rode npm i -g @openai/codex e codex login.',
-  };
-  const p = Promise.all([settle(claudeUsage()), settle(agyUsage())]).then(([claude, gemini]) => ({ claude, gemini, chatgpt, at: Date.now() }));
+  const codexBin = getCodexBin();
+  const chatgptAvailable = isCliAvailable(codexBin);
+  const chatgptNote = chatgptAvailable
+    ? 'Não foi possível ler a cota do ChatGPT ainda (verifique se está logado no app ou no Codex CLI).'
+    : 'ChatGPT (Codex) não encontrado. Instale o app oficial do ChatGPT/Codex ou rode npm i -g @openai/codex e codex login.';
+  const chatgptRead = chatgptAvailable ? settle(codexUsage(codexBin)) : Promise.resolve({ groups: [] });
+  const p = Promise.all([settle(claudeUsage()), settle(agyUsage()), chatgptRead]).then(([claude, gemini, gpt]) => ({
+    claude, gemini, chatgpt: { ...gpt, available: chatgptAvailable, note: chatgptNote }, at: Date.now(),
+  }));
   cache = { at: Date.now(), data: p };
   p.catch(() => { cache = null; });
   return p;

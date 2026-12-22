@@ -1768,6 +1768,7 @@ function usageTips(tips) {
 let usage = null;
 function renderUsage() {
   const claude = usage?.claude.groups[0]?.windows || [];
+  const gpt = usage?.chatgpt?.groups?.[0]?.windows || [];
   const gem = usage?.gemini.groups.find(g => /gemini/i.test(g.group))?.windows || [];
   const pct = w => `${Math.round(w.used * 100)}%`;
   const limBtn = $('#limits');
@@ -1776,6 +1777,7 @@ function renderUsage() {
     const bars = [
       claude[0] && { name: 'Claude', w: claude[0] },
       gem5h && { name: 'AGY', w: gem5h },
+      gpt[0] && { name: 'GPT', w: gpt[0] },
     ].filter(Boolean);
     if (!usage) {
       limBtn.textContent = 'Uso dos planos…';
@@ -1856,7 +1858,8 @@ async function loadUsage(force = false) {
 // Aviso ao passar de 80% e 95% de uma janela, uma vez por ciclo. Com a janela em foco vira toast; fora dela, notificação.
 function warnLimits() {
   if (!getNotifyPrefs().onLimit) return;
-  const windows = [['Claude', usage.claude], ['Antigravity', usage.gemini]].flatMap(([name, src]) =>
+  const sources = [['Claude', usage.claude], ['Antigravity', usage.gemini], ...(usage.chatgpt?.groups ? [['ChatGPT', usage.chatgpt]] : [])];
+  const windows = sources.flatMap(([name, src]) =>
     src.groups.flatMap(g => g.windows.map(w => ({ ...w, label: `${name}|${g.group}|${w.label}`, name, raw: w.label }))));
   const sent = Object.fromEntries(Object.entries(store.get('limitAlerts', {})).filter(([, v]) => v && Date.now() - v.at < 8 * 864e5));
   for (const { key, window: w } of limitAlerts(windows, sent)) {
@@ -5016,7 +5019,7 @@ async function send(queuedPayload = null, targetConv = null) {
       errored = true;
       a.wrap.classList.add('error');
       a.setText(`${a.text}\n\n**Erro:** ${err.message}`);
-      if ((model === 'claude' || model === 'gemini') && /limit|usage|quota|rate.?limit/i.test(err.message)) syncLimitHint(err.message);
+      if ((model === 'claude' || model === 'gemini' || model === 'chatgpt') && /limit|usage|quota|rate.?limit/i.test(err.message)) syncLimitHint(err.message);
       const viewingErr = isViewing();
       if ((!viewingErr || !notifier.isFocused()) && run.convId != null) state.unread.add(run.convId);
       notifier.notify({

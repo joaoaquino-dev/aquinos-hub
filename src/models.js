@@ -1,24 +1,46 @@
 import { spawn, execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, relative, isAbsolute } from 'node:path';
 
 // Os instaladores nativos nem sempre põem os binários no PATH.
 const find = (env, path, fallback) => process.env[env] || (existsSync(path) ? path : fallback);
-const findFirst = (env, candidates, fallback) => {
-  if (process.env[env]) return process.env[env];
-  for (const p of candidates) if (p && existsSync(p)) return p;
-  return fallback;
-};
 export const CLAUDE_BIN = find('CLAUDE_BIN', join(homedir(), '.local', 'bin', 'claude.exe'), 'claude');
 // O Gemini CLI não aceita mais contas pessoais; o Google AI Pro roda pelo CLI do Antigravity (agy).
 export const GEMINI_BIN = find('GEMINI_BIN', join(process.env.LOCALAPPDATA || '', 'agy', 'bin', 'agy.exe'), 'agy');
-// ChatGPT / Codex CLI oficial da OpenAI (usa a assinatura do ChatGPT via `codex login`, sem API key).
-export const CODEX_BIN = findFirst('CODEX_BIN', [
-  join(process.env.APPDATA || '', 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js'),
-  join(homedir(), '.local', 'bin', 'codex.exe'),
-  join(process.env.LOCALAPPDATA || '', 'codex', 'codex.exe'),
-], 'codex');
+
+const codexHomeDir = (env = process.env) => env.CODEX_HOME || join(homedir(), '.codex');
+
+// O app oficial do ChatGPT/Codex no Windows grava o caminho exato do codex.exe em ~/.codex/config.toml.
+export function readCodexConfigCliPath({ codexHome = codexHomeDir(), readFile = readFileSync } = {}) {
+  try {
+    const raw = readFile(join(codexHome, 'config.toml'), 'utf8');
+    const m = /^\s*CODEX_CLI_PATH\s*=\s*(?:'([^']+)'|"([^"]+)")/m.exec(raw);
+    return (m?.[1] || m?.[2] || '').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+// ChatGPT / Codex (app oficial do Windows ou CLI npm; usa a assinatura ChatGPT, sem API key).
+export function getCodexBin({ env = process.env, exists = existsSync, codexHome = codexHomeDir(env), readFile = readFileSync } = {}) {
+  if (env.CODEX_BIN) return env.CODEX_BIN;
+  const candidates = [
+    readCodexConfigCliPath({ codexHome, readFile }),
+    env.APPDATA ? join(env.APPDATA, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js') : null,
+    join(homedir(), '.local', 'bin', 'codex.exe'),
+    env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'codex', 'codex.exe') : null,
+  ];
+  for (const p of candidates) if (p && exists(p)) return p;
+  return 'codex';
+}
+
+export const CODEX_BIN = getCodexBin();
+
+export function codexSpawnSpec(bin, args = []) {
+  if (bin && bin.toLowerCase().endsWith('.js')) return { bin: process.execPath, args: [bin, ...args] };
+  return { bin, args };
+}
 
 // Verifica se um binário existe no caminho direto ou no PATH (sem subir shell).
 export function isCliAvailable(bin, { pathEnv = process.env.PATH || '', pathext = process.env.PATHEXT || '.EXE;.CMD;.BAT;.COM' } = {}) {
@@ -35,29 +57,76 @@ export function isCliAvailable(bin, { pathEnv = process.env.PATH || '', pathext 
   return false;
 }
 
-export const getCliStatus = () => ({
-  claude: { bin: CLAUDE_BIN, found: isCliAvailable(CLAUDE_BIN) },
-  gemini: { bin: GEMINI_BIN, found: isCliAvailable(GEMINI_BIN) },
-  chatgpt: { bin: CODEX_BIN, found: isCliAvailable(CODEX_BIN) },
-});
+export const getCliStatus = () => {
+  const codexBin = getCodexBin();
+  return {
+    claude: { bin: CLAUDE_BIN, found: isCliAvailable(CLAUDE_BIN) },
+    gemini: { bin: GEMINI_BIN, found: isCliAvailable(GEMINI_BIN) },
+    chatgpt: { bin: codexBin, found: isCliAvailable(codexBin) },
+  };
+};
+
+const FALLBACK_CHATGPT_VARIANTS = [
+  { id: '', name: 'Padrão (Codex)' },
+  { id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra' },
+  { id: 'gpt-6.2-astra', name: 'GPT-6.2-Astra' },
+  { id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol' },
+  { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra' },
+  { id: 'gpt-6-luna', name: 'GPT-6-Luna' },
+];
+
+// Lê os modelos visíveis da conta diretamente do cache mantido pelo app/CLI do Codex (~/.codex/models_cache.json).
+export function parseCodexModelsCache(data) {
+  const raw = Array.isArray(data) ? data : (Array.isArray(data?.models) ? data.models : []);
+  const visible = raw
+    .filter(m => m && m.slug && m.visibility !== 'hide' && m.hidden !== true)
+    .sort((a, b) => (a.priority ?? 999) - (b.priority ?? 999));
+  if (!visible.length) return FALLBACK_CHATGPT_VARIANTS;
+  const seen = new Set();
+  const out = [{ id: '', name: 'Padrão (Codex)' }];
+  for (const m of visible) {
+    const id = String(m.slug).trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, name: String(m.display_name || id).trim() });
+  }
+  return out;
+}
+
+let codexVariantsCache = { file: null, mtimeMs: -1, variants: FALLBACK_CHATGPT_VARIANTS };
+export function getCodexVariants({ codexHome = codexHomeDir() } = {}) {
+  const file = join(codexHome, 'models_cache.json');
+  try {
+    const st = statSync(file);
+    if (codexVariantsCache.file === file && codexVariantsCache.mtimeMs === st.mtimeMs) {
+      return codexVariantsCache.variants;
+    }
+    const variants = parseCodexModelsCache(JSON.parse(readFileSync(file, 'utf8')));
+    codexVariantsCache = { file, mtimeMs: st.mtimeMs, variants };
+    return variants;
+  } catch {
+    return FALLBACK_CHATGPT_VARIANTS;
+  }
+}
 
 export const getModelsWithStatus = () => {
   const clis = getCliStatus();
   return MODELS.map(m => ({
     ...m,
+    ...(m.id === 'chatgpt' ? { variants: getCodexVariants() } : {}),
     available: clis[m.id]?.found ?? true,
     ...(m.id === 'chatgpt' && !clis.chatgpt.found ? {
       setup: {
         install: 'npm i -g @openai/codex',
         login: 'codex login',
-        note: 'Usa sua assinatura do ChatGPT (Plus/Pro), sem chave de API.',
+        note: 'Usa o app do ChatGPT/Codex instalado ou o CLI oficial com sua assinatura (Plus/Pro), sem chave de API.',
       },
     } : {}),
   }));
 };
 const SESSION_RE = /^[0-9a-f-]{36}$/i;
 
-// shortcut: lista fixa de modelos (o agy informa os dele no session/new); atualizar quando sair modelo novo.
+// shortcut: lista fixa para Claude/AGY; o ChatGPT atualiza automaticamente a partir do ~/.codex/models_cache.json.
 export const MODELS = [
   { id: 'claude', name: 'Claude', variants: [
     { id: 'sonnet', name: 'Sonnet' }, { id: 'opus', name: 'Opus' }, { id: 'haiku', name: 'Haiku' },
@@ -69,29 +138,26 @@ export const MODELS = [
     { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
     { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
   ] },
-  { id: 'chatgpt', name: 'ChatGPT', variants: [
-    { id: '', name: 'Padrão (Codex)' },
-    { id: 'gpt-5.4', name: 'GPT-5.4' },
-    { id: 'gpt-5.3-codex', name: 'GPT-5.3 Codex' },
-    { id: 'gpt-5.2-codex', name: 'GPT-5.2 Codex' },
-    { id: 'o3', name: 'o3' },
-  ] },
+  { id: 'chatgpt', name: 'ChatGPT', variants: FALLBACK_CHATGPT_VARIANTS },
 ];
-// Modo de aprovação: id do hub → nome no Claude Code, no agy e no sandbox do Codex CLI
+// Modo de aprovação: id do hub → nome no Claude Code, no agy e no Codex (app-server)
 export const MODES = [
-  { id: 'default', name: 'Pedir aprovação', claude: 'default', gemini: 'default', chatgpt: 'read-only' },
+  { id: 'default', name: 'Pedir aprovação', claude: 'default', gemini: 'default', chatgpt: 'untrusted' },
   { id: 'acceptEdits', name: 'Aceitar edições', claude: 'acceptEdits', gemini: 'accept-edits', chatgpt: 'workspace-write' },
   { id: 'turbo', name: 'Turbo (permitir tudo)', claude: 'bypassPermissions', gemini: 'auto', chatgpt: 'danger-full-access' },
   { id: 'plan', name: 'Só planejar', claude: 'plan', gemini: 'plan', chatgpt: 'read-only' },
 ];
-// Nível de raciocínio: --effort no Claude Code, thought_level no agy (cada modelo aceita só alguns).
+// Nível de raciocínio: --effort no Claude Code, thought_level no agy, effort no Codex.
 export const EFFORTS = [
   { id: 'low', name: 'Raciocínio baixo' }, { id: 'medium', name: 'Raciocínio médio' },
   { id: 'high', name: 'Raciocínio alto' }, { id: 'xhigh', name: 'Raciocínio máximo' },
 ];
 export const isEffort = id => EFFORTS.some(e => e.id === id);
 export const isModel = id => MODELS.some(m => m.id === id);
-export const isVariant = (model, v) => MODELS.find(m => m.id === model)?.variants.some(x => x.id === v) ?? false;
+export const isVariant = (model, v) => {
+  const variants = model === 'chatgpt' ? getCodexVariants() : MODELS.find(m => m.id === model)?.variants;
+  return variants?.some(x => x.id === v) ?? false;
+};
 export const isMode = id => MODES.some(m => m.id === id);
 
 // Pediu 'sonnet' e veio 'claude-sonnet-5-5' está certo; pediu 'opus' e veio 'claude-sonnet-...' não.
@@ -422,40 +488,250 @@ async function runGemini({ cwd, session, variant, effort, mode, prompt, mcpServe
   if (signal?.aborted) throw new Error('cancelado');
 }
 
-const CODEX_MISSING_MSG = 'CLI do ChatGPT (Codex) não instalado. Instale com: npm i -g @openai/codex e faça login com: codex login (usa sua assinatura ChatGPT, sem API key).';
+// Uma mensagem JSON-RPC do `codex app-server --stdio` → lista de eventos do hub.
+export function codexAppEvents(msg) {
+  const out = [];
+  if (!msg || typeof msg !== 'object') return out;
+  const p = msg.params || {};
+  if (msg.method === 'thread/started' && p.thread?.id) {
+    out.push({ type: 'session', id: p.thread.id });
+  }
+  if (msg.method === 'item/agentMessage/delta' && p.delta) {
+    out.push({ type: 'text', text: p.delta, itemId: p.itemId || '' });
+  }
+  if (msg.method === 'item/started' && p.item) {
+    const it = p.item;
+    if (it.type === 'commandExecution') {
+      out.push({ type: 'tool', id: it.id || 'cmd', name: 'Bash', title: toolTitle({ command: it.command }), input: { command: it.command, ...(it.cwd ? { cwd: it.cwd } : {}) } });
+    } else if (it.type === 'fileChange') {
+      const fp = it.changes?.[0]?.path || '';
+      out.push({ type: 'tool', id: it.id || 'file', name: 'Edit', title: toolTitle({ file_path: fp }) || 'Editar arquivo', input: fp ? { file_path: fp } : {} });
+    } else if (it.type === 'mcpToolCall') {
+      out.push({ type: 'tool', id: it.id || 'mcp', name: it.tool || it.server || 'mcp', title: toolTitle(it.arguments || {}), input: it.arguments || {} });
+    } else if (it.type === 'webSearch') {
+      out.push({ type: 'tool', id: it.id || 'web', name: 'WebSearch', title: toolTitle({ query: it.query }), input: it.query ? { query: it.query } : {} });
+    }
+  }
+  if (msg.method === 'item/completed' && p.item) {
+    const it = p.item;
+    if (it.type === 'agentMessage' && it.text) {
+      out.push({ type: 'agent_message_done', id: it.id || '', text: it.text });
+    } else if (it.type === 'commandExecution') {
+      const output = toolOutput(it.aggregatedOutput);
+      const denied = it.status === 'declined';
+      const err = !denied && (it.status === 'failed' || (typeof it.exitCode === 'number' && it.exitCode !== 0));
+      out.push({ type: 'tool_done', id: it.id || 'cmd', ...(denied ? { denied: true } : { error: err }), ...(output ? { output } : {}) });
+    } else if (it.type === 'fileChange') {
+      const denied = it.status === 'declined';
+      const err = !denied && it.status === 'failed';
+      const summary = Array.isArray(it.changes)
+        ? it.changes.map(c => `${typeof c.kind === 'object' ? (c.kind?.type || 'edit') : (c.kind || 'edit')} ${c.path}`).join('\n')
+        : '';
+      out.push({ type: 'tool_done', id: it.id || 'file', ...(denied ? { denied: true } : { error: err }), ...(summary ? { output: summary } : {}) });
+    } else if (it.type === 'mcpToolCall') {
+      const output = toolOutput(it.result ?? it.error);
+      const err = it.status === 'failed' || Boolean(it.error);
+      out.push({ type: 'tool_done', id: it.id || 'mcp', error: err, ...(output ? { output } : {}) });
+    } else if (it.type === 'webSearch') {
+      out.push({ type: 'tool_done', id: it.id || 'web', error: false });
+    }
+  }
+  if (msg.method === 'thread/tokenUsage/updated' && p.tokenUsage?.last) {
+    const u = p.tokenUsage.last;
+    const cached = u.cachedInputTokens || 0;
+    const input = Math.max(0, (u.inputTokens || 0) - cached);
+    const output = u.outputTokens || 0;
+    if (input || cached || output) out.push({ type: 'usage', input, cached, output });
+  }
+  if (msg.method === 'account/rateLimits/updated' && p.rateLimits) {
+    out.push({ type: 'limits', rateLimits: p.rateLimits });
+  }
+  if (msg.id != null && msg.method === 'item/commandExecution/requestApproval') {
+    out.push({
+      type: 'permission', requestId: msg.id, kind: 'command', id: p.itemId || `cmd-${msg.id}`,
+      name: 'Bash', title: toolTitle({ command: p.command }) || p.reason || '',
+      input: { command: p.command, ...(p.cwd ? { cwd: p.cwd } : {}), ...(p.reason ? { reason: p.reason } : {}) },
+    });
+  }
+  if (msg.id != null && msg.method === 'item/fileChange/requestApproval') {
+    out.push({
+      type: 'permission', requestId: msg.id, kind: 'file', id: p.itemId || `file-${msg.id}`,
+      name: 'Edit', title: toolTitle({ file_path: p.grantRoot, description: p.reason }) || 'Editar arquivo',
+      input: { ...(p.grantRoot ? { file_path: p.grantRoot } : {}), ...(p.reason ? { reason: p.reason } : {}) },
+    });
+  }
+  if (msg.id != null && msg.method === 'item/permissions/requestApproval') {
+    out.push({
+      type: 'permission', requestId: msg.id, kind: 'permissions', id: p.itemId || `perm-${msg.id}`,
+      name: 'Permissão', title: p.reason || p.cwd || 'Permissão adicional',
+      input: { ...(p.cwd ? { cwd: p.cwd } : {}), ...(p.reason ? { reason: p.reason } : {}) },
+      permissions: p.permissions || {},
+    });
+  }
+  if (msg.id != null && (msg.method === 'execCommandApproval' || msg.method === 'applyPatchApproval')) {
+    const isCmd = msg.method === 'execCommandApproval';
+    const cmd = Array.isArray(p.command) ? p.command.join(' ') : (p.command || '');
+    out.push({
+      type: 'permission', requestId: msg.id, kind: 'legacy', id: p.callId || `legacy-${msg.id}`,
+      name: isCmd ? 'Bash' : 'Edit',
+      title: isCmd ? (toolTitle({ command: cmd }) || p.reason || '') : (p.reason || 'Editar arquivo'),
+      input: isCmd ? { command: cmd, ...(p.cwd ? { cwd: p.cwd } : {}) } : { ...(p.grantRoot ? { file_path: p.grantRoot } : {}) },
+    });
+  }
+  return out;
+}
 
-async function runChatgpt({ cwd, session, variant, effort, mode, prompt, emit, signal }) {
-  if (!isCliAvailable(CODEX_BIN)) throw new Error(CODEX_MISSING_MSG);
-  const args = session
-    ? ['exec', 'resume', session, '--json', '--skip-git-repo-check']
-    : ['exec', '--json', '--skip-git-repo-check', '-C', cwd];
-  if (!session && mode) args.push('--sandbox', mode);
-  if (variant) args.push('-m', variant);
-  if (effort) args.push('-c', `model_reasoning_effort=${effort === 'xhigh' ? 'high' : effort}`);
-  args.push('-'); // lê o prompt do stdin, nunca da linha de comando
+export function codexModeConfig(mode, cwd, addDirs = []) {
+  const roots = [cwd, ...addDirs].filter(Boolean);
+  if (mode === 'danger-full-access') {
+    return { sandbox: 'danger-full-access', approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } };
+  }
+  if (mode === 'workspace-write') {
+    return { sandbox: 'workspace-write', approvalPolicy: 'never', sandboxPolicy: { type: 'workspaceWrite', writableRoots: roots, networkAccess: false } };
+  }
+  if (mode === 'read-only') {
+    return { sandbox: 'read-only', approvalPolicy: 'never', sandboxPolicy: { type: 'readOnly', networkAccess: false } };
+  }
+  return { sandbox: 'workspace-write', approvalPolicy: 'untrusted', approvalsReviewer: 'user', sandboxPolicy: { type: 'workspaceWrite', writableRoots: roots, networkAccess: false } };
+}
 
-  const isJs = CODEX_BIN.toLowerCase().endsWith('.js');
-  const spawnBin = isJs ? process.execPath : CODEX_BIN;
-  const spawnArgs = isJs ? [CODEX_BIN, ...args] : args;
+const CODEX_MISSING_MSG = 'ChatGPT (Codex) não encontrado. Instale o app oficial do ChatGPT/Codex ou rode npm i -g @openai/codex e codex login (usa sua assinatura ChatGPT, sem API key).';
 
-  let error = null;
-  const p = start(spawnBin, spawnArgs, cwd, signal, ev => {
-    for (const e of codexEvents(ev)) {
-      if (e.type === 'error') { error = e.message; continue; }
-      emit(e);
+async function runChatgpt({ cwd, session, variant, effort, mode, prompt, addDirs = [], emit, askPermission, signal }) {
+  const bin = getCodexBin();
+  if (!isCliAvailable(bin)) throw new Error(CODEX_MISSING_MSG);
+  const spec = codexSpawnSpec(bin, ['app-server', '--stdio']);
+  const cfg = codexModeConfig(mode, cwd, addDirs);
+
+  let nextId = 0, lastError = null, hasText = false, activeThreadId = null;
+  const pending = new Map();
+  const streamedItems = new Set();
+  let resolveTurn, rejectTurn, turnSettled = false;
+  const finishTurn = (err) => {
+    if (turnSettled) return;
+    turnSettled = true;
+    if (err) rejectTurn(err);
+    else resolveTurn();
+  };
+  const turnDone = new Promise((res, rej) => { resolveTurn = res; rejectTurn = rej; });
+
+  const emitText = (text, itemId) => {
+    if (!text) return;
+    if (itemId && !streamedItems.has(itemId)) {
+      if (hasText) emit({ type: 'text', text: '\n\n' });
+      streamedItems.add(itemId);
+    } else if (!itemId && hasText) {
+      emit({ type: 'text', text: '\n\n' });
+    }
+    hasText = true;
+    emit({ type: 'text', text });
+  };
+
+  const p = start(spec.bin, spec.args, cwd, signal, async msg => {
+    // Resposta a um request nosso
+    if (msg.id != null && !msg.method) {
+      const r = pending.get(msg.id);
+      pending.delete(msg.id);
+      return msg.error ? r?.reject(new Error(msg.error.message || 'erro no codex')) : r?.resolve(msg.result);
+    }
+    // Pedido de aprovação enviado pelo Codex
+    if (msg.id != null && msg.method) {
+      const events = codexAppEvents(msg);
+      const perm = events.find(e => e.type === 'permission');
+      if (!perm) {
+        return p.write({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'não suportado pelo hub' } });
+      }
+      const decision = await askPermission(perm);
+      const allow = typeof decision === 'object' && decision !== null ? decision.allow === true : Boolean(decision);
+      if (perm.kind === 'permissions') {
+        return p.write({ jsonrpc: '2.0', id: msg.id, result: { permissions: allow ? (perm.permissions || {}) : {}, scope: 'turn' } });
+      }
+      if (perm.kind === 'legacy') {
+        return p.write({ jsonrpc: '2.0', id: msg.id, result: { decision: allow ? 'approved' : 'denied' } });
+      }
+      return p.write({ jsonrpc: '2.0', id: msg.id, result: { decision: allow ? 'accept' : 'decline' } });
+    }
+    // Notificações do turno
+    if (msg.method === 'error') {
+      const em = msg.params?.error?.message || msg.params?.message;
+      if (em) lastError = em;
+      return;
+    }
+    if (msg.method === 'turn/completed') {
+      if (activeThreadId && msg.params?.threadId && msg.params.threadId !== activeThreadId) return;
+      const turn = msg.params?.turn || {};
+      if (turn.status === 'failed') return finishTurn(new Error(turn.error?.message || lastError || 'erro no codex'));
+      if (turn.status === 'interrupted' && signal?.aborted) return finishTurn(new Error('cancelado'));
+      return finishTurn(null);
+    }
+    for (const e of codexAppEvents(msg)) {
+      if (e.type === 'text') {
+        emitText(e.text, e.itemId);
+      } else if (e.type === 'agent_message_done') {
+        if (!streamedItems.has(e.id)) emitText(e.text, e.id);
+      } else {
+        emit(e);
+      }
     }
   });
-  if (p.child.stdin.writable) p.child.stdin.end(prompt);
-  let code, stderr;
+
+  const call = (method, params) => new Promise((resolve, reject) => {
+    const id = ++nextId;
+    pending.set(id, { resolve, reject });
+    p.write({ jsonrpc: '2.0', id, method, params });
+  });
+
+  p.done.then(({ code, stderr }) => {
+    const err = new Error(signal?.aborted ? 'cancelado' : lastError || stderr || `codex saiu com código ${code}`);
+    for (const r of pending.values()) r.reject(err);
+    pending.clear();
+    finishTurn(err);
+  }, err => {
+    const wrapped = String(err?.message || '').includes('CLI não encontrado') ? new Error(CODEX_MISSING_MSG) : err;
+    for (const r of pending.values()) r.reject(wrapped);
+    pending.clear();
+    finishTurn(wrapped);
+  });
+
   try {
-    ({ code, stderr } = await p.done);
-  } catch (err) {
-    if (String(err?.message || '').includes('CLI não encontrado')) throw new Error(CODEX_MISSING_MSG);
-    throw err;
+    await call('initialize', {
+      clientInfo: { name: 'aquino-code', version: '1.0.0' },
+      capabilities: { experimentalApi: true },
+    });
+    p.write({ jsonrpc: '2.0', method: 'initialized' });
+
+    const threadOpts = {
+      cwd,
+      approvalPolicy: cfg.approvalPolicy,
+      ...(cfg.approvalsReviewer ? { approvalsReviewer: cfg.approvalsReviewer } : {}),
+      sandbox: cfg.sandbox,
+      ...(variant ? { model: variant } : {}),
+    };
+    let started = null;
+    if (session) {
+      try { started = await call('thread/resume', { threadId: session, ...threadOpts }); } catch {}
+    }
+    if (!started) started = await call('thread/start', threadOpts);
+
+    activeThreadId = started.thread?.id || session;
+    if (activeThreadId) emit({ type: 'session', id: activeThreadId });
+    if (started.model) emit({ type: 'model', id: started.model });
+
+    await call('turn/start', {
+      threadId: activeThreadId,
+      input: [{ type: 'text', text: prompt }],
+      cwd,
+      approvalPolicy: cfg.approvalPolicy,
+      ...(cfg.approvalsReviewer ? { approvalsReviewer: cfg.approvalsReviewer } : {}),
+      sandboxPolicy: cfg.sandboxPolicy,
+      ...(variant ? { model: variant } : {}),
+      ...(effort ? { effort } : {}),
+    });
+    await turnDone;
+  } finally {
+    killTree(p.child);
   }
   if (signal?.aborted) throw new Error('cancelado');
-  if (error) throw new Error(error);
-  if (code !== 0) throw new Error(stderr || `codex saiu com código ${code}`);
 }
 
 /**
@@ -478,7 +754,8 @@ export async function run({ model, variant, effort, mode = 'default', history, m
     if (e.type === 'tool') tools.set(e.id, { name: e.name, title: e.title, status: 'running', input: compactInput(e.input) });
     if (e.type === 'tool_done' && tools.has(e.id)) {
       const t = tools.get(e.id);
-      if (t.status === 'running') t.status = e.error ? 'error' : 'done';
+      if (t.status === 'denied' && e.denied && !e.output) return;
+      if (t.status === 'running') t.status = e.denied ? 'denied' : (e.error ? 'error' : 'done');
       if (e.output) t.output = e.output;
     }
     onEvent(e);
