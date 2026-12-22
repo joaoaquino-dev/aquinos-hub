@@ -461,11 +461,12 @@ async function steerChat(req, res) {
   if (files.some(f => !f.startsWith(UPLOADS + sep))) return json(res, 400, { error: 'anexo inválido' });
   const text = files.length ? `${message}\n\nArquivos anexados:\n${files.map(f => `- ${f}`).join('\n')}` : message;
   const injected = typeof active.inject === 'function' ? Boolean(active.inject(text)) : false;
+  let messageId = null;
   if (injected) {
-    db.addMessage(active.convId, 'user', text);
+    messageId = db.addMessage(active.convId, 'user', text);
     db.touchConversation(active.convId, active.model);
   }
-  return json(res, 200, { ok: true, injected });
+  return json(res, 200, { ok: true, injected, messageId });
 }
 
 async function upload(req, res) {
