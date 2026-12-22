@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkViewable, checkUploadable, localPathFromHref, writtenPathFromTool, pathKey } from '../src/files.js';
-import { docxToHtml, docxPage } from '../src/docx.js';
+import { docxToHtml, docxPage, textPage } from '../src/docx.js';
 import { inline } from '../public/md.js';
 
 // ZIP mínimo (sem compressão) só para o teste: o leitor não confere CRC.
@@ -101,4 +101,12 @@ test('upload: só documento ou imagem de dentro da pasta do projeto', () => {
     assert.match(checkUploadable('cv.pdf', root).error, /absoluto/);
     assert.match(checkUploadable(root, root).error, /dentro da pasta/);
   } finally { rmSync(root, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }); }
+});
+
+test('prévia de texto: .md vira página com alternador e escapa HTML; outros mostram só o código', () => {
+  const md = textPage('a.md', '# Título\n\n<script>x</script>', true);
+  assert.ok(md.includes('<h1>Título</h1>') && md.includes('for="c"'));
+  assert.ok(!md.includes('<script>'));
+  const txt = textPage('a.log', 'linha <b>', false);
+  assert.ok(txt.includes('linha &lt;b&gt;') && !txt.includes('for="c"'));
 });

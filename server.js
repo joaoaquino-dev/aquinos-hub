@@ -12,7 +12,7 @@ import { createReplayRecorder, listReplays, readReplay, exportReplayHtml } from 
 import { getRepoTree, getSessionChanges, revertProjectFile, getFileProvenance } from './src/radar.js';
 import { runBlindDuel, pickDuelWinner, cancelDuel } from './src/duel.js';
 import { FILE_TYPES, pathKey, writtenPathFromTool, checkViewable, checkUploadable } from './src/files.js';
-import { docxPage, errorPage } from './src/docx.js';
+import { docxPage, errorPage, textPage } from './src/docx.js';
 import { getUsage, invalidateUsage } from './src/usage.js';
 import { scanLocalSources, importClaudeCode, importClaudeExport, importAntigravity, importGeminiTakeout } from './src/importer.js';
 import { MODELS, getModelsWithStatus, MODES, EFFORTS, isModel, isVariant, isMode, isEffort, run, scopeTitle } from './src/models.js';
@@ -497,6 +497,7 @@ async function handleFile(req, res, row, action, params) {
   if (req.method !== 'GET') return json(res, 405, { error: 'use GET' });
   const data = await readFile(chk.full);
   if (chk.type.kind === 'docx' && !params.has('download')) return html(200, docxPage(data, basename(chk.full)));
+  if (chk.type.kind === 'text' && !params.has('download')) return html(200, textPage(basename(chk.full), data.toString('utf8'), chk.ext === '.md'));
   const headers = { 'Content-Type': chk.type.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' };
   if (chk.type.kind !== 'pdf') headers['Content-Security-Policy'] = "sandbox; default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'";
   if (params.has('download')) headers['Content-Disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(basename(chk.full))}`;
