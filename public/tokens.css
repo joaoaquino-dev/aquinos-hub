@@ -20,6 +20,13 @@
   --muted: #8b8b94;
   --user: #1b1b20;
   --code: #0b0b0d;
+  --code-head-bg: #131317;
+  --diff-add-bg: #112218;
+  --diff-add-text: #a6e3b7;
+  --diff-add-sign: #5fb878;
+  --diff-del-bg: #261314;
+  --diff-del-text: #f3a8a2;
+  --diff-del-sign: #ee766e;
   --well: #09090b;
   --accent: #ededf0;
   --accent-2: #ededf0;
@@ -64,6 +71,13 @@
   --muted: #66666d;
   --user: #f1f0ec;
   --code: #f0f0ec;
+  --code-head-bg: #e9e8e3;
+  --diff-add-bg: #eaf6ee;
+  --diff-add-text: #154d29;
+  --diff-add-sign: #1f6e39;
+  --diff-del-bg: #fceceb;
+  --diff-del-text: #7c1f1a;
+  --diff-del-sign: #b82d25;
   --well: #f4f3ef;
   --accent: #121214;
   --accent-2: #121214;
