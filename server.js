@@ -287,6 +287,7 @@ async function streamTurn({
       mcpConfigPath: mcp.configPath,
       mcpServers: mcp.servers,
       claudeAiConnectors: cfg.agent.claudeAiConnectors,
+      webSearch: cfg.agent.webSearch[model] !== false,
       onInjectReady: fn => { runEntry.inject = fn; },
       onEvent: e => {
         if (e.type === 'limits') invalidateUsage();

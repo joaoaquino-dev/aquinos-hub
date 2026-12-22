@@ -518,6 +518,14 @@
             <span><strong>Conectores da conta claude.ai</strong><small>Gmail, Supabase, Vercel etc. da sua conta. Ligados, custam ~15 mil tokens a mais por chamada. MCPs locais funcionam sempre.</small></span>
             <input id="cfg-claudeAiConnectors" class="switch" type="checkbox">
           </label>
+          <label class="notify-row">
+            <span><strong>Pesquisa na web</strong><small>Liga ou desliga a busca e a leitura de páginas em cada IA. Desligada, ela responde sem consultar a internet.</small></span>
+            <span class="web-switches">
+              <label>Claude <input id="cfg-web-claude" class="switch" type="checkbox"></label>
+              <label>Antigravity <input id="cfg-web-gemini" class="switch" type="checkbox"></label>
+              <label>ChatGPT <input id="cfg-web-chatgpt" class="switch" type="checkbox"></label>
+            </span>
+          </label>
           <section class="profile-block cfg-sub-block">
             <div class="profile-head">
               <div>

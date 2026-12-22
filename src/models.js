@@ -380,13 +380,14 @@ function start(bin, args, cwd, signal, onJson, env = cleanEnv()) {
   return { child, write, done };
 }
 
-async function runClaude({ cwd, session, variant, effort, mode, prompt, addDirs = [], mcpConfigPath = null, claudeAiConnectors = false, emit, askPermission, onInjectReady, signal }) {
+async function runClaude({ cwd, session, variant, effort, mode, prompt, addDirs = [], mcpConfigPath = null, claudeAiConnectors = false, webSearch = true, emit, askPermission, onInjectReady, signal }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--permission-mode', mode,
     // cwd/git/env vão para a 1ª mensagem: o prompt de sistema fica igual entre conversas e o cache é reaproveitado.
     '--exclude-dynamic-system-prompt-sections'];
   if (mode === 'bypassPermissions') args.push('--allow-dangerously-skip-permissions');
   if (variant) args.push('--model', variant);
+  if (!webSearch) args.push('--disallowedTools', 'WebSearch', 'WebFetch');
   if (effort) args.push('--effort', effort);
   if (session) args.push('--resume', session);
   if (mcpConfigPath) args.push('--mcp-config', mcpConfigPath);
@@ -436,10 +437,11 @@ export async function applyAgyEffort(call, sessionId, effort) {
   return fb ? await trySet(fb) : actual;
 }
 
-async function runGemini({ cwd, session, variant, effort, mode, prompt, mcpServers = [], emit, askPermission, signal }) {
+async function runGemini({ cwd, session, variant, effort, mode, prompt, mcpServers = [], webSearch = true, emit, askPermission, signal }) {
   let nextId = 0, live = false;
   const pending = new Map();
-  const acpArgs = mode === 'auto' ? ['acp', '--dangerously-skip-permissions'] : ['acp'];
+  // Sem pedido de permissão não dá para barrar a busca: com a web desligada o agy sempre pergunta (o turbo aprova o resto em run()).
+  const acpArgs = mode === 'auto' && webSearch ? ['acp', '--dangerously-skip-permissions'] : ['acp'];
   const p = start(GEMINI_BIN, acpArgs, cwd, signal, async msg => {
     if (msg.id != null && !msg.method) { // resposta a um pedido nosso
       const r = pending.get(msg.id);
@@ -595,12 +597,14 @@ export function codexModeConfig(mode, cwd, addDirs = []) {
   return { sandbox: 'workspace-write', approvalPolicy: 'untrusted', approvalsReviewer: 'user', sandboxPolicy: { type: 'workspaceWrite', writableRoots: roots, networkAccess: false } };
 }
 
+const WEB_TOOLS = /^(WebSearch|WebFetch|search_web|read_url_content)$/;
+
 const CODEX_MISSING_MSG = 'ChatGPT (Codex) não encontrado. Instale o app oficial do ChatGPT/Codex ou rode npm i -g @openai/codex e codex login (usa sua assinatura ChatGPT, sem API key).';
 
-async function runChatgpt({ cwd, session, variant, effort, mode, prompt, addDirs = [], emit, askPermission, signal }) {
+async function runChatgpt({ cwd, session, variant, effort, mode, prompt, addDirs = [], webSearch = true, emit, askPermission, signal }) {
   const bin = getCodexBin();
   if (!isCliAvailable(bin)) throw new Error(CODEX_MISSING_MSG);
-  const spec = codexSpawnSpec(bin, ['app-server', '--stdio']);
+  const spec = codexSpawnSpec(bin, [...(webSearch ? [] : ['-c', 'web_search="disabled"']), 'app-server', '--stdio']);
   const cfg = codexModeConfig(mode, cwd, addDirs);
 
   let nextId = 0, lastError = null, hasText = false, activeThreadId = null;
@@ -739,9 +743,11 @@ async function runChatgpt({ cwd, session, variant, effort, mode, prompt, addDirs
  * onEvent(evento) recebe texto e ferramentas; askPermission(evento) → Promise<boolean>.
  * Resolve com {text, sessionId, tools}.
  */
-export async function run({ model, variant, effort, mode = 'default', history, message, session, cwd, addDirs, mcpConfigPath, mcpServers, claudeAiConnectors, onEvent, askPermission, onInjectReady, signal }) {
+export async function run({ model, variant, effort, mode = 'default', history, message, session, cwd, addDirs, mcpConfigPath, mcpServers, claudeAiConnectors, webSearch = true, onEvent, askPermission, onInjectReady, signal }) {
   const resume = session && SESSION_RE.test(session) ? session : null;
-  const prompt = buildPrompt(resume ? missedTurns(history, model) : history, message);
+  let prompt = buildPrompt(resume ? missedTurns(history, model) : history, message);
+  // shortcut: o agy não tem flag nem pede permissão para a busca, então no Antigravity o bloqueio é só por instrução.
+  if (!webSearch) prompt += `\n\n[Pesquisa na web desligada nas configurações: não use ferramentas de busca nem leia páginas da internet. Responda sem consultar a web e avise se precisar dela.]`;
   let text = '', sessionId = resume, modelId = null, usage = null;
   const tools = new Map();
   const emit = e => {
@@ -762,6 +768,7 @@ export async function run({ model, variant, effort, mode = 'default', history, m
   };
   const ask = async e => {
     if (!tools.has(e.id)) emit({ type: 'tool', id: e.id, name: e.name, title: e.title, input: e.input });
+    if (!webSearch && WEB_TOOLS.test(e.name)) { tools.get(e.id).status = 'denied'; onEvent({ type: 'tool_done', id: e.id, denied: true }); return false; } // rede de segurança: o Antigravity não tem flag
     if (mode === 'turbo') return true;
     const decision = await askPermission(e);
     const allow = typeof decision === 'object' && decision !== null ? decision.allow === true : Boolean(decision);
@@ -770,7 +777,7 @@ export async function run({ model, variant, effort, mode = 'default', history, m
   };
   const modeName = MODES.find(m => m.id === mode)?.[model] || 'default';
   const runner = model === 'claude' ? runClaude : model === 'chatgpt' ? runChatgpt : runGemini;
-  await runner({ cwd, session: resume, variant, effort, mode: modeName, prompt, addDirs, mcpConfigPath, mcpServers, claudeAiConnectors, emit, askPermission: ask, onInjectReady, signal });
+  await runner({ cwd, session: resume, variant, effort, mode: modeName, prompt, addDirs, mcpConfigPath, mcpServers, claudeAiConnectors, webSearch, emit, askPermission: ask, onInjectReady, signal });
   // O agy encerra o turno logo depois de uma ação negada, deixando ferramentas sem fim.
   for (const t of tools.values()) if (t.status === 'running') t.status = 'stopped';
   return { text, sessionId, tools: [...tools.values()], meta: { modelId, requested: variant || null, mismatch: isMismatch(variant, modelId), usage } };

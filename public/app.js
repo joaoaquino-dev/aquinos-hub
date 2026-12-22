@@ -2693,6 +2693,7 @@ async function loadSettingsUi() {
     $('#cfg-systemPrompt').value = a.systemPrompt || '';
     $('#cfg-showTokens').checked = a.showTokens !== false;
     $('#cfg-claudeAiConnectors').checked = !!a.claudeAiConnectors;
+    for (const k of ['claude', 'gemini', 'chatgpt']) $(`#cfg-web-${k}`).checked = a.webSearch?.[k] !== false;
     renderVoiceReplacements(state.settings?.voice?.replacements || []);
     loadRemoteStatus();
 
@@ -2736,6 +2737,7 @@ $('#cfg-save-general').onclick = async () => {
         systemPrompt: $('#cfg-systemPrompt').value,
         showTokens: $('#cfg-showTokens').checked,
         claudeAiConnectors: $('#cfg-claudeAiConnectors').checked,
+        webSearch: Object.fromEntries(['claude', 'gemini', 'chatgpt'].map(k => [k, $(`#cfg-web-${k}`).checked])),
       },
     }, 'PATCH');
     applySettings(saved);
@@ -6087,6 +6089,7 @@ const SLASH_COMMANDS = [
   { cmd: '/revisar', desc: 'Revisar código buscando bugs e melhorias', template: 'Revise este código e aponte bugs, melhorias de clareza e performance:\n\n' },
   { cmd: '/plano', desc: 'Montar plano objetivo passo a passo', template: 'Monte um plano objetivo passo a passo para ' },
   { cmd: '/html', desc: 'Criar artefato HTML interativo com preview', template: 'Crie um artefato em um único bloco ```html title="..." completo e interativo de ' },
+  { cmd: '/pesquisar', desc: 'Pesquisa profunda na web com relatório e fontes', template: 'Faça uma pesquisa profunda na web sobre o tema abaixo. Encadeie várias buscas (comece amplo, depois aprofunde nas lacunas e confira afirmações importantes em mais de uma fonte). Entregue um relatório em português com resumo, achados por tópico e uma lista final de fontes como links clicáveis [título](url). Cite a fonte de cada afirmação factual, diga o que não encontrou ou o que as fontes contradizem, e não invente dados nem links. Se você não tiver acesso à pesquisa na web, avise logo no início em vez de responder de memória.\n\nTema: ' },
   { cmd: '/explicar', desc: 'Explicar código ou conceito direto ao ponto', template: 'Explique de forma direta e prática como funciona ' },
   { cmd: '/commit', desc: 'Gerar mensagem de commit no padrão do repo', template: 'Analise as alterações atuais do git e sugira uma mensagem de commit concisa em português (feat/fix/docs).' },
   { cmd: '/compactar', desc: 'Resumir conversa e abrir nova com contexto limpo', run: () => compactCurrentConversation() },

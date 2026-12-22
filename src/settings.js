@@ -43,6 +43,7 @@ export const DEFAULT_SETTINGS = {
     systemPrompt: '',
     showTokens: true,
     claudeAiConnectors: false, // conectores da conta claude.ai custam ~15 mil tokens por chamada
+    webSearch: { claude: true, gemini: true, chatgpt: true }, // pesquisa na web por CLI
   },
   voice: {
     replacements: [],
@@ -130,6 +131,7 @@ export function normalizeSettings(raw = {}) {
       systemPrompt: str(a.systemPrompt, DEFAULT_SETTINGS.agent.systemPrompt, 4000),
       showTokens: bool(a.showTokens, DEFAULT_SETTINGS.agent.showTokens),
       claudeAiConnectors: bool(a.claudeAiConnectors, DEFAULT_SETTINGS.agent.claudeAiConnectors),
+      webSearch: Object.fromEntries(Object.keys(DEFAULT_SETTINGS.agent.webSearch).map(k => [k, bool(a.webSearch?.[k], true)])),
     },
     voice: {
       replacements: normalizeVoiceReplacements(v.replacements),
