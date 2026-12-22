@@ -419,7 +419,11 @@ function syncModeUi() {
   const trig = $('#mode-trigger');
   const lbl = $('#mode-trigger-label');
   if (trig) trig.classList.toggle('turbo', isTurbo);
-  if (lbl) lbl.textContent = mode.options[mode.selectedIndex]?.textContent || 'Pedir aprovação';
+  if (lbl) {
+    lbl.textContent = mode.options[mode.selectedIndex]?.textContent || 'Pedir aprovação';
+    lbl.dataset.short = ({ default: 'Manual', acceptEdits: 'Edições', turbo: 'Turbo', plan: 'Plano' })[mode.value] || lbl.textContent;
+    trig.setAttribute('aria-label', lbl.textContent);
+  }
   const list = $('#mode-list');
   if (list && state.modes?.length) {
     list.replaceChildren(...state.modes.map(m => {
@@ -1632,6 +1636,7 @@ const isMobileViewport = () => matchMedia('(max-width: 760px)').matches;
 function syncSidebarUi() {
   const mobile = isMobileViewport();
   const expanded = mobile ? document.body.classList.contains('side-open') : !document.body.classList.contains('side-collapsed');
+  $('#sidebar').inert = !expanded;
   $('#menu')?.setAttribute('aria-expanded', String(expanded));
   const bd = $('#side-backdrop');
   if (bd) bd.hidden = !(mobile && expanded);
@@ -1795,6 +1800,8 @@ function renderModelPick() {
       if (modShort && modShort !== 'Padrão') pieces.push(modShort);
       if (effShort) pieces.push(effShort);
       labelEl.textContent = pieces.join(' · ');
+      labelEl.dataset.short = pieces[1] && modShort !== 'Padrão' ? modShort : pieces[0];
+      $('#model-trigger').setAttribute('aria-label', labelEl.textContent);
     }
     if (!pop) return;
     const aisWrap = $('#mp-ais');
@@ -3841,6 +3848,7 @@ function newConversation(projectId = null) {
   renderTotals();
   $('#messages').classList.remove('history', 'history-fade');
   $('#messages').replaceChildren(emptyEl);
+  cancelAnimationFrame(scrollFrame);
   $('#messages').scrollTop = 0;
   setBusy(false);
   renderHeader();
@@ -3862,16 +3870,18 @@ async function openConversation(id) {
   const seq = ++state.openSeq;
   const c = await api(`/api/conversations/${id}`);
   if (seq !== state.openSeq) return;
-  const swap = () => { if (seq === state.openSeq) showConversation(c, animate); };
   const animate = document.startViewTransition && document.visibilityState === 'visible' &&
     !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const swap = () => { if (seq === state.openSeq) showConversation(c, animate); };
   if (!animate) return swap();
-  const vt = document.startViewTransition(swap);
+  let vt;
+  try { vt = document.startViewTransition(swap); } catch { return showConversation(c, false); }
   vt.finished.catch(() => {});
   await vt.updateCallbackDone;
 }
 
 function showConversation(c, animate) {
+  state.scrollUnpinned = false;
   state.viewKey = null;
   state.current = c;
   store.set('lastConvId', c.id);
@@ -4429,7 +4439,7 @@ function assistantMsg(model, msgId = null) {
     try {
       const op = await postJson(`/api/conversations/${state.current.id}/second-opinion`, { messageId: mid });
       setSecondOpinion(op);
-      opinionBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      opinionBox.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
     } catch (err) {
       toast(`Segunda opinião falhou: ${err.message}`, 'error');
     } finally {
@@ -4944,8 +4954,11 @@ function scrollDown(force) {
   const box = $('#messages');
   if (force) state.scrollUnpinned = false;
   cancelAnimationFrame(scrollFrame);
-  if (!state.scrollUnpinned) scrollFrame = requestAnimationFrame(() => {
-    if (!state.scrollUnpinned) box.scrollTop = box.scrollHeight;
+  if (!emptyEl.isConnected && !state.scrollUnpinned) scrollFrame = requestAnimationFrame(() => {
+    if (!state.scrollUnpinned) {
+      box.scrollTop = box.scrollHeight;
+      $('#scroll-bottom').hidden = true;
+    }
   });
 }
 function announceStatus(text) {
@@ -5192,6 +5205,7 @@ async function send(queuedPayload = null, targetConv = null) {
             if (pending) { store.set(`allow:${data.conversationId}`, pending); localStorage.removeItem('allow:new'); }
             if (state.viewKey === initialKey) {
               state.viewKey = null;
+              store.set('lastConvId', data.conversationId);
               state.current = { id: data.conversationId, title: run.title, project_id: data.projectId, messages: [] };
               renderHeader();
               renderQueue();
@@ -5676,8 +5690,9 @@ function autosize() {
   input.style.height = 'auto';
   input.style.height = input.scrollHeight + 'px';
   const delta = input.offsetHeight - before;
-  if (before && delta && document.activeElement === input && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    $('#composer').animate([{ transform: 'translateY(' + Math.sign(delta) * Math.min(8, Math.abs(delta)) + 'px)' }, { transform: 'none' }], { duration: 120, easing: 'ease-out' });
+  if (before && delta && document.activeElement === input && scrollBehavior() === 'smooth') {
+    const offset = Math.sign(delta) * Math.min(8, Math.abs(delta));
+    $('#composer').animate([{ transform: 'translateY(' + offset + 'px)' }, { transform: 'none' }], { duration: 120, easing: 'ease-out' });
   }
   scrollDown(); // composer cresceu e encolheu a conversa: mantém o fim à vista se estava ancorado
 }
@@ -6092,7 +6107,7 @@ function syncTurnRail() {
     t.type = 'button';
     const preview = (m.dataset.rawText || m.querySelector('.bubble')?.textContent || '').replace(/\s+/g, ' ').trim();
     t.title = `Turno ${idx + 1}: ${preview.slice(0, 70)}`;
-    t.onclick = () => m.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    t.onclick = () => m.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
     return t;
   }));
   updateStickyTurn();
@@ -6122,7 +6137,7 @@ function updateStickyTurn() {
     const txt = (m.dataset.rawText || m.querySelector('.bubble')?.textContent || '').replace(/\s+/g, ' ').trim();
     sticky.textContent = txt.slice(0, 120);
     sticky.hidden = false;
-    sticky.onclick = () => m.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    sticky.onclick = () => m.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
   } else {
     sticky.hidden = true;
   }
@@ -6155,25 +6170,24 @@ document.addEventListener('keydown', e => {
       let cur = 0;
       for (let i = 0; i < userMsgs.length; i++) if (userMsgs[i].offsetTop <= top) cur = i;
       const next = e.key === 'j' ? Math.min(userMsgs.length - 1, cur + 1) : Math.max(0, cur - 1);
-      userMsgs[next]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      userMsgs[next]?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
     }
   }
 });
 
 // Botão flutuante "ir para o final"
+function scrollBehavior() {
+  return matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+}
 function updateScrollBottomBtn() {
   const box = $('#messages');
   const btn = $('#scroll-bottom');
   if (!box || !btn) return;
   const dist = box.scrollHeight - box.scrollTop - box.clientHeight;
-  btn.hidden = dist < 80;
-  if (!btn.hidden) {
-    let bottomOffset = 16;
-    for (const sel of ['#composer', '#activity-drawer', '#queue-box', '#check-result']) {
-      const node = $(sel);
-      if (node && !node.hidden) bottomOffset += node.offsetHeight + 8;
-    }
-    btn.style.setProperty('--scroll-btn-bottom', `${Math.max(108, bottomOffset)}px`);
+  btn.hidden = emptyEl.isConnected || dist < 80;
+  if (!btn.hidden && btn.offsetParent) {
+    const bottom = btn.offsetParent.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom;
+    btn.style.setProperty('--scroll-btn-bottom', (bottom + 12) + 'px');
   }
 }
 let lastScrollDist = 0;
@@ -6190,8 +6204,7 @@ window.addEventListener('resize', updateScrollBottomBtn, { passive: true });
 $('#scroll-bottom')?.addEventListener('click', () => {
   const box = $('#messages');
   state.scrollUnpinned = false;
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  box.scrollTo({ top: box.scrollHeight, behavior: reduce ? 'auto' : 'smooth' });
+  box.scrollTo({ top: box.scrollHeight, behavior: scrollBehavior() });
 });
 
 // ---------- início ----------

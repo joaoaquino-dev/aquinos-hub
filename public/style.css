@@ -137,8 +137,8 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
 @media (max-width: 760px) { .sidebar-resize { display: none; } }
 @media (min-width: 761px) {
   body.side-collapsed #sidebar {
-    margin-left: calc(var(--sidebar-w) * -1);
-    transform: translateX(-12px);
+    margin-right: calc(var(--sidebar-w) * -1);
+    transform: translateX(-100%);
     opacity: 0;
     pointer-events: none;
   }
@@ -542,7 +542,7 @@ code, pre, textarea.mono, .mono { font-family: "Cascadia Code", Consolas, ui-mon
   background: var(--surface);
   overflow: hidden;
   box-shadow: var(--shadow-soft);
-  animation: rise var(--dur-base) var(--ease-out) both;
+  animation: rise var(--dur-base) var(--ease-out);
 }
 .activity-drawer[hidden] { display: none; }
 .activity-drawer.running {
@@ -1886,7 +1886,7 @@ body.resizing-panel iframe { pointer-events: none; }
 #topbar { height: 48px; padding: 0 12px; gap: 6px; background: var(--bg); border-bottom: 1px solid var(--border); }
 #title { font-size: 14px; font-weight: 600; padding: 4px 8px; border-radius: 7px; }
 .chip { border-radius: 7px; padding: 3px 9px; font-size: 12px; background: var(--surface); box-shadow: inset 0 1px 0 var(--specular); }
-#totals { border: 0; background: none; box-shadow: none; padding: 0 4px; font-variant-numeric: tabular-nums; }
+#totals { flex: none; border: 0; background: none; box-shadow: none; padding: 0 4px; font-variant-numeric: tabular-nums; }
 #topbar .chip.toggle:is(#compact-conv, #export-md, #artifacts-toggle, #browser-toggle) { width: 30px; height: 30px; padding: 0; justify-content: center; position: relative; box-shadow: var(--shadow-raise); background: var(--surface-2); }
 #topbar .chip.toggle:is(#compact-conv, #export-md, #artifacts-toggle, #browser-toggle) > span:not([data-icon]):not(.art-count):not(.bp-dot) { display: none; }
 #topbar .chip.toggle:is(#compact-conv, #export-md, #artifacts-toggle, #browser-toggle) [data-icon] { width: 16px; height: 16px; }
@@ -2033,6 +2033,7 @@ select, .side-filter select, .cfg-field select, .ext-form select, #art-select, .
   color: var(--muted); font-size: 13px; font-weight: 500;
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
+.crumb-proj > :last-child { overflow: hidden; text-overflow: ellipsis; }
 .crumb-proj [data-icon] { width: 14px; height: 14px; flex: none; opacity: .8; }
 .crumb-proj:empty, .crumb-proj:empty + .crumb-sep { display: none; }
 .crumb-sep { color: var(--border-strong); font-size: 13px; user-select: none; }
@@ -2499,7 +2500,7 @@ select, .side-filter select, .cfg-field select, .ext-form select, #art-select, .
 /* Faixa sticky do turno atual + trilho fino de turnos à direita */
 .sticky-turn {
   position: relative; z-index: 5;
-  width: calc(100% - 40px); max-width: 68ch; margin: 0 auto;
+  width: calc(100% - 20px); max-width: 780px; margin: 0 auto;
   padding: 6px 12px;
   border-bottom: 1px solid var(--border);
   background: var(--bg);
@@ -2775,7 +2776,11 @@ body.zen-mode #main { border-radius: 0; border: 0; box-shadow: none; }
   .composer-bar .grow, .composer-bar .composer-stats { display: none; }
   .composer-bar .model-picker { flex: 1; min-width: 0; }
   .composer-bar .model-trigger { max-width: 100%; }
-  #mode-trigger-label { max-width: 64px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #mode-trigger, .composer-bar .model-trigger { gap: 4px; padding-inline: 6px; }
+  #mode-trigger-label, #model-trigger-label { font-size: 0; }
+  #mode-trigger-label::after, #model-trigger-label::after { content: attr(data-short); font-size: 12px; }
+  #proj-picker:not([hidden]) { flex: 1 0 65%; }
+  #proj-trigger { max-width: 100%; }
   #composer + .hint { padding-inline: 12px; }
 }
 
