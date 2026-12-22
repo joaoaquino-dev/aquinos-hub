@@ -1,6 +1,7 @@
 // Prévia aproximada de .docx: lê o ZIP (OOXML) e converte texto, títulos, listas, tabelas, links e imagens em HTML.
 // Nada é executado: macros e conteúdo ativo são ignorados, e todo texto passa por esc().
 import { listZipEntries, readZipEntry } from './zip.js';
+import { render } from '../public/md.js';
 
 const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const unxml = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
@@ -151,4 +152,25 @@ td{border:1px solid #bbb;padding:4px 8px;vertical-align:top}img{max-width:100%}a
 
 export function errorPage(message) {
   return `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><style>body{font:14px Segoe UI,sans-serif;background:#161616;color:#ddd;display:grid;place-items:center;height:100vh;margin:0;text-align:center;padding:24px}</style><p>${esc(message)}</p></html>`;
+}
+
+// Prévia de texto no painel: .md vira página renderizada com alternador Visualizar/Código (só CSS, a página roda sem script); demais textos mostram o código.
+export function textPage(name, text, markdown) {
+  const code = `<pre class="src">${esc(text)}</pre>`;
+  const style = `body{margin:0;font:15px/1.6 Segoe UI,sans-serif;color:#1d1d1f;background:#fff}
+input{position:absolute;opacity:0;pointer-events:none}
+nav{position:sticky;top:0;display:flex;gap:4px;padding:8px 16px;background:#fff;border-bottom:1px solid #e4e4e7}
+nav label{padding:4px 12px;border-radius:6px;cursor:pointer;color:#52525b;font-size:13px}
+#v:checked~nav label[for=v],#c:checked~nav label[for=c]{background:#eee;color:#111}
+main{max-width:760px;margin:0 auto;padding:24px 28px 56px}
+.view,.src{display:none}#v:checked~main .view,#c:checked~main .src{display:block}
+.src{white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,monospace;margin:0}
+h1,h2,h3{line-height:1.25}code{font-family:Consolas,monospace;background:#f1f1f3;padding:1px 5px;border-radius:4px;font-size:.9em}
+pre{background:#f6f6f8;padding:12px 14px;border-radius:8px;overflow:auto}pre code{background:none;padding:0}
+.code-actions,.gutter{display:none}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:4px 10px}blockquote{margin:0;padding-left:14px;border-left:3px solid #ddd;color:#555}img{max-width:100%}`;
+  if (!markdown) return `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>${esc(name)}</title><style>${style}.src{display:block;padding:20px 24px}</style>${code}</html>`;
+  return `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>${esc(name)}</title><style>${style}</style>
+<input type="radio" name="m" id="v" checked><input type="radio" name="m" id="c">
+<nav><label for="v">Visualizar</label><label for="c">Código</label></nav>
+<main><div class="view">${render(text)}</div>${code}</main></html>`;
 }
