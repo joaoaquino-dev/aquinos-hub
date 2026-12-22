@@ -3599,6 +3599,7 @@ function newConversation(projectId = null) {
   clearActivity();
   renderQueue();
   renderTotals();
+  $('#messages').classList.remove('history', 'history-fade');
   $('#messages').replaceChildren(emptyEl);
   setBusy(false);
   renderHeader();
@@ -3620,6 +3621,16 @@ async function openConversation(id) {
   const seq = ++state.openSeq;
   const c = await api(`/api/conversations/${id}`);
   if (seq !== state.openSeq) return;
+  const swap = () => { if (seq === state.openSeq) showConversation(c, animate); };
+  const animate = document.startViewTransition && document.visibilityState === 'visible' &&
+    !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!animate) return swap();
+  const vt = document.startViewTransition(swap);
+  vt.finished.catch(() => {});
+  await vt.updateCallbackDone;
+}
+
+function showConversation(c, animate) {
   state.viewKey = null;
   state.current = c;
   store.set('lastConvId', c.id);
@@ -3636,7 +3647,8 @@ async function openConversation(id) {
   const box = $('#messages');
   box.replaceChildren();
   // histórico entra com um fade único; só mensagens novas animam uma a uma
-  box.classList.remove('history'); void box.offsetWidth; box.classList.add('history');
+  box.classList.add('history');
+  box.classList.toggle('history-fade', !animate);
   for (const m of c.messages) {
     if (m.role === 'user') box.append(userMsg(m.content, m.id));
     else {
@@ -4467,7 +4479,8 @@ function assistantMsg(model, msgId = null) {
         try {
           await postJson('/api/permission', { id: p.id, allow: finalAllow, ...(updatedInput ? { updatedInput } : {}) });
           card.classList.add('collapsing');
-          setTimeout(() => card.remove(), 180);
+          const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+          setTimeout(() => card.remove(), reduced ? 0 : 200);
         } catch (err) {
           buttons.replaceWith(el('div', 'answer', err.message));
         }
@@ -4800,7 +4813,7 @@ async function send(queuedPayload = null, targetConv = null) {
   let userWrap = null;
   if (viewingAtStart && action === 'chat') {
     $('#empty')?.remove();
-    $('#messages').classList.remove('history');
+    $('#messages').classList.remove('history', 'history-fade');
     userWrap = userMsg(message, null, names, attachments);
     $('#messages').append(userWrap);
   }
