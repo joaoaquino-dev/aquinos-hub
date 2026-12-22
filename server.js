@@ -258,7 +258,8 @@ async function streamTurn({
     if (!session && projPrompt) prefixParts.push(`[Instruções do projeto]\n${projPrompt}`);
     const memory = session ? '' : buildMemoryBlock({
       notes: projectId ? db.listProjectNotes(projectId) : [],
-      summaries: db.listSummaries(projectId, { exceptConversationId: id, limit: MEMORY_LIMITS.summaries }),
+      // Conversas avulsas não têm assunto em comum: só herdam resumos quando há projeto.
+      summaries: projectId ? db.listSummaries(projectId, { exceptConversationId: id, limit: MEMORY_LIMITS.summaries }) : [],
     });
     if (memory) prefixParts.push(`[Memória compartilhada do Aquino Code]\n${memory}`);
     const finalMessage = prefixParts.length ? `${prefixParts.join('\n\n')}\n\n${text}` : text;
