@@ -5208,10 +5208,13 @@ async function send(queuedPayload = null, targetConv = null) {
 
   let userWrap = null;
   if (viewingAtStart && action === 'chat') {
+    const composer = $('#composer');
+    const fromTop = $('#empty') ? composer.getBoundingClientRect().top : null;
     $('#empty')?.remove();
     $('#messages').classList.remove('history', 'history-fade');
     userWrap = userMsg(message, null, names, attachments);
     $('#messages').append(userWrap);
+    if (fromTop !== null) glideFrom(composer, fromTop);
   }
   const modelName = state.models.find(m => m.id === model)?.name || model;
   const a = assistantMsg(model);
@@ -6289,6 +6292,12 @@ $('#scroll-bottom')?.addEventListener('click', () => {
 });
 
 // ---------- início ----------
+// No início o composer fica no centro; ao enviar ele desliza até o rodapé em vez de pular (FLIP).
+function glideFrom(node, fromTop) {
+  const dy = fromTop - node.getBoundingClientRect().top;
+  if (!dy || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  node.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 520, easing: 'cubic-bezier(.16, 1, .3, 1)' });
+}
 const emptyEl = $('#empty');
 function greet() {
   const greetingEl = emptyEl?.querySelector('#greeting') || $('#greeting');
