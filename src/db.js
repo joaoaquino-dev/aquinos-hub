@@ -54,6 +54,17 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
+  -- Arquivos locais que o agente escreveu (ou que o usuário confirmou) numa conversa; só estes podem ser abertos pelo app.
+  CREATE TABLE IF NOT EXISTS conversation_files (
+    id INTEGER PRIMARY KEY,
+    conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    path_key TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'tool',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (conversation_id, path_key)
+  );
 `);
 // Bancos de versões anteriores
 const addColumn = (table, col, type) => {
@@ -161,8 +172,22 @@ const s = {
       upto_message_id = excluded.upto_message_id, updated_at = CURRENT_TIMESTAMP`),
   memUpdate: db.prepare('UPDATE memories SET content = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'),
   memRemove: db.prepare('DELETE FROM memories WHERE id = ?'),
+  fileUpsert: db.prepare(`INSERT INTO conversation_files (conversation_id, path, path_key, source) VALUES (?, ?, ?, ?)
+    ON CONFLICT(conversation_id, path_key) DO UPDATE SET updated_at = CURRENT_TIMESTAMP, path = excluded.path`),
+  fileByKey: db.prepare('SELECT * FROM conversation_files WHERE conversation_id = ? AND path_key = ?'),
+  fileGet: db.prepare('SELECT * FROM conversation_files WHERE id = ?'),
+  fileList: db.prepare('SELECT * FROM conversation_files WHERE conversation_id = ? ORDER BY updated_at, id'),
   memCountAfter: db.prepare('SELECT COUNT(*) AS n, MAX(id) AS last FROM messages WHERE conversation_id = ? AND id > ?'),
 };
+
+// ---- Arquivos da conversa ----
+export function registerFile(convId, path, pathKey, source = 'tool') {
+  s.fileUpsert.run(convId, path, pathKey, source);
+  return s.fileByKey.get(convId, pathKey);
+}
+export const findFile = (convId, pathKey) => s.fileByKey.get(convId, pathKey);
+export const getFile = id => s.fileGet.get(id);
+export const listFiles = convId => s.fileList.all(convId);
 
 // ---- Memória compartilhada ----
 export const listProjectNotes = projectId => s.memProjectNotes.all(projectId ?? null);

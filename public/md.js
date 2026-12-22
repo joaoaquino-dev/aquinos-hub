@@ -1,18 +1,31 @@
 // Markdown → HTML, sem dependências. Todo texto passa por esc(): a saída pode ir para innerHTML.
 const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const safeUrl = u => /^(https?:|mailto:)/i.test(u);
+// Link para disco local ("C:/a%20b/c.docx", "C:\a\c.docx", "file:///C:/..."): vira botão; quem decide se abre é o servidor.
+const localPath = u => {
+  let s = u.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/^file:\/\/\//i, '');
+  try { s = decodeURIComponent(s); } catch { /* mantém o texto cru */ }
+  return /^[a-zA-Z]:[\\/]/.test(s) ? s : null;
+};
 
 export function inline(src) {
-  const codes = [];
+  const codes = [], files = [];
   let s = src.replace(/`([^`\n]+)`/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`);
   s = esc(s)
-    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, text, url) => safeUrl(url) ? `<a href="${url}" target="_blank" rel="noreferrer">${text}</a>` : text)
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, text, url) => {
+      if (safeUrl(url)) return `<a href="${url}" target="_blank" rel="noreferrer">${text}</a>`;
+      const path = localPath(url);
+      // Marcador no lugar do <a>: o caminho pode ter _ ou * que a ênfase mexeria dentro do atributo.
+      return path ? `\u0001${files.push(path) - 1}\u0001${text}\u0002` : text;
+    })
     .replace(/(?<=^|[\s(])(https?:\/\/[^\s<)]+)/g, '<a href="$1" target="_blank" rel="noreferrer">$1</a>')
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/~~(.+?)~~/g, '<del>$1</del>')
     .replace(/(?<![*\w])\*(?![\s*])(.+?)(?<!\s)\*(?!\*)/g, '<em>$1</em>')
     .replace(/(?<!\w)_(?![\s_])(.+?)(?<!\s)_(?!\w)/g, '<em>$1</em>');
-  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[i])}</code>`);
+  return s.replace(/\u0001(\d+)\u0001/g, (_, i) => `<a href="#" class="file-link" data-file="${esc(files[i])}" title="${esc(files[i])}">`)
+    .replace(/\u0002/g, '</a>')
+    .replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[i])}</code>`);
 }
 
 const FENCE = /^\s*(```|~~~)\s*([\w+#.-]*)(?:\s+(.*))?$/;
