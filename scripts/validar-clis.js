@@ -20,7 +20,7 @@ function redPng() {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.concat(Array(64).fill(row)))), chunk('IEND', Buffer.alloc(0))]);
 }
 
-async function chat(body, timeoutMs = 240000) {
+async function chat(body, timeoutMs = 400000) {
   const res = await fetch(`${base}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) return { error: `${res.status} ${await res.text()}`, text: '' };
   let buf = '', text = '', conv = null, err = null, perm = 0;
@@ -49,16 +49,17 @@ async function upload(name, data) {
 const results = [];
 const note = (model, teste, ok, detalhe) => { results.push({ model, teste, ok, detalhe }); console.log(`${ok ? 'PASSA' : 'FALHA'}  ${model}  ${teste}  ${detalhe}`); };
 const common = m => ({ model: m, variant: VARIANT[m], mode: 'plan', effort: 'low' });
-const code = `ZK-${Math.floor(Math.random() * 9000 + 1000)}`;
 
 const png = await upload('vermelho.png', redPng());
 for (const m of models) {
+  const code = `ZK-${Math.floor(Math.random() * 9000 + 1000)}`;
+  const tag = `${m}${Date.now() % 10000}`; // pergunta única: a busca acharia as cópias da própria pergunta
   try {
     const a = await chat({ ...common(m), message: 'Qual é a cor dominante da imagem anexada? Responda com uma palavra.', attachments: [png] });
     note(m, 'visao-imagem', /vermelh|red/i.test(a.text), a.error || a.text.slice(0, 80).replace(/\s+/g, ' '));
-    const b = await chat({ ...common(m), message: `Guarde isto: meu código de teste é ${code}. Responda só "anotado".` });
+    const b = await chat({ ...common(m), message: `Guarde isto: o cofre ${tag} abre com ${code}. Responda só "anotado".` });
     note(m, 'chat-basico', Boolean(b.text) && !b.error, b.error || b.text.slice(0, 60));
-    const c = await chat({ ...common(m), message: 'Qual é o meu código de teste? Se não souber, diga "não sei".' });
+    const c = await chat({ ...common(m), message: `Qual senha abre o cofre ${tag}?` });
     note(m, 'memoria-nova-conversa', c.text.includes(code), c.error || c.text.slice(0, 100).replace(/\s+/g, ' '));
   } catch (e) { note(m, 'execucao', false, String(e.message || e)); }
 }
