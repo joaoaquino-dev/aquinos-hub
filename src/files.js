@@ -19,6 +19,8 @@ export const FILE_TYPES = {
   '.jpeg': { mime: 'image/jpeg', kind: 'image' },
   '.webp': { mime: 'image/webp', kind: 'image' },
   '.gif': { mime: 'image/gif', kind: 'image' },
+  '.mp4': { mime: 'video/mp4', kind: 'video' },
+  '.webm': { mime: 'video/webm', kind: 'video' },
 };
 export const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const SENSITIVE_SEGMENTS = new Set(['.ssh', '.aws', '.gnupg', '.kube']);
@@ -58,6 +60,12 @@ export function checkViewable(rawPath) {
   if (!st.isFile()) return { ok: false, status: 400, error: 'não é um arquivo' };
   if (st.size > MAX_FILE_BYTES) return { ok: false, status: 413, error: 'arquivo maior que 50 MB' };
   return { ok: true, full, ext, type, size: st.size, mtimeMs: st.mtimeMs };
+}
+
+// Nome solto ("arte.png") que o agente citou: procura nas pastas dadas, na ordem; sem achar, fica na última (o erro mostra onde procurou).
+export function resolveRelative(rel, dirs) {
+  const cands = [...new Set(dirs.filter(Boolean))].map(d => resolve(d, rel));
+  return cands.find(p => { try { return statSync(p).isFile(); } catch { return false; } }) || cands.at(-1) || null;
 }
 
 // Arquivo que o agente pode anexar num formulário: só documentos e imagens de dentro da pasta do projeto (links simbólicos resolvidos).
