@@ -1,6 +1,6 @@
 import { render, renderTail, inline } from './md.js';
 // Marcador de memória automática (o servidor grava e remove); some da tela já durante o streaming, mesmo sem fechar.
-const hideMemory = t => { const i = t.lastIndexOf('```'), cut = i < 0 ? 0 : i + 3; return t.slice(0, cut) + t.slice(cut).replace(/<memoria\b[^>]*>[\s\S]*?(?:<\/memoria>[ \t]*\n?|$)/gi, ''); };
+const hideMemory = t => { if ((t.match(/```/g) || []).length % 2) return t; const i = t.lastIndexOf('```'), cut = i < 0 ? 0 : i + 3; return t.slice(0, cut) + t.slice(cut).replace(/<memoria\b[^>]*>[\s\S]*?(?:<\/memoria>[ \t]*\n?|$)/gi, ''); };
 import { DEFAULT_PREFS, normalizePrefs, previewText, formatTabTitle, projectAttention, createNotifier, limitAlerts } from './notify.js';
 import { createQueue } from './queue.js';
 import { exportFilename, formatConversationMarkdown } from './export.js';
