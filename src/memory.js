@@ -20,14 +20,24 @@ export const MEMORY_RULE = 'Quando o usuário contar um fato que vale para conve
   'Se o fato corrige um já salvo, use substitui="ID" com o id mostrado na memória. No máximo 3 por resposta, nunca senha, token ou documento, e não comente que salvou.';
 const LAYERS = { global: 'global', geral: 'global', pessoal: 'global', professional: 'professional', profissional: 'professional', project: 'project', projeto: 'project', temporary: 'temporary', temporario: 'temporary' };
 
+// Fim do último bloco de código (``` fecha só com ```, ~~~ só com ~~~); -1 se terminar com bloco aberto. Igual em public/app.js.
+export function codeEnd(t) {
+  let open = null, end = 0;
+  for (const m of t.matchAll(/```|~~~/g)) {
+    if (!open) open = m[0];
+    else if (m[0] === open) { open = null; end = m.index + 3; }
+  }
+  return open ? -1 : end;
+}
+
 // Tira os marcadores <memoria> do texto e devolve os fatos (no máximo 3). Fato com cara de segredo é descartado.
 export function extractMemoryTags(raw, isSecret = () => false) {
   const facts = [];
   const all = String(raw || '');
   // Só vale marcador depois do último bloco de código: exemplo de <memoria> dentro de código fica como está.
-  const fences = [...all.matchAll(/```|~~~/g)];
-  if (fences.length % 2) return { text: all.trimEnd(), facts: [] }; // bloco aberto: tudo depois é código
-  const head = fences.length ? all.slice(0, fences.at(-1).index + 3) : '';
+  const end = codeEnd(all);
+  if (end < 0) return { text: all.trimEnd(), facts: [] }; // bloco aberto: tudo depois é código
+  const head = all.slice(0, end);
   const text = head + all.slice(head.length).replace(/<memoria\b([^>]*)>([\s\S]*?)<\/memoria>[ \t]*\n?/gi, (_, attrs, body) => {
     const t = body.replace(/\s+/g, ' ').trim().slice(0, 600);
     const layer = LAYERS[(/camada="([^"]*)"/i.exec(attrs)?.[1] || 'global').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')] || 'global';
