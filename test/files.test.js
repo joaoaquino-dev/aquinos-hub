@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkViewable, checkUploadable, localPathFromHref, writtenPathFromTool, pathKey } from '../src/files.js';
+import { checkViewable, checkUploadable, resolveRelative, localPathFromHref, writtenPathFromTool, pathKey } from '../src/files.js';
 import { docxToHtml, docxPage, textPage } from '../src/docx.js';
 import { inline } from '../public/md.js';
 
@@ -53,9 +53,11 @@ test('arquivos: só tipos visualizáveis, caminho absoluto e sem pastas sensíve
   try {
     writeFileSync(join(dir, 'a b.txt'), 'oi');
     writeFileSync(join(dir, 'x.exe'), 'MZ');
+    writeFileSync(join(dir, 'v.mp4'), 'v');
     writeFileSync(join(dir, '.env.txt'), 'SEGREDO=1');
     assert.equal(checkViewable(join(dir, 'a b.txt')).ok, true);
     assert.equal(checkViewable(join(dir, 'x.exe')).status, 415);
+    assert.equal(checkViewable(join(dir, 'v.mp4')).type.kind, 'video');
     assert.equal(checkViewable(join(dir, '.env.txt')).status, 403);
     assert.equal(checkViewable(join(dir, 'sumiu.txt')).status, 404);
     assert.equal(checkViewable('relativo.txt').status, 400);
@@ -109,4 +111,15 @@ test('prévia de texto: .md vira página com alternador e escapa HTML; outros mo
   assert.ok(!md.includes('<script>'));
   const txt = textPage('a.log', 'linha <b>', false);
   assert.ok(txt.includes('linha &lt;b&gt;') && !txt.includes('for="c"'));
+});
+
+test('nome solto: acha na pasta onde a conversa escreveu antes de cair no projeto', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-rel-'));
+  try {
+    mkdirSync(join(dir, 'pecas'));
+    writeFileSync(join(dir, 'pecas', 'arte.png'), 'x');
+    assert.equal(resolveRelative('arte.png', [join(dir, 'pecas'), dir]), join(dir, 'pecas', 'arte.png'));
+    assert.equal(resolveRelative('sumiu.png', [join(dir, 'pecas'), dir]), join(dir, 'sumiu.png'));
+    assert.equal(resolveRelative('a.png', [null]), null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

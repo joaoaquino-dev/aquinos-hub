@@ -9,7 +9,7 @@ const localPath = u => {
 };
 
 // Caminho entre crases (absoluto ou relativo, sem espaço) de tipo que o painel sabe abrir.
-const CODE_PATH = /^(?:[a-zA-Z]:[\\/]|\.{0,2}[\\/])?(?:[\w.@-]+[\\/])*[\w@-][\w.@-]*\.(?:pdf|docx|txt|log|md|csv|json|html?|svg|png|jpe?g|webp|gif)$/i;
+const CODE_PATH = /^(?:[a-zA-Z]:[\\/]|\.{0,2}[\\/])?(?:[\w.@-]+[\\/])*[\w@-][\w.@-]*\.(?:pdf|docx|txt|log|md|csv|json|html?|svg|png|jpe?g|webp|gif|mp4|webm)$/i;
 
 export function inline(src) {
   const codes = [], files = [];

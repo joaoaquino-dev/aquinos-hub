@@ -3,7 +3,7 @@ import { execFile, fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
-import { join, extname, normalize, sep, basename, isAbsolute, resolve } from 'node:path';
+import { join, extname, normalize, sep, basename, isAbsolute, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as db from './src/db.js';
 import { isDriveRoot, sanitizePath, listFolders, listProjectFiles } from './src/fs.js';
@@ -12,7 +12,7 @@ import { nextRun, REPEATS } from './src/schedules.js';
 import { createReplayRecorder, listReplays, readReplay, exportReplayHtml } from './src/replay.js';
 import { getRepoTree, getSessionChanges, revertProjectFile, getFileProvenance } from './src/radar.js';
 import { runBlindDuel, pickDuelWinner, cancelDuel } from './src/duel.js';
-import { FILE_TYPES, pathKey, writtenPathFromTool, checkViewable, checkUploadable } from './src/files.js';
+import { FILE_TYPES, pathKey, writtenPathFromTool, checkViewable, checkUploadable, resolveRelative } from './src/files.js';
 import { docxPage, errorPage, textPage } from './src/docx.js';
 import { buildDocx } from './src/docx-write.js';
 import { getUsage, invalidateUsage } from './src/usage.js';
@@ -512,8 +512,20 @@ async function handleFile(req, res, row, action, params) {
   if (chk.type.kind === 'docx' && !params.has('download')) return html(200, docxPage(data, basename(chk.full)));
   if (chk.type.kind === 'text' && !params.has('download')) return html(200, textPage(basename(chk.full), data.toString('utf8'), chk.ext === '.md'));
   const headers = { 'Content-Type': chk.type.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' };
-  if (chk.type.kind !== 'pdf') headers['Content-Security-Policy'] = "sandbox; default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'";
+  // Vídeo fica sem sandbox: com ele o Chromium não carrega o player; mp4 com nosniff não roda script.
+  if (chk.type.kind !== 'pdf' && chk.type.kind !== 'video') headers['Content-Security-Policy'] = "sandbox; default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'";
   if (params.has('download')) headers['Content-Disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(basename(chk.full))}`;
+  // Vídeo pede pedaços (Range) para conseguir avançar e voltar no player.
+  const range = chk.type.kind === 'video' && /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+  if (range && (range[1] || range[2])) {
+    const size = data.length;
+    const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+    if (start > end || start >= size) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
+    res.writeHead(206, { ...headers, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${size}` });
+    return res.end(data.subarray(start, end + 1));
+  }
+  if (chk.type.kind === 'video') headers['Accept-Ranges'] = 'bytes';
   res.writeHead(200, headers);
   res.end(data);
 }
@@ -1213,12 +1225,21 @@ export function createServer() {
       const convFiles = pathname.match(/^\/api\/conversations\/(\d+)\/files$/);
       if (convFiles && method === 'GET') return json(res, 200, db.listFiles(Number(convFiles[1])).map(fileInfo));
       if (method === 'POST' && pathname === '/api/files/register') {
-        const { conversationId, path, confirmed } = await readJson(req);
-        if (!db.getConversation(Number(conversationId))) return json(res, 404, { error: 'conversa não encontrada' });
+        let { conversationId, path, confirmed } = await readJson(req);
+        const conv = db.getConversation(Number(conversationId));
+        if (!conv) return json(res, 404, { error: 'conversa não encontrada' });
+        // Absoluto só com letra de drive ou UNC: "/docs/a.md" citado pela IA é relativo ao projeto, não à raiz do disco.
+        if (!/^(?:[a-zA-Z]:[\\/]|\\\\)/.test(String(path || ''))) {
+          const rel = String(path || '').replace(/^[\\/]+/, '');
+          // Nome solto procura primeiro onde a conversa escreveu arquivos (mais recente antes); "docs/a.md" vai direto ao projeto.
+          const dirs = /[\\/]/.test(String(path || '')) ? [] : db.listFiles(conv.id).filter(f => f.source === 'tool').reverse().map(f => dirname(f.path));
+          path = resolveRelative(rel, [...dirs, conv.project_id && db.getProject(conv.project_id)?.path]);
+          if (!path) return json(res, 400, { error: 'caminho relativo e a conversa não tem pasta de projeto' });
+        }
         const chk = checkViewable(path);
         if (!chk.ok && chk.status !== 404) return json(res, chk.status, { error: chk.error });
         const known = db.findFile(Number(conversationId), pathKey(path));
-        if (!known && confirmed !== true) return json(res, 409, { needsConfirm: true, name: basename(String(path)) });
+        if (!known && confirmed !== true) return json(res, 409, { needsConfirm: true, name: basename(String(path)), path: resolve(String(path)) });
         const row = known || db.registerFile(Number(conversationId), resolve(String(path)), pathKey(path), 'user');
         return json(res, 200, fileInfo(row));
       }
