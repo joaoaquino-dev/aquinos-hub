@@ -1222,7 +1222,7 @@ export function createServer() {
         if (!/^(?:[a-zA-Z]:[\\/]|\\\\)/.test(String(path || ''))) {
           const rel = String(path || '').replace(/^[\\/]+/, '');
           // Nome solto procura primeiro onde a conversa escreveu arquivos (mais recente antes); "docs/a.md" vai direto ao projeto.
-          const dirs = /[\\/]/.test(rel) ? [] : db.listFiles(conv.id).filter(f => f.source === 'tool').reverse().map(f => dirname(f.path));
+          const dirs = /[\\/]/.test(String(path || '')) ? [] : db.listFiles(conv.id).filter(f => f.source === 'tool').reverse().map(f => dirname(f.path));
           path = resolveRelative(rel, [...dirs, conv.project_id && db.getProject(conv.project_id)?.path]);
           if (!path) return json(res, 400, { error: 'caminho relativo e a conversa não tem pasta de projeto' });
         }
