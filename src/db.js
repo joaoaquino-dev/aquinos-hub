@@ -285,10 +285,10 @@ export function searchMemoryRaw(match, limit = 60) {
 }
 export const setMemoryOff = (id, off) => db.prepare('UPDATE conversations SET memory_off = ? WHERE id = ?').run(off ? 1 : 0, id).changes > 0;
 export const listFacts = ({ projectId = null, all = false } = {}) => db.prepare(`
-  SELECT * FROM memory_facts WHERE ${all ? '1' : "(layer IN ('professional', 'global') OR (layer = 'project' AND project_id = ?)) AND status IN ('current', 'paused') AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)"}
+  SELECT * FROM memory_facts WHERE ${all ? '1' : "(layer IN ('professional', 'global', 'temporary') OR (layer = 'project' AND project_id = ?)) AND status IN ('current', 'paused') AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)"}
   ORDER BY layer, id`).all(...(all ? [] : [projectId ?? -1]));
-export function addFact({ layer, text, status = 'current', projectId = null, expiresAt = null }) {
-  return Number(db.prepare('INSERT INTO memory_facts (layer, project_id, text, status, expires_at) VALUES (?, ?, ?, ?, ?)').run(layer, projectId, text, status, expiresAt).lastInsertRowid);
+export function addFact({ layer, text, status = 'current', projectId = null, expiresAt = null, source = 'user' }) {
+  return Number(db.prepare('INSERT INTO memory_facts (layer, project_id, text, status, expires_at, source) VALUES (?, ?, ?, ?, ?, ?)').run(layer, projectId, text, status, expiresAt, source).lastInsertRowid);
 }
 export const updateFact = (id, { text, status }) => db.prepare('UPDATE memory_facts SET text = COALESCE(?, text), status = COALESCE(?, status), updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(text ?? null, status ?? null, id).changes > 0;
 export const removeFact = id => db.prepare('DELETE FROM memory_facts WHERE id = ?').run(id).changes > 0;

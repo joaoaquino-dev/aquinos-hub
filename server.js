@@ -29,9 +29,9 @@ import { browser } from './src/browser.js';
 import { createWinNotifier } from './src/win-notify.js';
 import { VIEWPORTS, STREAM_QUALITIES, getSettings, updateSettings, getSystemInfo, clearUploads, clearBrowserCaches } from './src/settings.js';
 import { readProfile, saveLearnings, saveFullProfile, syncProfileNow } from './src/profile.js';
-import { buildMemoryBlock, createSummaryScheduler, shouldSummarize, MEMORY_LIMITS, RESUME_LIMITS } from './src/memory.js';
+import { buildMemoryBlock, createSummaryScheduler, shouldSummarize, MEMORY_LIMITS, RESUME_LIMITS, MEMORY_RULE, extractMemoryTags } from './src/memory.js';
 import { recallMemory } from './src/memory-recall.js';
-import { queryTerms } from './src/memory-search.js';
+import { queryTerms, cleanForIndex, fold } from './src/memory-search.js';
 import {
   REMOTE_COOKIE,
   isLoopbackIp,
@@ -261,7 +261,9 @@ async function streamTurn({
     const sysPrompt = cfg.agent.systemPrompt?.trim();
     const projPrompt = projectInstructions?.trim();
     const prefixParts = [];
-    if (!session) prefixParts.push(`[Regras do Aquino Code]\n${HUB_GUARD}`);
+    // Conversa com memória desligada não grava fato: nem pede à IA, nem salva se ela marcar.
+    const memoryOff = Boolean(db.getConversation(id)?.memory_off);
+    if (!session) prefixParts.push(`[Regras do Aquino Code]\n${HUB_GUARD}${memoryOff ? '' : `\n\n[Memória automática]\n${MEMORY_RULE}`}`);
     if (!session && sysPrompt) prefixParts.push(`[Instruções do usuário]\n${sysPrompt}`);
     if (!session && projPrompt) prefixParts.push(`[Instruções do projeto]\n${projPrompt}`);
     // Busca por assunto em todas as conversas permitidas. Sessão retomada recebe só o que ainda não entregou nesta conversa.
@@ -302,6 +304,14 @@ async function streamTurn({
       signal: runEntry.abort.signal,
     });
     if (result.sessionId) db.setSession(id, model, result.sessionId);
+    // Segredo: os padrões do índice mais senha/CPF escritos por extenso ou sem pontuação.
+    const mem = extractMemoryTags(result.text, t => cleanForIndex(t) !== t || /\b(senhas?|password|token|cpf|cart[aã]o)\b|\d{11}/i.test(t));
+    if (mem.text !== result.text) {
+      result.text = mem.text;
+      // Relê o interruptor: a memória pode ter sido desligada enquanto a resposta rodava.
+      const saved = memoryOff || db.getConversation(id)?.memory_off ? [] : saveAiFacts(mem.facts, projectId);
+      if (saved.length) runEntry.emit('memory', { conversationId: id, facts: saved });
+    }
     const assistantMessageId = db.addMessage(id, 'assistant', result.text, model, result.tools, result.meta);
     db.touchConversation(id, model);
     if (isNew && !runEntry.abort.signal.aborted) {
@@ -845,7 +855,7 @@ export function createServer() {
         const projectId = b.layer === 'project' ? Number(b.projectId) || null : null;
         if (b.layer === 'project' && (!projectId || !db.getProject(projectId))) return json(res, 400, { error: 'escolha um projeto' });
         const days = Number(b.expiresInDays);
-        const expiresAt = b.layer === 'temporary' ? new Date(Date.now() + (days > 0 ? days : 7) * 86_400_000).toISOString().slice(0, 19).replace('T', ' ') : null;
+        const expiresAt = b.layer === 'temporary' ? factExpiry(days) : null;
         return json(res, 200, { id: db.addFact({ layer: b.layer, text, projectId, expiresAt, status: ['current', 'paused', 'historical'].includes(b.status) ? b.status : 'current' }) });
       }
       const factMatch = pathname.match(/^\/api\/memory\/facts\/(\d+)$/);
@@ -1426,7 +1436,31 @@ export function createServer() {
 const RESTART_CODE = 75;
 
 // O servidor do Aquino Code é um processo node.exe: matar node por nome derruba o app e todas as conversas.
-const HUB_GUARD = 'Nunca encerre processos por nome (taskkill /IM node.exe, Stop-Process -Name node, pkill node), pois isso derruba o Aquino Code. Encerre só pelo PID do processo que você mesmo iniciou (taskkill /PID <pid> /F).';
+const factExpiry = days => new Date(Date.now() + (days > 0 ? days : 7) * 86_400_000).toISOString().slice(0, 19).replace('T', ' ');
+
+// Fatos que a IA marcou na resposta. Repetido é ignorado; "substitui" só troca fato que existe; devolve o anterior para o Desfazer.
+function saveAiFacts(facts, projectId) {
+  // Só fatos ativos e visíveis nesta conversa: vencido ou de outro projeto não bloqueia repetição nem pode ser trocado.
+  const all = db.listFacts({ projectId });
+  const known = new Set(all.map(f => fold(f.text).trim()));
+  const out = [];
+  for (const f of facts) {
+    if (known.has(fold(f.text).trim())) continue;
+    known.add(fold(f.text).trim());
+    const prev = f.replaces && all.find(x => x.id === f.replaces);
+    if (prev) {
+      db.updateFact(prev.id, { text: f.text });
+      out.push({ id: prev.id, text: f.text, previous: prev.text });
+      continue;
+    }
+    const layer = f.layer === 'project' && !projectId ? 'global' : f.layer;
+    const id = db.addFact({ layer, text: f.text, source: 'ai', projectId: layer === 'project' ? projectId : null, expiresAt: layer === 'temporary' ? factExpiry(7) : null });
+    out.push({ id, text: f.text });
+  }
+  return out;
+}
+
+const HUB_GUARD ='Nunca encerre processos por nome (taskkill /IM node.exe, Stop-Process -Name node, pkill node), pois isso derruba o Aquino Code. Encerre só pelo PID do processo que você mesmo iniciou (taskkill /PID <pid> /F).';
 
 // Mata os CLIs em execução (taskkill da árvore é assíncrono, daí a espera) antes de sair, para não deixar órfãos.
 function exitClean(code) {

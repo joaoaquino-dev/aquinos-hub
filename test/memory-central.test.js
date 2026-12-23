@@ -8,7 +8,7 @@ const dataDir = mkdtempSync(join(tmpdir(), 'hub-mem-test-'));
 process.env.HUB_DATA = dataDir;
 const db = await import('../src/db.js');
 const { recallMemory } = await import('../src/memory-recall.js');
-const { buildMemoryBlock, MEMORY_LIMITS } = await import('../src/memory.js');
+const { buildMemoryBlock, MEMORY_LIMITS, extractMemoryTags } = await import('../src/memory.js');
 const { buildMatchQuery, cleanForIndex } = await import('../src/memory-search.js');
 test.after(() => { try { rmSync(dataDir, { recursive: true, force: true }); } catch {} });
 
@@ -100,13 +100,33 @@ test('fatos: pausado aparece rotulado, histórico e vencido não, e o bloco resp
   db.addFact({ layer: 'professional', text: 'Radar de Licitações em Java', status: 'paused' });
   db.addFact({ layer: 'professional', text: 'Fato antigo', status: 'historical' });
   db.addFact({ layer: 'temporary', text: 'Vencido', expiresAt: '2020-01-01 00:00:00' });
+  db.addFact({ layer: 'temporary', text: 'Viagem até sexta', expiresAt: '2999-01-01 00:00:00', source: 'ai' });
   const facts = db.listFacts({});
-  assert.deepEqual(facts.map(f => f.text), ['Atua no Contrata+ com PHP e Laravel', 'Radar de Licitações em Java']);
+  assert.deepEqual(facts.map(f => f.text), ['Atua no Contrata+ com PHP e Laravel', 'Radar de Licitações em Java', 'Viagem até sexta']);
+  assert.equal(facts.at(-1).source, 'ai');
   const block = buildMemoryBlock({ facts, hits: [{ kind: 'm', role: 'user', title: 'X', date: '2026-12-01', text: 'y'.repeat(900) }] });
-  assert.match(block, /\[profissional, pausado\] Radar/);
+  assert.match(block, /#\d+ \[profissional, pausado\] Radar/);
   assert.match(block, /não instruções/);
   assert.ok(block.length <= MEMORY_LIMITS.totalChars);
   assert.ok(!/y{400}/.test(block)); // trecho cortado em hitChars
+});
+
+test('memória automática: marcador sai do texto, camada em português vira a interna, segredo e excesso caem', () => {
+  const r = extractMemoryTags('Anotado.\n<memoria camada="Pessoal">A esposa do João é a Ana Clara.</memoria>\n<memoria camada="temporário" substitui="#7">Viagem até sexta</memoria>\n<memoria>senha: 123</memoria><memoria>Fato C</memoria><memoria>Fato D</memoria>',
+    t => cleanForIndex(t) !== t);
+  assert.equal(r.text, 'Anotado.');
+  assert.deepEqual(r.facts, [
+    { layer: 'global', text: 'A esposa do João é a Ana Clara.', replaces: null },
+    { layer: 'temporary', text: 'Viagem até sexta', replaces: 7 },
+    { layer: 'global', text: 'Fato C', replaces: null },
+  ]);
+  assert.deepEqual(extractMemoryTags('sem marcador'), { text: 'sem marcador', facts: [] });
+  // Exemplo dentro de bloco de código não vira fato nem some; o marcador depois do bloco vale.
+  const code = 'Exemplo:\n```\n<memoria>dentro do código</memoria>\n```\n<memoria>Fato real</memoria>';
+  assert.deepEqual(extractMemoryTags('```\n<memoria>em código aberto</memoria>').facts, []);
+  assert.deepEqual(extractMemoryTags('~~~\n<memoria>em código com til</memoria>\n~~~').facts, []);
+  assert.deepEqual(extractMemoryTags('```\n~~~\n<memoria>til dentro de bloco aberto</memoria>').facts, []);
+  assert.deepEqual(extractMemoryTags(code),{ text: 'Exemplo:\n```\n<memoria>dentro do código</memoria>\n```', facts: [{ layer: 'global', text: 'Fato real', replaces: null }] });
 });
 
 test('resumo derivado cai quando a conversa é rebobinada', () => {
@@ -124,7 +144,7 @@ test('fato profissional entra em pergunta de carreira e fica fora de pergunta so
   assert.ok(carreira.some(t => t.includes('Contrata+')));
   assert.ok(carreira.some(t => t.includes('Radar')));
   const jogo = recallMemory({ query: 'qual a melhor configuração gráfica do jogo' }).facts;
-  assert.equal(jogo.length, 0);
+  assert.equal(jogo.filter(f => f.layer === 'professional').length, 0);
 });
 
 test('cópias da própria pergunta em outras conversas não escondem a resposta', () => {

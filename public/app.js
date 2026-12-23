@@ -1,4 +1,8 @@
 import { render, renderTail, inline } from './md.js';
+// Marcador de memória automática (o servidor grava e remove); some da tela já durante o streaming, mesmo sem fechar.
+// Mesma regra de codeEnd (src/memory.js): ``` fecha só com ```, ~~~ só com ~~~; bloco aberto não esconde nada.
+const codeEnd = t => { let open = null, end = 0; for (const m of t.matchAll(/```|~~~/g)) { if (!open) open = m[0]; else if (m[0] === open) { open = null; end = m.index + 3; } } return open ? -1 : end; };
+const hideMemory = t => { const cut = codeEnd(t); if (cut < 0) return t; return t.slice(0, cut) + t.slice(cut).replace(/<memoria\b[^>]*>[\s\S]*?(?:<\/memoria>[ \t]*\n?|$)/gi, ''); };
 import { DEFAULT_PREFS, normalizePrefs, previewText, formatTabTitle, projectAttention, createNotifier, limitAlerts } from './notify.js';
 import { createQueue } from './queue.js';
 import { exportFilename, formatConversationMarkdown } from './export.js';
@@ -4801,7 +4805,8 @@ function assistantMsg(model, msgId = null) {
   const born = [];
   const paint = () => {
     frame = 0;
-    const next = renderTail(tail);
+    const vis = hideMemory(tail);
+    const next = renderTail(vis);
     // Preserva o foco, a seleção e o estado dos blocos de código já concluídos.
     while (body.childElementCount > stable) body.lastElementChild.remove();
     body.insertAdjacentHTML('beforeend', next.blocks.join(''));
@@ -4812,8 +4817,8 @@ function assistantMsg(model, msgId = null) {
       const age = now - born[i];
       if (i && age < 350) { b.classList.add('fresh'); b.style.animationDelay = `${-age}ms`; }
     }
-    stable += next.stable;
-    tail = next.tail;
+    // Com marcador aberto o trecho não fica estável: o próximo quadro redesenha a partir do texto cru.
+    if (vis === tail) { stable += next.stable; tail = next.tail; }
   };
   return {
     wrap,
@@ -4822,7 +4827,7 @@ function assistantMsg(model, msgId = null) {
       if (frame) cancelAnimationFrame(frame);
       frame = stable = 0;
       tail = t;
-      body.innerHTML = render(t);
+      body.innerHTML = render(hideMemory(t));
     },
     addText(t) {
       text += t;
@@ -5554,6 +5559,7 @@ async function send(queuedPayload = null, targetConv = null) {
           }
           if (event === 'aborted') { finishedStream = true; if (isViewing()) announceStatus('Resposta interrompida'); }
           if (event === 'text') a.addText(data.text);
+          if (event === 'memory') showMemorySaved(a, data);
           if (event === 'model') { Object.assign(meta, { modelId: data.id, mismatch: data.mismatch }); a.setMeta(meta); }
           if (event === 'usage') { meta.usage = { input: (meta.usage?.input || 0) + data.input, cached: (meta.usage?.cached || 0) + (data.cached || 0), output: (meta.usage?.output || 0) + data.output }; a.setMeta(meta); }
           if (event === 'limits') loadUsage();
@@ -6310,6 +6316,23 @@ Permitir visualizar "${data.name}" aqui?`)) return;
   showFileInPanel(data);
 }
 
+// Igual aos apps nativos: avisa o que a IA guardou e deixa desfazer (apaga o fato novo ou volta o texto anterior).
+function showMemorySaved(a, data) {
+  a.setText(hideMemory(a.text));
+  for (const f of data.facts || []) {
+    toast(`Memória atualizada: ${f.text}`, 'ok', { duration: 9000, action: { label: 'Desfazer', onClick: async () => {
+      try {
+        // Se o fato mudou depois do aviso (outra IA ou o usuário), o Desfazer não mexe nele.
+        const cur = (await api('/api/memory/facts')).find(x => x.id === f.id);
+        if (!cur || cur.text !== f.text) { toast('Essa memória já mudou depois; nada desfeito', 'warn'); return; }
+        if (f.previous != null) await postJson(`/api/memory/facts/${f.id}`, { text: f.previous }, 'PATCH');
+        else await api(`/api/memory/facts/${f.id}`, { method: 'DELETE' });
+        toast('Memória desfeita');
+      } catch (err) { toast(err.message, 'error'); }
+    } } });
+  }
+}
+
 function showFileInPanel(data) {
   artifactState.files = [...artifactState.files.filter(f => f.id !== data.id), data];
   syncArtifactsUi();
@@ -6639,6 +6662,7 @@ async function attachToActiveServerRuns() {
           if (!res.ok) return;
           for await (const { event, data } of sse(res)) {
             if (event === 'text') a.addText(data.text);
+          if (event === 'memory') showMemorySaved(a, data);
             if (event === 'model') { Object.assign(meta, { modelId: data.id, mismatch: data.mismatch }); a.setMeta(meta); }
             if (event === 'usage') { meta.usage = { input: (meta.usage?.input || 0) + data.input, cached: (meta.usage?.cached || 0) + (data.cached || 0), output: (meta.usage?.output || 0) + data.output }; a.setMeta(meta); }
             if (event === 'tool') {
