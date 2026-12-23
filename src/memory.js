@@ -25,9 +25,9 @@ export function extractMemoryTags(raw, isSecret = () => false) {
   const facts = [];
   const all = String(raw || '');
   // Só vale marcador depois do último bloco de código: exemplo de <memoria> dentro de código fica como está.
-  if ((all.match(/```/g) || []).length % 2) return { text: all.trimEnd(), facts: [] }; // bloco aberto: tudo depois é código
-  const fence = all.lastIndexOf('```');
-  const head = fence < 0 ? '' : all.slice(0, fence + 3);
+  const fences = [...all.matchAll(/```|~~~/g)];
+  if (fences.length % 2) return { text: all.trimEnd(), facts: [] }; // bloco aberto: tudo depois é código
+  const head = fences.length ? all.slice(0, fences.at(-1).index + 3) : '';
   const text = head + all.slice(head.length).replace(/<memoria\b([^>]*)>([\s\S]*?)<\/memoria>[ \t]*\n?/gi, (_, attrs, body) => {
     const t = body.replace(/\s+/g, ' ').trim().slice(0, 600);
     const layer = LAYERS[(/camada="([^"]*)"/i.exec(attrs)?.[1] || 'global').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')] || 'global';

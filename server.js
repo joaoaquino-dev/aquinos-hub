@@ -304,10 +304,12 @@ async function streamTurn({
       signal: runEntry.abort.signal,
     });
     if (result.sessionId) db.setSession(id, model, result.sessionId);
-    const mem = extractMemoryTags(result.text, t => cleanForIndex(t) !== t);
+    // Segredo: os padrões do índice mais senha/CPF escritos por extenso ou sem pontuação.
+    const mem = extractMemoryTags(result.text, t => cleanForIndex(t) !== t || /\b(senhas?|password|token|cpf|cart[aã]o)\b|\d{11}/i.test(t));
     if (mem.text !== result.text) {
       result.text = mem.text;
-      const saved = memoryOff ? [] : saveAiFacts(mem.facts, projectId);
+      // Relê o interruptor: a memória pode ter sido desligada enquanto a resposta rodava.
+      const saved = memoryOff || db.getConversation(id)?.memory_off ? [] : saveAiFacts(mem.facts, projectId);
       if (saved.length) runEntry.emit('memory', { conversationId: id, facts: saved });
     }
     const assistantMessageId = db.addMessage(id, 'assistant', result.text, model, result.tools, result.meta);

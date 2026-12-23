@@ -124,6 +124,7 @@ test('memória automática: marcador sai do texto, camada em português vira a i
   // Exemplo dentro de bloco de código não vira fato nem some; o marcador depois do bloco vale.
   const code = 'Exemplo:\n```\n<memoria>dentro do código</memoria>\n```\n<memoria>Fato real</memoria>';
   assert.deepEqual(extractMemoryTags('```\n<memoria>em código aberto</memoria>').facts, []);
+  assert.deepEqual(extractMemoryTags('~~~\n<memoria>em código com til</memoria>\n~~~').facts, []);
   assert.deepEqual(extractMemoryTags(code),{ text: 'Exemplo:\n```\n<memoria>dentro do código</memoria>\n```', facts: [{ layer: 'global', text: 'Fato real', replaces: null }] });
 });
 
