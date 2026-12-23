@@ -19,6 +19,8 @@ export const FILE_TYPES = {
   '.jpeg': { mime: 'image/jpeg', kind: 'image' },
   '.webp': { mime: 'image/webp', kind: 'image' },
   '.gif': { mime: 'image/gif', kind: 'image' },
+  '.mp4': { mime: 'video/mp4', kind: 'video' },
+  '.webm': { mime: 'video/webm', kind: 'video' },
 };
 export const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const SENSITIVE_SEGMENTS = new Set(['.ssh', '.aws', '.gnupg', '.kube']);

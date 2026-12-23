@@ -53,9 +53,11 @@ test('arquivos: só tipos visualizáveis, caminho absoluto e sem pastas sensíve
   try {
     writeFileSync(join(dir, 'a b.txt'), 'oi');
     writeFileSync(join(dir, 'x.exe'), 'MZ');
+    writeFileSync(join(dir, 'v.mp4'), 'v');
     writeFileSync(join(dir, '.env.txt'), 'SEGREDO=1');
     assert.equal(checkViewable(join(dir, 'a b.txt')).ok, true);
     assert.equal(checkViewable(join(dir, 'x.exe')).status, 415);
+    assert.equal(checkViewable(join(dir, 'v.mp4')).type.kind, 'video');
     assert.equal(checkViewable(join(dir, '.env.txt')).status, 403);
     assert.equal(checkViewable(join(dir, 'sumiu.txt')).status, 404);
     assert.equal(checkViewable('relativo.txt').status, 400);

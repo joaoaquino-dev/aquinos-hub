@@ -502,8 +502,20 @@ async function handleFile(req, res, row, action, params) {
   if (chk.type.kind === 'docx' && !params.has('download')) return html(200, docxPage(data, basename(chk.full)));
   if (chk.type.kind === 'text' && !params.has('download')) return html(200, textPage(basename(chk.full), data.toString('utf8'), chk.ext === '.md'));
   const headers = { 'Content-Type': chk.type.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' };
-  if (chk.type.kind !== 'pdf') headers['Content-Security-Policy'] = "sandbox; default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'";
+  // Vídeo fica sem sandbox: com ele o Chromium não carrega o player; mp4 com nosniff não roda script.
+  if (chk.type.kind !== 'pdf' && chk.type.kind !== 'video') headers['Content-Security-Policy'] = "sandbox; default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'";
   if (params.has('download')) headers['Content-Disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(basename(chk.full))}`;
+  // Vídeo pede pedaços (Range) para conseguir avançar e voltar no player.
+  const range = chk.type.kind === 'video' && /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+  if (range && (range[1] || range[2])) {
+    const size = data.length;
+    const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+    if (start > end || start >= size) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
+    res.writeHead(206, { ...headers, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${size}` });
+    return res.end(data.subarray(start, end + 1));
+  }
+  if (chk.type.kind === 'video') headers['Accept-Ranges'] = 'bytes';
   res.writeHead(200, headers);
   res.end(data);
 }
