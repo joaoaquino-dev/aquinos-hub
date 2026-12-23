@@ -6291,8 +6291,8 @@ composer.addEventListener('drop', e => { e.preventDefault(); composer.classList.
 async function openLocalFile(path) {
   const convId = state.current?.id;
   if (convId == null) { toast('Abra uma conversa salva para visualizar arquivos', 'warn'); return; }
-  const register = confirmed => fetch('/api/files/register', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, path, confirmed }),
+  const register = (confirmed, p = path) => fetch('/api/files/register', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, path: p, confirmed }),
   });
   let res = await register(false);
   let data = await res.json().catch(() => ({}));
@@ -6302,7 +6302,8 @@ async function openLocalFile(path) {
 ${data.path || path}
 
 Permitir visualizar "${data.name}" aqui?`)) return;
-    res = await register(true);
+    // Confirma o arquivo exato que o usuário viu no diálogo, sem resolver o nome de novo.
+    res = await register(true, data.path || path);
     data = await res.json().catch(() => ({}));
   }
   if (!res.ok) { toast(data.error || `Erro ${res.status}`, 'error'); return; }
