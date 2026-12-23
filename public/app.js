@@ -1,6 +1,6 @@
 import { render, renderTail, inline } from './md.js';
 // Marcador de memória automática (o servidor grava e remove); some da tela já durante o streaming, mesmo sem fechar.
-const hideMemory = t => t.replace(/<memoria\b[^>]*>[\s\S]*?(?:<\/memoria>[ \t]*\n?|$)/gi, '');
+const hideMemory = t => { const i = t.lastIndexOf('```'), cut = i < 0 ? 0 : i + 3; return t.slice(0, cut) + t.slice(cut).replace(/<memoria\b[^>]*>[\s\S]*?(?:<\/memoria>[ \t]*\n?|$)/gi, ''); };
 import { DEFAULT_PREFS, normalizePrefs, previewText, formatTabTitle, projectAttention, createNotifier, limitAlerts } from './notify.js';
 import { createQueue } from './queue.js';
 import { exportFilename, formatConversationMarkdown } from './export.js';
@@ -6324,6 +6324,9 @@ function showMemorySaved(a, data) {
   for (const f of data.facts || []) {
     toast(`Memória atualizada: ${f.text}`, 'ok', { duration: 9000, action: { label: 'Desfazer', onClick: async () => {
       try {
+        // Se o fato mudou depois do aviso (outra IA ou o usuário), o Desfazer não mexe nele.
+        const cur = (await api('/api/memory/facts')).find(x => x.id === f.id);
+        if (!cur || cur.text !== f.text) { toast('Essa memória já mudou depois; nada desfeito', 'warn'); return; }
         if (f.previous != null) await postJson(`/api/memory/facts/${f.id}`, { text: f.previous }, 'PATCH');
         else await api(`/api/memory/facts/${f.id}`, { method: 'DELETE' });
         toast('Memória desfeita');

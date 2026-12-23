@@ -261,7 +261,9 @@ async function streamTurn({
     const sysPrompt = cfg.agent.systemPrompt?.trim();
     const projPrompt = projectInstructions?.trim();
     const prefixParts = [];
-    if (!session) prefixParts.push(`[Regras do Aquino Code]\n${HUB_GUARD}\n\n[Memória automática]\n${MEMORY_RULE}`);
+    // Conversa com memória desligada não grava fato: nem pede à IA, nem salva se ela marcar.
+    const memoryOff = Boolean(db.getConversation(id)?.memory_off);
+    if (!session) prefixParts.push(`[Regras do Aquino Code]\n${HUB_GUARD}${memoryOff ? '' : `\n\n[Memória automática]\n${MEMORY_RULE}`}`);
     if (!session && sysPrompt) prefixParts.push(`[Instruções do usuário]\n${sysPrompt}`);
     if (!session && projPrompt) prefixParts.push(`[Instruções do projeto]\n${projPrompt}`);
     // Busca por assunto em todas as conversas permitidas. Sessão retomada recebe só o que ainda não entregou nesta conversa.
@@ -305,7 +307,7 @@ async function streamTurn({
     const mem = extractMemoryTags(result.text, t => cleanForIndex(t) !== t);
     if (mem.text !== result.text) {
       result.text = mem.text;
-      const saved = saveAiFacts(mem.facts, projectId);
+      const saved = memoryOff ? [] : saveAiFacts(mem.facts, projectId);
       if (saved.length) runEntry.emit('memory', { conversationId: id, facts: saved });
     }
     const assistantMessageId = db.addMessage(id, 'assistant', result.text, model, result.tools, result.meta);
@@ -1415,7 +1417,8 @@ const factExpiry = days => new Date(Date.now() + (days > 0 ? days : 7) * 86_400_
 
 // Fatos que a IA marcou na resposta. Repetido é ignorado; "substitui" só troca fato que existe; devolve o anterior para o Desfazer.
 function saveAiFacts(facts, projectId) {
-  const all = db.listFacts({ all: true });
+  // Só fatos ativos e visíveis nesta conversa: vencido ou de outro projeto não bloqueia repetição nem pode ser trocado.
+  const all = db.listFacts({ projectId });
   const known = new Set(all.map(f => fold(f.text).trim()));
   const out = [];
   for (const f of facts) {

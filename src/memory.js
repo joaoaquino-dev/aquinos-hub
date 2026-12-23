@@ -23,7 +23,11 @@ const LAYERS = { global: 'global', geral: 'global', pessoal: 'global', professio
 // Tira os marcadores <memoria> do texto e devolve os fatos (no máximo 3). Fato com cara de segredo é descartado.
 export function extractMemoryTags(raw, isSecret = () => false) {
   const facts = [];
-  const text = String(raw || '').replace(/<memoria\b([^>]*)>([\s\S]*?)<\/memoria>[ \t]*\n?/gi, (_, attrs, body) => {
+  const all = String(raw || '');
+  // Só vale marcador depois do último bloco de código: exemplo de <memoria> dentro de código fica como está.
+  const fence = all.lastIndexOf('```');
+  const head = fence < 0 ? '' : all.slice(0, fence + 3);
+  const text = head + all.slice(head.length).replace(/<memoria\b([^>]*)>([\s\S]*?)<\/memoria>[ \t]*\n?/gi, (_, attrs, body) => {
     const t = body.replace(/\s+/g, ' ').trim().slice(0, 600);
     const layer = LAYERS[(/camada="([^"]*)"/i.exec(attrs)?.[1] || 'global').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')] || 'global';
     const replaces = Number(/substitui="#?(\d+)"/i.exec(attrs)?.[1]) || null;
