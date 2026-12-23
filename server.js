@@ -3,7 +3,7 @@ import { execFile, fork } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
-import { join, extname, normalize, sep, basename, isAbsolute, resolve } from 'node:path';
+import { join, extname, normalize, sep, basename, isAbsolute, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as db from './src/db.js';
 import { isDriveRoot, sanitizePath, listFolders, listProjectFiles } from './src/fs.js';
@@ -12,7 +12,7 @@ import { nextRun, REPEATS } from './src/schedules.js';
 import { createReplayRecorder, listReplays, readReplay, exportReplayHtml } from './src/replay.js';
 import { getRepoTree, getSessionChanges, revertProjectFile, getFileProvenance } from './src/radar.js';
 import { runBlindDuel, pickDuelWinner, cancelDuel } from './src/duel.js';
-import { FILE_TYPES, pathKey, writtenPathFromTool, checkViewable, checkUploadable } from './src/files.js';
+import { FILE_TYPES, pathKey, writtenPathFromTool, checkViewable, checkUploadable, resolveRelative } from './src/files.js';
 import { docxPage, errorPage, textPage } from './src/docx.js';
 import { buildDocx } from './src/docx-write.js';
 import { getUsage, invalidateUsage } from './src/usage.js';
@@ -1215,12 +1215,19 @@ export function createServer() {
       const convFiles = pathname.match(/^\/api\/conversations\/(\d+)\/files$/);
       if (convFiles && method === 'GET') return json(res, 200, db.listFiles(Number(convFiles[1])).map(fileInfo));
       if (method === 'POST' && pathname === '/api/files/register') {
-        const { conversationId, path, confirmed } = await readJson(req);
-        if (!db.getConversation(Number(conversationId))) return json(res, 404, { error: 'conversa não encontrada' });
+        let { conversationId, path, confirmed } = await readJson(req);
+        const conv = db.getConversation(Number(conversationId));
+        if (!conv) return json(res, 404, { error: 'conversa não encontrada' });
+        // Relativo: primeiro as pastas onde a conversa escreveu arquivos (mais recente antes), depois a pasta do projeto.
+        if (!isAbsolute(String(path || ''))) {
+          const dirs = db.listFiles(conv.id).filter(f => f.source === 'tool').reverse().map(f => dirname(f.path));
+          path = resolveRelative(String(path || ''), [...dirs, conv.project_id && db.getProject(conv.project_id)?.path]);
+          if (!path) return json(res, 400, { error: 'caminho relativo e a conversa não tem pasta de projeto' });
+        }
         const chk = checkViewable(path);
         if (!chk.ok && chk.status !== 404) return json(res, chk.status, { error: chk.error });
         const known = db.findFile(Number(conversationId), pathKey(path));
-        if (!known && confirmed !== true) return json(res, 409, { needsConfirm: true, name: basename(String(path)) });
+        if (!known && confirmed !== true) return json(res, 409, { needsConfirm: true, name: basename(String(path)), path: resolve(String(path)) });
         const row = known || db.registerFile(Number(conversationId), resolve(String(path)), pathKey(path), 'user');
         return json(res, 200, fileInfo(row));
       }

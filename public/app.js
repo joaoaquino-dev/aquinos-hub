@@ -6291,11 +6291,6 @@ composer.addEventListener('drop', e => { e.preventDefault(); composer.classList.
 async function openLocalFile(path) {
   const convId = state.current?.id;
   if (convId == null) { toast('Abra uma conversa salva para visualizar arquivos', 'warn'); return; }
-  if (!/^[a-zA-Z]:[\\/]/.test(path)) { // relativo: parte da pasta do projeto
-    const base = state.projects.find(p => p.id === state.current.project_id)?.path;
-    if (!base) { toast('Caminho relativo e a conversa não tem pasta de projeto', 'warn'); return; }
-    path = `${base.replace(/[\\/]+$/, '')}\\${path.replace(/^\.[\\/]/, '').replace(/\//g, '\\')}`;
-  }
   const register = confirmed => fetch('/api/files/register', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversationId: convId, path, confirmed }),
   });
@@ -6304,7 +6299,7 @@ async function openLocalFile(path) {
   if (res.status === 409 && data.needsConfirm) {
     if (!confirm(`O agente citou este arquivo, mas o Aquino Code não o viu ser criado.
 
-${path}
+${data.path || path}
 
 Permitir visualizar "${data.name}" aqui?`)) return;
     res = await register(true);

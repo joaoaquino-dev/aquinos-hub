@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkViewable, checkUploadable, localPathFromHref, writtenPathFromTool, pathKey } from '../src/files.js';
+import { checkViewable, checkUploadable, resolveRelative, localPathFromHref, writtenPathFromTool, pathKey } from '../src/files.js';
 import { docxToHtml, docxPage, textPage } from '../src/docx.js';
 import { inline } from '../public/md.js';
 
@@ -111,4 +111,15 @@ test('prévia de texto: .md vira página com alternador e escapa HTML; outros mo
   assert.ok(!md.includes('<script>'));
   const txt = textPage('a.log', 'linha <b>', false);
   assert.ok(txt.includes('linha &lt;b&gt;') && !txt.includes('for="c"'));
+});
+
+test('nome solto: acha na pasta onde a conversa escreveu antes de cair no projeto', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-rel-'));
+  try {
+    mkdirSync(join(dir, 'pecas'));
+    writeFileSync(join(dir, 'pecas', 'arte.png'), 'x');
+    assert.equal(resolveRelative('arte.png', [join(dir, 'pecas'), dir]), join(dir, 'pecas', 'arte.png'));
+    assert.equal(resolveRelative('sumiu.png', [join(dir, 'pecas'), dir]), join(dir, 'sumiu.png'));
+    assert.equal(resolveRelative('a.png', [null]), null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

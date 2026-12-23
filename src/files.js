@@ -62,6 +62,12 @@ export function checkViewable(rawPath) {
   return { ok: true, full, ext, type, size: st.size, mtimeMs: st.mtimeMs };
 }
 
+// Nome solto ("arte.png") que o agente citou: procura nas pastas dadas, na ordem; sem achar, fica na última (o erro mostra onde procurou).
+export function resolveRelative(rel, dirs) {
+  const cands = [...new Set(dirs.filter(Boolean))].map(d => resolve(d, rel));
+  return cands.find(p => { try { return statSync(p).isFile(); } catch { return false; } }) || cands.at(-1) || null;
+}
+
 // Arquivo que o agente pode anexar num formulário: só documentos e imagens de dentro da pasta do projeto (links simbólicos resolvidos).
 export const UPLOAD_EXTS = new Set([...Object.keys(FILE_TYPES), '.doc', '.odt', '.rtf']);
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
