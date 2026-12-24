@@ -3,6 +3,7 @@ import { render, renderTail, inline } from './md.js';
 // Mesma regra de codeEnd (src/memory.js): ``` fecha só com ```, ~~~ só com ~~~; bloco aberto não esconde nada.
 const codeEnd = t => { let open = null, end = 0; for (const m of t.matchAll(/```|~~~/g)) { if (!open) open = m[0]; else if (m[0] === open) { open = null; end = m.index + 3; } } return open ? -1 : end; };
 const hideMemory = t => { const cut = codeEnd(t); if (cut < 0) return t; return t.slice(0, cut) + t.slice(cut).replace(/<memoria\b[^>]*>[\s\S]*?(?:<\/memoria>[ \t]*\n?|$)/gi, ''); };
+import { createRunFeed } from './run-feed.js';
 import { DEFAULT_PREFS, normalizePrefs, previewText, formatTabTitle, projectAttention, createNotifier, limitAlerts } from './notify.js';
 import { createQueue } from './queue.js';
 import { exportFilename, formatConversationMarkdown } from './export.js';
@@ -5291,6 +5292,8 @@ function announceStatus(text) {
   requestAnimationFrame(() => { live.textContent = text; });
 }
 
+const runEvents = createRunFeed();
+
 // Lê o stream SSE (retorna id sequencial para reconexão via Last-Event-ID / ?after=N)
 async function* sse(res) {
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -5507,19 +5510,23 @@ async function send(queuedPayload = null, targetConv = null) {
       : action === 'regenerate'
         ? { conversationId: startConvId, model, variant, effort, mode }
         : { conversationId: startConvId, projectId: startProjectId, model, variant, effort, mode, message, attachments };
-    let res = await fetch(endpoint, {
+    const res = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Run-Events': '1' },
       body: JSON.stringify(body),
       signal: abort.signal,
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `erro ${res.status}`);
+    // App atualizado com o servidor antigo ainda aberto: ele ignora o cabeçalho e responde com o stream.
+    const legacy = res.headers.get('content-type')?.includes('event-stream');
+    if (!legacy) run.runId = (await res.json()).runId;
+    let stream = legacy ? sse(res) : runEvents(run.runId, 0, abort.signal);
     let lastEventId = 0;
     let finishedStream = false;
     let reconnectAttempts = 0;
     while (!finishedStream) {
       try {
-        for await (const { id: evId, event, data } of sse(res)) {
+        for await (const { id: evId, event, data } of stream) {
           if (evId && evId > lastEventId) lastEventId = evId;
           if (event === 'start' && data.runId) run.runId = data.runId;
           if (event === 'start' && data.title) run.title = data.title;
@@ -5648,8 +5655,7 @@ async function send(queuedPayload = null, targetConv = null) {
         toast(`Conexão oscilou; reconectando (${reconnectAttempts}/5)…`, 'warn');
         await new Promise(r => setTimeout(r, Math.min(4000, reconnectAttempts * 1000)));
         if (run.explicitStop || abort.signal.aborted) throw streamErr;
-        res = await fetch(`/api/runs/${run.runId}/stream?after=${lastEventId}`, { signal: abort.signal });
-        if (!res.ok) throw streamErr;
+        stream = runEvents(run.runId, lastEventId, abort.signal);
       }
     }
     if (!a.text && !a.wrap.querySelector('.tool')) a.setText('(sem resposta)');
@@ -6662,9 +6668,7 @@ async function attachToActiveServerRuns() {
       renderSidebar();
       (async () => {
         try {
-          const res = await fetch(`/api/runs/${info.runId}/stream?after=0`, { signal: abort.signal });
-          if (!res.ok) return;
-          for await (const { event, data } of sse(res)) {
+          for await (const { event, data } of runEvents(info.runId, 0, abort.signal)) {
             if (event === 'text') a.addText(data.text);
           if (event === 'memory') showMemorySaved(a, data);
             if (event === 'model') { Object.assign(meta, { modelId: data.id, mismatch: data.mismatch }); a.setMeta(meta); }

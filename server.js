@@ -99,6 +99,7 @@ function createRunEntry({ runId, convId, model, projectId, title }) {
   const mine = new Set();
   const pendingPerms = new Map();
   const clients = new Set();
+  const waiters = new Set(); // pedidos de /api/runs/events esperando novidade
   const events = [];
   let nextSeq = 1;
   const entry = {
@@ -114,6 +115,8 @@ function createRunEntry({ runId, convId, model, projectId, title }) {
     abort,
     mine,
     pendingPerms,
+    waiters,
+    since: afterId => ({ events: events.filter(ev => ev.id > afterId), done: entry.status !== 'running' }),
     emit(event, data) {
       const seq = nextSeq++;
       const payload = { id: seq, event, data };
@@ -125,6 +128,7 @@ function createRunEntry({ runId, convId, model, projectId, title }) {
           try { c.res.write(chunk); } catch {}
         }
       }
+      for (const wake of waiters) wake();
     },
     attachClient(res, afterId = 0) {
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
@@ -172,9 +176,28 @@ function createRunEntry({ runId, convId, model, projectId, title }) {
         if (!c.res.writableEnded) c.res.end();
         clients.delete(c);
       }
+      for (const wake of waiters) wake();
     },
   };
   return entry;
+}
+
+// Eventos de várias respostas num pedido só (public/run-feed.js): responde quando houver novidade ou após 20 s.
+function handleRunEvents(res, spec) {
+  const asked = String(spec || '').split(',').filter(Boolean).slice(0, 50).map(x => {
+    const [runId, after] = x.split(':');
+    return { entry: activeRuns.get(runId) || recentRuns.get(runId), after: Number(after) || 0 };
+  });
+  const read = () => asked.map(({ entry, after }) => (entry ? entry.since(after) : null));
+  const now = read();
+  if (now.some(r => !r || r.done || r.events.length) || !asked.length) return json(res, 200, now);
+  let batch = null;
+  const stop = () => { clearTimeout(limit); clearTimeout(batch); for (const { entry } of asked) entry.waiters.delete(wake); };
+  const send = () => { stop(); if (!res.writableEnded) json(res, 200, read()); };
+  const wake = () => { batch ??= setTimeout(send, 30); }; // junta a rajada de eventos numa resposta
+  const limit = setTimeout(send, 20_000);
+  for (const { entry } of asked) entry.waiters.add(wake);
+  res.on('close', stop);
 }
 
 // Resumo "entre conversas": gerado quando a conversa fica parada, só se houver mensagens novas desde o último.
@@ -204,7 +227,9 @@ async function streamTurn({
   const runEntry = createRunEntry({ runId, convId: id, model, projectId, title: initialTitle });
   runEntry.cwd = cwd;
   activeRuns.set(runId, runEntry);
-  runEntry.attachClient(res, 0);
+  // A tela lê os eventos por /api/runs/events; quem não pede isso (script, API) recebe o stream nesta resposta.
+  if (res.req.headers['x-run-events']) json(res, 200, { runId });
+  else runEntry.attachClient(res, 0);
 
   let hasCheckpoint = false;
   let checkpointObj = null;
@@ -1421,6 +1446,7 @@ export function createServer() {
         }));
         return json(res, 200, list);
       }
+      if (method === 'GET' && pathname === '/api/runs/events') return handleRunEvents(res, searchParams.get('r'));
       const runStream = pathname.match(/^\/api\/runs\/([0-9a-f-]{36})\/stream$/i);
       if (runStream && method === 'GET') {
         const entry = activeRuns.get(runStream[1]) || recentRuns.get(runStream[1]);
