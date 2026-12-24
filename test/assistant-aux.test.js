@@ -7,6 +7,7 @@ import {
   compactConversationData,
   getSecondOpinion,
   oppositeModel,
+  quickClaudeArgs,
 } from '../src/assistant-aux.js';
 
 test('oppositeModel alterna claude e gemini', () => {
@@ -69,4 +70,10 @@ test('getSecondOpinion chama a IA oposta com a pergunta anterior e a resposta al
   assert.match(captured.prompt, /Devo usar SQLite ou JSON\?/);
   assert.match(captured.prompt, /Use SQLite pela concorrência/);
   assert.equal(buildSecondOpinionPrompt({ userMessage: 'Q', assistantReply: 'A', sourceModel: 'gemini' }).includes('Antigravity'), true);
+});
+
+test('chamada auxiliar do Claude não carrega plugins, MCP nem instruções', () => {
+  const args = quickClaudeArgs('haiku');
+  for (const flag of ['--restricted', '--strict-mcp-config', '--no-session-persistence']) assert.ok(args.includes(flag), flag);
+  assert.equal(args[args.indexOf('--model') + 1], 'haiku');
 });

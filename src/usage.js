@@ -235,8 +235,10 @@ const exec = (bin, args, input) => new Promise((resolve, reject) => {
   child.stdin.end(input || '');
 });
 
+// Sem gravar sessão nem subir hooks, plugins e MCP: a consulta se repete o dia todo.
+export const CLAUDE_USAGE_ARGS = ['-p', '--output-format', 'json', '--no-session-persistence', '--restricted', '--strict-mcp-config'];
 async function claudeUsage() {
-  const out = JSON.parse(await exec(CLAUDE_BIN, ['-p', '--output-format', 'json'], '/usage'));
+  const out = JSON.parse(await exec(CLAUDE_BIN, CLAUDE_USAGE_ARGS, '/usage'));
   if (out.is_error) throw new Error(out.result || 'erro no claude');
   const raw = out.result || '';
   const groups = paced(parseClaudeUsage(raw));
@@ -269,4 +271,4 @@ export async function getUsage({ force = false } = {}) {
   p.catch(() => { cache = null; });
   return p;
 }
-export const invalidateUsage = () => { cache = null; };
+

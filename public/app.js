@@ -2130,9 +2130,11 @@ $('#limit-switch').onclick = () => {
 };
 $('#limits').onclick = () => { $('#usage').showModal(); renderUsage(); loadUsage(); };
 $('#usage-refresh').onclick = () => loadUsage(true);
-// Painel aberto: atualiza a cada minuto (o servidor guarda 60s); fechado, só o resumo da barra lateral a cada 5 min.
-setInterval(() => $('#usage').open ? loadUsage() : renderUsage(), 60_000);
-setInterval(() => !$('#usage').open && loadUsage(), 300_000);
+// Painel aberto: atualiza a cada minuto (o servidor guarda 60s); fechado, só o resumo da barra lateral a cada 5 min, e nada com a janela oculta (cada consulta sobe três CLIs).
+setInterval(() => $('#usage').open && !document.hidden ? loadUsage() : renderUsage(), 60_000);
+setInterval(() => !$('#usage').open && !document.hidden && loadUsage(), 300_000);
+// Voltou para a janela com a cota velha: atualiza na hora, sem esperar o próximo ciclo.
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - (usage?.at || 0) > 300_000) loadUsage(); });
 loadUsage();
 
 // ---------- configurações / importação de histórico ----------
@@ -5566,7 +5568,6 @@ async function send(queuedPayload = null, targetConv = null) {
           if (event === 'memory') showMemorySaved(a, data);
           if (event === 'model') { Object.assign(meta, { modelId: data.id, mismatch: data.mismatch }); a.setMeta(meta); }
           if (event === 'usage') { meta.usage = { input: (meta.usage?.input || 0) + data.input, cached: (meta.usage?.cached || 0) + (data.cached || 0), output: (meta.usage?.output || 0) + data.output }; a.setMeta(meta); }
-          if (event === 'limits') loadUsage();
           if (event === 'title' && data.title) {
             run.title = data.title;
             if (state.current?.id === data.conversationId) {
