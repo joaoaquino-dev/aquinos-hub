@@ -51,15 +51,16 @@ export function checkViewable(rawPath) {
   const ext = extname(full).toLowerCase();
   const type = FILE_TYPES[ext];
   if (!type) return { ok: false, status: 415, error: `tipo ${ext || 'sem extensão'} não é visualizável` };
-  const parts = full.split(sep).map(x => x.toLowerCase());
-  if (parts.some(x => SENSITIVE_SEGMENTS.has(x)) || basename(full).toLowerCase().startsWith('.env')) {
+  let real = full; // link simbólico com nome inocente não pode levar a uma pasta sensível
+  try { real = realpathSync(full); } catch { /* não existe: o statSync abaixo responde */ }
+  if ([full, real].some(p => p.toLowerCase().split(sep).some(x => SENSITIVE_SEGMENTS.has(x)) || basename(p).toLowerCase().startsWith('.env'))) {
     return { ok: false, status: 403, error: 'arquivo sensível' };
   }
   let st;
   try { st = statSync(full); } catch { return { ok: false, status: 404, error: 'arquivo não encontrado (movido ou excluído)', full, ext, type }; }
   if (!st.isFile()) return { ok: false, status: 400, error: 'não é um arquivo' };
   if (st.size > MAX_FILE_BYTES) return { ok: false, status: 413, error: 'arquivo maior que 50 MB' };
-  return { ok: true, full, ext, type, size: st.size, mtimeMs: st.mtimeMs };
+  return { ok: true, full, ext, type, size: st.size, mtimeMs: st.mtimeMs, birthtimeMs: st.birthtimeMs };
 }
 
 // Nome solto ("arte.png") que o agente citou: procura nas pastas dadas, na ordem; sem achar, fica na última (o erro mostra onde procurou).
@@ -92,14 +93,12 @@ export function producedFiles({ text = '', tools = [], cwd, from, to }) {
     ...all.filter(p => !IS_ABS.test(p) && IS_FILE.test(p) && /[\\/]/.test(p)).map(p => resolve(cwd, dirname(p)))].map(d => resolve(d)))].slice(0, 60);
   const fresh = p => {
     const c = checkViewable(p);
-    if (!c.ok) return false;
-    const st = statSync(c.full);
-    return [st.mtimeMs, st.birthtimeMs].some(ms => ms >= from - 2000 && ms <= to + 10_000);
+    return c.ok && [c.mtimeMs, c.birthtimeMs].some(ms => ms >= from - 2000 && ms <= to + 2000); // o banco guarda só segundos
   };
   const find = names => [...new Set(names.filter(p => IS_FILE.test(p)).slice(0, 40)
     .map(p => (IS_ABS.test(p) ? [resolve(p)] : dirs.map(d => resolve(d, p))).find(fresh)).filter(Boolean))];
   const cited = find(said);
-  const isMedia = p => ['image', 'video', 'pdf'].includes(FILE_TYPES[extname(p).toLowerCase()]?.kind);
+  const isMedia = p => ['image', 'video', 'pdf', 'docx'].includes(FILE_TYPES[extname(p).toLowerCase()]?.kind);
   // Resposta que não cita nenhuma mídia: mostra a que ela gerou (se citou, rascunhos e miniaturas ficam de fora).
   return cited.some(isMedia) ? cited : [...new Set([...cited, ...find(used.filter(isMedia))])];
 }
