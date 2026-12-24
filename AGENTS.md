@@ -55,3 +55,4 @@ Preto com profundidade visível (superfícies em camadas, realce de 1px no topo,
 ## Aprendizados
 <!-- Uma linha por regra: "- regra (motivo)". Mantenha curto. -->
 - Trigger do SQLite só com SQL puro (sem `db.function`): outro processo, como a versão antiga do app aberta, escreve no mesmo banco e quebraria. Nunca importe `src/db.js` fora do teste sem `HUB_DATA`: ele migra o banco real (2026-12-22).
+- Chamada auxiliar ao `claude` (título, resumo, cota) sempre com `--restricted --strict-mcp-config --no-session-persistence`: sem isso um resumo curto entrou com 23 mil tokens em vez de 3 mil, e a cota gravou mais de 6 mil sessões. Evento frequente nunca dispara consulta de cota (2026-12-24).
