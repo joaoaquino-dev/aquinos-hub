@@ -3061,13 +3061,17 @@ function fileArtifacts() {
   }));
 }
 
-async function loadConversationFiles(convId) {
+async function loadConversationFiles(convId, { selectLatest = false } = {}) {
   if (convId == null) { artifactState.files = []; return; }
   try {
     const files = await api(`/api/conversations/${convId}/files`);
     if (state.current?.id !== convId) return;
+    const before = new Map(artifactState.files.map(f => [f.id, f.mtime]));
     artifactState.files = files;
     syncArtifactsUi();
+    // Novo ou sobrescrito: a contagem não muda quando a IA refaz o mesmo arquivo.
+    const fresh = selectLatest && files.findLast(f => f.exists && before.get(f.id) !== f.mtime);
+    if (fresh) { artifactState.activeIndex = artifactState.items.findIndex(a => a.file?.id === fresh.id); artifactState.mode = 'preview'; renderActiveArtifact(); }
   } catch { /* sem arquivos registrados não é erro */ }
 }
 
@@ -5655,7 +5659,7 @@ async function send(queuedPayload = null, targetConv = null) {
     const viewingEnd = isViewing();
     if (viewingEnd) {
       requestAnimationFrame(() => { syncArtifactsUi({ selectLatest: !$('#artifact-panel')?.hidden }); syncTurnRail(); });
-      loadConversationFiles(run.convId);
+      loadConversationFiles(run.convId, { selectLatest: !$('#artifact-panel')?.hidden });
     }
     if ((!viewingEnd || !notifier.isFocused()) && run.convId != null) state.unread.add(run.convId);
     const replySound = notifier.notify({

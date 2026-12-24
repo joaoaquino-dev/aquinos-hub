@@ -12,7 +12,7 @@ import { nextRun, REPEATS } from './src/schedules.js';
 import { createReplayRecorder, listReplays, readReplay, exportReplayHtml } from './src/replay.js';
 import { getRepoTree, getSessionChanges, revertProjectFile, getFileProvenance } from './src/radar.js';
 import { runBlindDuel, pickDuelWinner, cancelDuel } from './src/duel.js';
-import { FILE_TYPES, pathKey, writtenPathFromTool, checkViewable, checkUploadable, resolveRelative } from './src/files.js';
+import { FILE_TYPES, pathKey, writtenPathFromTool, checkViewable, checkUploadable, resolveRelative, producedFiles } from './src/files.js';
 import { docxPage, errorPage, textPage } from './src/docx.js';
 import { buildDocx } from './src/docx-write.js';
 import { getUsage } from './src/usage.js';
@@ -487,6 +487,26 @@ async function steerChat(req, res) {
   return json(res, 200, { ok: true, injected, messageId });
 }
 
+// Registra o que cada resposta gerou por script ou Bash. Roda ao listar os arquivos, então conversa antiga também se acerta.
+const scannedFiles = new Map(); // conversa -> última mensagem já conferida
+function registerProduced(convId) {
+  const conv = db.getConversation(convId);
+  if (!conv) return;
+  const cwd = (conv.project_id && db.getProject(conv.project_id)?.path) || SCRATCH;
+  const ms = at => Date.parse(`${String(at).replace(' ', 'T')}Z`);
+  let from = null;
+  for (const m of db.getMessages(convId)) {
+    if (m.role === 'user') { from ??= ms(m.created_at); continue; } // mensagem enviada no meio da resposta não encurta a janela
+    if (m.role === 'assistant' && from != null && m.id > (scannedFiles.get(convId) || 0)) {
+      for (const p of producedFiles({ text: m.content, tools: m.tools, cwd, from, to: ms(m.created_at) })) {
+        if (!db.findFile(convId, pathKey(p))) db.registerFile(convId, p, pathKey(p), 'tool');
+      }
+      scannedFiles.set(convId, m.id);
+    }
+    from = null;
+  }
+}
+
 const fileInfo = row => {
   const c = checkViewable(row.path);
   return { id: row.id, conversationId: row.conversation_id, name: basename(row.path), path: row.path, ext: c.ext || extname(row.path).toLowerCase(),
@@ -510,6 +530,10 @@ async function handleFile(req, res, row, action, params) {
   const data = await readFile(chk.full);
   if (chk.type.kind === 'docx' && !params.has('download')) return html(200, docxPage(data, basename(chk.full)));
   if (chk.type.kind === 'text' && !params.has('download')) return html(200, textPage(basename(chk.full), data.toString('utf8'), chk.ext === '.md'));
+  // Imagem dentro de uma página: o visualizador puro do Chromium, com sandbox, não reduz e mostra só um canto da foto.
+  if (chk.type.kind === 'image' && !params.has('download')) {
+    return html(200, `<!doctype html><meta charset="utf-8"><style>html,body{height:100%;margin:0;background:#111}body{display:grid;place-items:center}img{max-width:100%;max-height:100vh}</style><img alt="" src="data:${chk.type.mime};base64,${data.toString('base64')}">`);
+  }
   const headers = { 'Content-Type': chk.type.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' };
   // Vídeo fica sem sandbox: com ele o Chromium não carrega o player; mp4 com nosniff não roda script.
   if (chk.type.kind !== 'pdf' && chk.type.kind !== 'video') headers['Content-Security-Policy'] = "sandbox; default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'";
@@ -1222,7 +1246,11 @@ export function createServer() {
         return json(res, 200, { ok: true });
       }
       const convFiles = pathname.match(/^\/api\/conversations\/(\d+)\/files$/);
-      if (convFiles && method === 'GET') return json(res, 200, db.listFiles(Number(convFiles[1])).map(fileInfo));
+      if (convFiles && method === 'GET') {
+        registerProduced(Number(convFiles[1]));
+        // Clique antigo em nome resolvido na pasta errada deixou registro de arquivo que nunca existiu: não mostra.
+        return json(res, 200, db.listFiles(Number(convFiles[1])).filter(f => f.source === 'tool' || checkViewable(f.path).status !== 404).map(fileInfo));
+      }
       if (method === 'POST' && pathname === '/api/files/register') {
         let { conversationId, path, confirmed } = await readJson(req);
         const conv = db.getConversation(Number(conversationId));
@@ -1238,6 +1266,7 @@ export function createServer() {
         const chk = checkViewable(path);
         if (!chk.ok && chk.status !== 404) return json(res, chk.status, { error: chk.error });
         const known = db.findFile(Number(conversationId), pathKey(path));
+        if (!known && chk.status === 404) return json(res, 404, { error: `arquivo não encontrado: ${path}` });
         if (!known && confirmed !== true) return json(res, 409, { needsConfirm: true, name: basename(String(path)), path: resolve(String(path)) });
         const row = known || db.registerFile(Number(conversationId), resolve(String(path)), pathKey(path), 'user');
         return json(res, 200, fileInfo(row));

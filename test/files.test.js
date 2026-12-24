@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkViewable, checkUploadable, resolveRelative, localPathFromHref, writtenPathFromTool, pathKey } from '../src/files.js';
+import { checkViewable, checkUploadable, resolveRelative, producedFiles, localPathFromHref, writtenPathFromTool, pathKey } from '../src/files.js';
 import { docxToHtml, docxPage, textPage } from '../src/docx.js';
 import { inline } from '../public/md.js';
 
@@ -121,5 +121,25 @@ test('nome solto: acha na pasta onde a conversa escreveu antes de cair no projet
     assert.equal(resolveRelative('arte.png', [join(dir, 'pecas'), dir]), join(dir, 'pecas', 'arte.png'));
     assert.equal(resolveRelative('sumiu.png', [join(dir, 'pecas'), dir]), join(dir, 'sumiu.png'));
     assert.equal(resolveRelative('a.png', [null]), null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('arquivo gerado por script entra sozinho; antigo, inexistente e rascunho ficam de fora', () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'hub-prod-')));
+  try {
+    const pecas = join(dir, 'pecas', 'natal');
+    mkdirSync(pecas, { recursive: true });
+    for (const f of ['arte.png', 'story final.png', 'thumb.png']) writeFileSync(join(pecas, f), 'x');
+    const now = Date.now();
+    const tools = [{ name: 'Bash', input: { command: 'python render.py --out $D/arte.png' }, output: 'OK: pecas\\natal\\arte.png (1080x1350)\nOK: pecas\\natal\\thumb.png' }];
+    const run = (text, over = {}) => producedFiles({ text, tools, cwd: dir, from: now - 5000, to: now, ...over });
+    // Nome solto + pasta citada em outro lugar da resposta, e nome com espaço entre crases.
+    assert.deepEqual(run(`Em \`${pecas}\\\`: \`arte.png\`, \`story final.png\` e \`sumiu.png\``), [join(pecas, 'arte.png'), join(pecas, 'story final.png')]);
+    // Sem citar a pasta: ela sai da ferramenta.
+    assert.deepEqual(run('Pronto: `arte.png`'), [join(pecas, 'arte.png')]);
+    // Sem citar mídia nenhuma: mostra a que a ferramenta gerou.
+    assert.deepEqual(run('Pronto.').sort(), [join(pecas, 'arte.png'), join(pecas, 'thumb.png')]);
+    // Citado, mas não foi criado durante a resposta.
+    assert.deepEqual(run('Veja `arte.png`', { from: now - 900_000, to: now - 800_000 }), []);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
