@@ -47,13 +47,13 @@ export function localPathFromHref(href) {
 export function checkViewable(rawPath) {
   const p = String(rawPath || '');
   if (!isAbsolute(p)) return { ok: false, status: 400, error: 'caminho precisa ser absoluto' };
-  const full = resolve(p);
+  const asked = resolve(p);
+  let full = asked; // daqui em diante vale o destino real: link simbólico com nome inocente não escapa das checagens
+  try { full = realpathSync(asked); } catch { /* não existe: o statSync abaixo responde */ }
   const ext = extname(full).toLowerCase();
   const type = FILE_TYPES[ext];
   if (!type) return { ok: false, status: 415, error: `tipo ${ext || 'sem extensão'} não é visualizável` };
-  let real = full; // link simbólico com nome inocente não pode levar a uma pasta sensível
-  try { real = realpathSync(full); } catch { /* não existe: o statSync abaixo responde */ }
-  if ([full, real].some(p => p.toLowerCase().split(sep).some(x => SENSITIVE_SEGMENTS.has(x)) || basename(p).toLowerCase().startsWith('.env'))) {
+  if ([asked, full].some(p => p.toLowerCase().split(sep).some(x => SENSITIVE_SEGMENTS.has(x)) || basename(p).toLowerCase().startsWith('.env'))) {
     return { ok: false, status: 403, error: 'arquivo sensível' };
   }
   let st;
