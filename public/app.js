@@ -3059,13 +3059,13 @@ function fileArtifacts() {
   }));
 }
 
-async function loadConversationFiles(convId) {
+async function loadConversationFiles(convId, opts) {
   if (convId == null) { artifactState.files = []; return; }
   try {
     const files = await api(`/api/conversations/${convId}/files`);
     if (state.current?.id !== convId) return;
     artifactState.files = files;
-    syncArtifactsUi();
+    syncArtifactsUi(opts);
   } catch { /* sem arquivos registrados não é erro */ }
 }
 
@@ -5654,7 +5654,7 @@ async function send(queuedPayload = null, targetConv = null) {
     const viewingEnd = isViewing();
     if (viewingEnd) {
       requestAnimationFrame(() => { syncArtifactsUi({ selectLatest: !$('#artifact-panel')?.hidden }); syncTurnRail(); });
-      loadConversationFiles(run.convId);
+      loadConversationFiles(run.convId, { selectLatest: !$('#artifact-panel')?.hidden });
     }
     if ((!viewingEnd || !notifier.isFocused()) && run.convId != null) state.unread.add(run.convId);
     const replySound = notifier.notify({

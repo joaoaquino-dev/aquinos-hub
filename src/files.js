@@ -1,7 +1,7 @@
 // Arquivos locais que o usuário pode visualizar no app. O caminho dito pelo modelo nunca autoriza nada sozinho:
-// só entram arquivos escritos por ferramenta da conversa ou confirmados pelo usuário (ver server.js).
+// só entram arquivos escritos por ferramenta da conversa, gerados durante a resposta (producedFiles) ou confirmados pelo usuário (ver server.js).
 import { statSync, realpathSync } from 'node:fs';
-import { extname, isAbsolute, resolve, sep, basename, relative } from 'node:path';
+import { extname, isAbsolute, resolve, sep, basename, relative, dirname } from 'node:path';
 
 export const FILE_TYPES = {
   '.docx': { mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', kind: 'docx' },
@@ -66,6 +66,42 @@ export function checkViewable(rawPath) {
 export function resolveRelative(rel, dirs) {
   const cands = [...new Set(dirs.filter(Boolean))].map(d => resolve(d, rel));
   return cands.find(p => { try { return statSync(p).isFile(); } catch { return false; } }) || cands.at(-1) || null;
+}
+
+const EXTS = Object.keys(FILE_TYPES).map(e => e.slice(1)).join('|');
+const QUOTED = /[`"']([^`"'\n<>|*?]{2,260})[`"']/g;
+const BARE = /[^\s`"'<>|*?(){}[\]=;,]+/g;
+const IS_FILE = new RegExp(`\\.(?:${EXTS})$`, 'i');
+const IS_ABS = /^[a-zA-Z]:[\\/]/;
+
+// Caminhos citados num texto: entre aspas/crases (aceita espaço) ou soltos; "/c/dev" (Git Bash) vira "c:/dev".
+function pathsIn(text) {
+  const raw = [...[...text.matchAll(QUOTED)].map(m => m[1]), ...(text.match(BARE) || [])];
+  return [...new Set(raw.map(p => (localPathFromHref(p) || p).replace(/^\/([a-zA-Z])\//, '$1:/').replace(/[.:]+$/, '').trim()))];
+}
+const stringsOf = v => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(stringsOf) : []);
+
+// Arquivos que uma resposta produziu por qualquer meio (script, Bash, outra IA). O texto só indica candidatos;
+// quem autoriza é o disco: o arquivo precisa ter sido criado ou alterado entre `from` e `to` (ms), durante a resposta.
+export function producedFiles({ text = '', tools = [], cwd, from, to }) {
+  const said = pathsIn(text);
+  const used = [...tools].reverse().flatMap(t => pathsIn([...stringsOf(t.input), String(t.output || '')].join('\n')));
+  const all = [...new Set([...said, ...used])];
+  // shortcut: 60 pastas e 40 nomes por resposta, para a checagem no disco não pesar; subir se faltar arquivo em resposta enorme.
+  const dirs = [...new Set([...all.filter(p => IS_ABS.test(p)).map(p => (IS_FILE.test(p) ? dirname(p) : p)), cwd,
+    ...all.filter(p => !IS_ABS.test(p) && IS_FILE.test(p) && /[\\/]/.test(p)).map(p => resolve(cwd, dirname(p)))].map(d => resolve(d)))].slice(0, 60);
+  const fresh = p => {
+    const c = checkViewable(p);
+    if (!c.ok) return false;
+    const st = statSync(c.full);
+    return [st.mtimeMs, st.birthtimeMs].some(ms => ms >= from - 2000 && ms <= to + 10_000);
+  };
+  const find = names => [...new Set(names.filter(p => IS_FILE.test(p)).slice(0, 40)
+    .map(p => (IS_ABS.test(p) ? [resolve(p)] : dirs.map(d => resolve(d, p))).find(fresh)).filter(Boolean))];
+  const cited = find(said);
+  const isMedia = p => ['image', 'video', 'pdf'].includes(FILE_TYPES[extname(p).toLowerCase()]?.kind);
+  // Resposta que não cita nenhuma mídia: mostra a que ela gerou (se citou, rascunhos e miniaturas ficam de fora).
+  return cited.some(isMedia) ? cited : [...new Set([...cited, ...find(used.filter(isMedia))])];
 }
 
 // Arquivo que o agente pode anexar num formulário: só documentos e imagens de dentro da pasta do projeto (links simbólicos resolvidos).
