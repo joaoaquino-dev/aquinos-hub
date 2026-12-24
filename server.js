@@ -184,7 +184,7 @@ function createRunEntry({ runId, convId, model, projectId, title }) {
 
 // Eventos de várias respostas num pedido só (public/run-feed.js): responde quando houver novidade ou após 20 s.
 function handleRunEvents(res, spec) {
-  const asked = String(spec || '').split(',').filter(Boolean).slice(0, 50).map(x => {
+  const asked = String(spec || '').split(',').filter(Boolean).map(x => {
     const [runId, after] = x.split(':');
     return { entry: activeRuns.get(runId) || recentRuns.get(runId), after: Number(after) || 0 };
   });
