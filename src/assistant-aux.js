@@ -90,19 +90,24 @@ export function buildSecondOpinionPrompt({ userMessage = '', assistantReply = ''
 /**
  * Executa uma consulta avulsa via stdin (sem shell, sem ferramentas, sem sessão persistida).
  */
+// --restricted e --strict-mcp-config: sem CLAUDE.md, hooks, plugins e MCP, que multiplicavam a entrada de um resumo curto.
+export const quickClaudeArgs = variant => [
+  '-p',
+  ...(variant ? ['--model', variant] : []),
+  '--restricted',
+  '--strict-mcp-config',
+  '--no-session-persistence',
+  '--disable-slash-commands',
+  '--tools', '',
+  '--output-format', 'text',
+];
+
 export async function runQuickPrompt({ model = 'claude', variant = null, prompt, cwd = tmpdir(), timeoutMs = 90_000 } = {}) {
   if (!prompt || !String(prompt).trim()) throw new Error('prompt vazio');
   const isClaude = model === 'claude';
   const bin = isClaude ? CLAUDE_BIN : GEMINI_BIN;
   const args = isClaude
-    ? [
-        '-p',
-        ...(variant ? ['--model', variant] : []),
-        '--no-session-persistence',
-        '--disable-slash-commands',
-        '--tools', '',
-        '--output-format', 'text',
-      ]
+    ? quickClaudeArgs(variant)
     : [
         '-p',
         ...(variant ? ['--model', variant] : []),

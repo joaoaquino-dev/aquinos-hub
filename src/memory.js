@@ -79,9 +79,11 @@ export function buildMemoryBlock({ notes = [], summaries = [], facts = [], hits 
   }
   const recent = summaries.slice(0, limits.summaries ?? 2);
   if (recent.length) {
-    push('Resumo das últimas conversas (podem ter sido com outra IA; continue de onde pararam se for o mesmo assunto):');
+    // Título só entra junto do primeiro resumo que couber: sozinho, ficava colado ao pedido do usuário.
+    let head = 'Resumo das últimas conversas (podem ter sido com outra IA; continue de onde pararam se for o mesmo assunto):\n';
     for (const s of recent) {
-      if (!push(`### ${s.title || 'Conversa'} (${String(s.updated_at || '').slice(0, 10)})\n${clip(s.content, limits.summaryChars)}`)) break;
+      if (!push(`${head}### ${s.title || 'Conversa'} (${String(s.updated_at || '').slice(0, 10)})\n${clip(s.content, limits.summaryChars)}`)) break;
+      head = '';
     }
   }
   return parts.length ? parts.join('\n') : '';

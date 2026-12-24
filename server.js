@@ -15,7 +15,7 @@ import { runBlindDuel, pickDuelWinner, cancelDuel } from './src/duel.js';
 import { FILE_TYPES, pathKey, writtenPathFromTool, checkViewable, checkUploadable, resolveRelative, producedFiles } from './src/files.js';
 import { docxPage, errorPage, textPage } from './src/docx.js';
 import { buildDocx } from './src/docx-write.js';
-import { getUsage, invalidateUsage } from './src/usage.js';
+import { getUsage } from './src/usage.js';
 import { scanLocalSources, importClaudeCode, importClaudeExport, importAntigravity, importGeminiTakeout } from './src/importer.js';
 import { MODELS, getModelsWithStatus, MODES, EFFORTS, isModel, isVariant, isMode, isEffort, run, scopeTitle } from './src/models.js';
 import { fallbackTitle, generateTitle } from './src/titles.js';
@@ -317,7 +317,6 @@ async function streamTurn({
       webSearch: cfg.agent.webSearch[model] !== false,
       onInjectReady: fn => { runEntry.inject = fn; },
       onEvent: e => {
-        if (e.type === 'limits') invalidateUsage();
         if (e.type === 'tool') Object.assign(e, scopeTitle(e.title, cwd, e.input));
         if (e.type === 'tool') {
           const written = writtenPathFromTool(e);

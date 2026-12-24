@@ -87,3 +87,9 @@ test('API: cria, edita e apaga nota; recusa nota sem projeto', async () => {
   assert.equal((await call(`/api/memories/${data.id}`, 'DELETE')).status, 200);
   assert.equal((await call(`/api/memories/${data.id}`, 'DELETE')).status, 404);
 });
+
+test('título dos resumos não entra sozinho quando nenhum resumo cabe', () => {
+  const summaries = [{ title: 'Conversa longa', content: 'x'.repeat(900), updated_at: '2026-12-24' }];
+  assert.equal(buildMemoryBlock({ summaries }, { totalChars: 300, summaryChars: 900 }), '');
+  assert.match(buildMemoryBlock({ summaries }), /^Resumo das últimas conversas.*\n### Conversa longa/);
+});
