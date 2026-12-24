@@ -2133,6 +2133,8 @@ $('#usage-refresh').onclick = () => loadUsage(true);
 // Painel aberto: atualiza a cada minuto (o servidor guarda 60s); fechado, só o resumo da barra lateral a cada 5 min, e nada com a janela oculta (cada consulta sobe três CLIs).
 setInterval(() => $('#usage').open && !document.hidden ? loadUsage() : renderUsage(), 60_000);
 setInterval(() => !$('#usage').open && !document.hidden && loadUsage(), 300_000);
+// Voltou para a janela com a cota velha: atualiza na hora, sem esperar o próximo ciclo.
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - (usage?.at || 0) > 300_000) loadUsage(); });
 loadUsage();
 
 // ---------- configurações / importação de histórico ----------
