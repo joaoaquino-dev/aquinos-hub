@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseClaudeUsage, parseAgyUsage, parseCodexAppRateLimits, parseCodexRateLimits, parseResetTime, withPace, detectFormatChange } from '../src/usage.js';
+import { CLAUDE_USAGE_ARGS, parseClaudeUsage, parseAgyUsage, parseCodexAppRateLimits, parseCodexRateLimits, parseResetTime, withPace, detectFormatChange } from '../src/usage.js';
 
 const now = new Date(2026, 11, 2, 21, 0);
 
@@ -109,4 +109,8 @@ test('parseCodexRateLimits lê fallback do rollout jsonl e ignora rate_limits nu
   assert.equal(groups.length, 1);
   assert.equal(groups[0].group, 'Plano Plus');
   assert.deepEqual(groups[0].windows.map(w => [w.label, w.used]), [['Janela de 5h', 0.05]]);
+});
+
+test('consulta de cota do Claude não grava sessão nem sobe plugins', () => {
+  for (const flag of ['--no-session-persistence', '--restricted', '--strict-mcp-config']) assert.ok(CLAUDE_USAGE_ARGS.includes(flag), flag);
 });
